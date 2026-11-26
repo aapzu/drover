@@ -5,6 +5,7 @@ Add a bullet under Unreleased in every pull request that isn't labelled no-relea
 ## Unreleased
 
 - Select several cards (ctrl/shift+click, or space and shift+up/down) and drag or move them together
+- PR numbers in a card title, like `PR 123` or `PR #123`, are links to the pull request
 
 ## [0.23.0](https://github.com/aapzu/drover/compare/v0.22.7...v0.23.0) - 2026-12-02
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -433,6 +434,35 @@ func FetchRelease(root, branch string) (string, error) {
 func HasOrigin(root string) bool {
 	_, err := run(root, "remote", "get-url", "origin")
 	return err == nil
+}
+
+var scpRemote = regexp.MustCompile(`^(?:[^@/]+@)?([^:/]+):(.+)$`)
+
+// WebURL is the https address of root's origin, such as
+// https://github.com/acme/app, or "" when origin is missing or not a host.
+func WebURL(root string) string {
+	remote, err := run(root, "remote", "get-url", "origin")
+	if err != nil {
+		return ""
+	}
+	return webURL(remote)
+}
+
+func webURL(remote string) string {
+	host, path := "", ""
+	if u, err := url.Parse(remote); err == nil && u.Host != "" {
+		switch u.Scheme {
+		case "http", "https", "ssh", "git":
+			host, path = u.Hostname(), u.Path
+		}
+	} else if m := scpRemote.FindStringSubmatch(remote); m != nil && !strings.Contains(remote, "://") {
+		host, path = m[1], m[2]
+	}
+	path = strings.TrimSuffix(strings.Trim(path, "/"), ".git")
+	if host == "" || path == "" {
+		return ""
+	}
+	return "https://" + host + "/" + path
 }
 
 // Fetch fetches branch from origin and returns its remote-tracking ref.
