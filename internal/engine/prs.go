@@ -75,11 +75,11 @@ func (e *Engine) pollPRs() []func() {
 			slots <- struct{}{}
 			wg.Go(func() {
 				defer func() { <-slots }()
-				branch := ref.current()
-				if branch == "" || branch == ref.base {
+				onBranch := e.currentBranch(ref)
+				if onBranch == ref.base {
 					return
 				}
-				if e.attachBranchPR(id, branch) {
+				if e.attachBranchPR(id, onBranch) {
 					e.refreshPR(id)
 					e.shipTask(e.taskByID(id))
 				}
@@ -111,11 +111,12 @@ func (e *Engine) pollPRs() []func() {
 // branchRef is the branch a card was created on and the worktree it lives in.
 type branchRef struct{ branch, base, dir string }
 
-// current returns the branch the worktree is on now, which differs from the
-// recorded one once the agent renames it, and the recorded one when the
-// worktree can't say.
-func (r branchRef) current() string {
-	if r.dir != "" {
+// currentBranch returns the branch the card's worktree is on now, which differs
+// from the recorded one once the agent renames it. It returns the recorded one
+// for a folder drover didn't make, such as an imported session's, which can be
+// the main checkout, and when the worktree can't say.
+func (e *Engine) currentBranch(r branchRef) string {
+	if e.ownsWorktree(r.dir) {
 		if b := gitx.CurrentBranch(r.dir); b != "" {
 			return b
 		}
@@ -125,8 +126,7 @@ func (r branchRef) current() string {
 
 // attachBranchPR gives the card the open PR on its branch, one drover never
 // saw the agent create, such as one opened by hand, and queues the move to the
-// prFlow's opened column like for a PR the agent opened. The card takes the
-// branch as its own.
+// prFlow's opened column. The card takes the branch as its own.
 // It reports whether it attached one.
 func (e *Engine) attachBranchPR(id, branch string) bool {
 	found, ok, err := gh.ForBranch(e.Root, branch)
