@@ -2,6 +2,7 @@ package engine
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -173,8 +174,8 @@ func TestAttachBranchPRShowsAPRTheAgentDidNotCreate(t *testing.T) {
 	if !e.attachBranchPR(card.ID, card.Branch) {
 		t.Fatal("the open PR on the card's branch was not attached")
 	}
-	if card.PR == nil || card.PR.URL != url || card.PR.Number != 9 || card.PR.Review || card.PRMovePending || card.ColumnID != "exec" {
-		t.Errorf("PR %+v, move pending %v, column %q; want PR #9 attached and the card left in exec", card.PR, card.PRMovePending, card.ColumnID)
+	if card.PR == nil || card.PR.URL != url || card.PR.Number != 9 || card.PR.Review || !card.PRMovePending || card.ColumnID != "exec" {
+		t.Errorf("PR %+v, move pending %v, column %q; want PR #9 attached, its move pending and the card still in exec", card.PR, card.PRMovePending, card.ColumnID)
 	}
 	if !hasLog(card, "Found PR #9 on branch me/feature") {
 		t.Errorf("log = %v", card.Log)
@@ -228,8 +229,38 @@ esac`)
 	for _, f := range followUps {
 		f()
 	}
-	if card.PR == nil || card.PR.State != "OPEN" || card.PR.Branch != "me/feature" || card.PR.Error != "" || card.ColumnID != "exec" {
-		t.Errorf("PR %+v, column %q; want PR #9 attached, refreshed and left in exec", card.PR, card.ColumnID)
+	if card.PR == nil || card.PR.State != "OPEN" || card.PR.Branch != "me/feature" || card.PR.Error != "" || card.ColumnID != "review" {
+		t.Errorf("PR %+v, column %q; want PR #9 attached, refreshed and the card moved to review", card.PR, card.ColumnID)
+	}
+}
+
+func TestPollPRsFindsThePROnABranchTheAgentRenamed(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-b", "main"},
+		{"-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-m", "init"},
+		{"checkout", "-b", "me/renamed"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	pathGh(t, `case "$1 $2" in
+"pr list") case "$*" in *"--head me/renamed "*) echo '[{"number":9,"title":"Feature","url":"https://github.com/o/r/pull/9","author":{"login":"me"}}]';; *) echo '[]';; esac;;
+"pr view") echo '{"title":"Feature","headRefName":"me/renamed","state":"OPEN","author":{"login":"me"}}';;
+esac`)
+	e := boardEngine(t, prFlowBoard)
+	e.isRepo = true
+	card := branchCard(e)
+	card.Branch, card.WorktreePath = "original-1234", dir
+
+	var followUps []func()
+	e.with(func() { followUps = e.pollPRs() })
+	for _, f := range followUps {
+		f()
+	}
+	if card.PR == nil || card.PR.Number != 9 || card.Branch != "me/renamed" || card.ColumnID != "review" {
+		t.Errorf("PR %+v, branch %q, column %q; want PR #9 found on me/renamed and the card moved to review", card.PR, card.Branch, card.ColumnID)
 	}
 }
 
