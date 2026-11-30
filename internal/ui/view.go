@@ -806,7 +806,7 @@ var helpKeys = [][2]string{
 	{quickKey, "show the quick tasks panel and select it; there n starts a quick task, enter attaches, x closes it, w hides the panel"},
 	{":", "open and type into the assistant panel (Ctrl-q returns to the board and hides it)"},
 	{"N", "start a new assistant conversation"},
-	{"Z", "show the assistant panel fullscreen (Ctrl-q, esc or a click on its top border leaves it)"},
+	{"Z", "show the assistant panel fullscreen (Ctrl-q or a click on its top border leaves it)"},
 	{"/", "filter cards by number, title, branch, issue, PR link, author or state (esc clears)"},
 	{"u", "update the worktree from its base branch"},
 	{"p", "toggle live preview"},
