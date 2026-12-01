@@ -4,6 +4,7 @@ Add a bullet under Unreleased in every pull request that isn't labelled no-relea
 
 ## Unreleased
 
+- Show in the card's activity log and the alert why an agent exited when it was killed or failed, with its last output
 - Cards whose agent renamed the branch now find their PR and move to the opened column
 
 ## [0.22.2](https://github.com/aapzu/drover/compare/v0.22.1...v0.22.2) - 2026-12-01
