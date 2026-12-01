@@ -157,6 +157,7 @@ func TestCLIAddIntoAColumnWithoutAnAgentRunsItsEnterGroup(t *testing.T) {
 func TestCLIAddThatCannotStartLeavesNoCard(t *testing.T) {
 	e, root := running(t)
 	gitIn(t, root, "branch", "-m", "main", "elsewhere")
+	gitIn(t, root, "checkout", "-q", "--detach")
 
 	res := ask(t, root, inbox.Request{Op: inbox.OpAdd, Title: ptr("Doomed"), Column: "exec"})
 	if !strings.Contains(res.Error, "starting card") {
@@ -165,7 +166,7 @@ func TestCLIAddThatCannotStartLeavesNoCard(t *testing.T) {
 	if tasks := e.Snapshot().Tasks; len(tasks) != 0 {
 		t.Errorf("failed start left cards behind: %+v", tasks)
 	}
-	if got := gitIn(t, root, "branch", "--format=%(refname:short)"); got != "elsewhere" {
+	if got := gitIn(t, root, "for-each-ref", "--format=%(refname:short)", "refs/heads"); got != "elsewhere" {
 		t.Errorf("branches after the failed start = %q", got)
 	}
 }
