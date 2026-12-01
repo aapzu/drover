@@ -240,7 +240,9 @@ When an Executing agent finishes a turn and its reply asks you for a decision or
   anything deletes the card, and its worktree and that unused branch if it has
   any.
 - **Worktree per task.** Entering an agent column without `noWorktree` creates
-  `.drover/worktrees/drover-<N>` on branch `<slug>-<id8>` from the base branch.
+  `.drover/worktrees/drover-<N>` on branch `<slug>-<id8>` from the base branch
+  (the configured `defaultBaseBranch`, else `main`, `master` or the branch
+  checked out in the project root).
   Moving a card never removes it: Done suspends the agent and keeps the
   worktree, and archiving the card removes it, asking first if there are
   uncommitted changes. Branches are never deleted, except the unused one of a
