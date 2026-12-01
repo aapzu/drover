@@ -6,6 +6,14 @@ Add a bullet under Unreleased in every pull request that isn't labelled no-relea
 
 - Cards whose agent renamed the branch now find their PR and move to the opened column
 
+## [0.22.2](https://github.com/aapzu/drover/compare/v0.22.1...v0.22.2) - 2026-12-01
+
+- Send esc to the agent in live mode and the assistant panel again; ctrl+q is the only way back to the board
+
+## [0.22.1](https://github.com/aapzu/drover/compare/v0.22.0...v0.22.1) - 2026-12-01
+
+- Worktrees branch from the project's checked-out branch when it has no `main` or `master`, instead of failing and interrupting the agent after you approve a plan
+
 ## [0.22.0](https://github.com/aapzu/drover/compare/v0.21.1...v0.22.0) - 2026-11-27
 
 - Cards pick up a PR that is already open on their branch, so you can search for it by number

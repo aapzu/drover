@@ -69,7 +69,8 @@ func refExists(root, ref string) bool {
 }
 
 // ResolveBase picks the start point: the task's own base must exist, otherwise
-// the configured default, main and master are tried in order.
+// the configured default, main, master and the branch checked out in root are
+// tried in order.
 func ResolveBase(root, taskBase, defaultBase string) (string, error) {
 	if taskBase != "" {
 		if refExists(root, taskBase) {
@@ -82,7 +83,10 @@ func ResolveBase(root, taskBase, defaultBase string) (string, error) {
 			return candidate, nil
 		}
 	}
-	return "", errors.New("no base branch found (tried the configured default, main and master)")
+	if current := CurrentBranch(root); current != "" && refExists(root, current) {
+		return current, nil
+	}
+	return "", errors.New("no base branch found (tried the configured default, main, master and the checked-out branch)")
 }
 
 var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
