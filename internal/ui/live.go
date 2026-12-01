@@ -254,7 +254,7 @@ func (m Model) leaveLiveCmd() tea.Cmd {
 
 func (m Model) updateLive(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
-	case liveExitKey, "esc":
+	case liveExitKey:
 		cmd := m.leaveLiveCmd()
 		m.mode = modeBoard
 		if m.liveQuick {
@@ -273,7 +273,7 @@ func (m Model) updateLive(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	name, ok := m.liveSession(t.ID)
 	if !ok {
-		m.setFlash("No running agent here. Ctrl-q or esc returns to the board.")
+		m.setFlash("No running agent here. Ctrl-q returns to the board.")
 		return m, nil
 	}
 	job, ok := keyJobFor(name, msg)

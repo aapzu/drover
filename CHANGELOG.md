@@ -6,6 +6,35 @@ Add a bullet under Unreleased in every pull request that isn't labelled no-relea
 
 - Show in the card's activity log and the alert why an agent exited when it was killed or failed, with its last output
 
+## [0.22.2](https://github.com/aapzu/drover/compare/v0.22.1...v0.22.2) - 2026-12-01
+
+- Send esc to the agent in live mode and the assistant panel again; ctrl+q is the only way back to the board
+
+## [0.22.1](https://github.com/aapzu/drover/compare/v0.22.0...v0.22.1) - 2026-12-01
+
+- Worktrees branch from the project's checked-out branch when it has no `main` or `master`, instead of failing and interrupting the agent after you approve a plan
+
+## [0.22.0](https://github.com/aapzu/drover/compare/v0.21.1...v0.22.0) - 2026-11-27
+
+- Cards pick up a PR that is already open on their branch, so you can search for it by number
+
+## [0.21.1](https://github.com/aapzu/drover/compare/v0.21.0...v0.21.1) - 2026-11-27
+
+- `drover add -c` creates the card directly in that column instead of moving it out of the first one
+
+## [0.21.0](https://github.com/aapzu/drover/compare/v0.20.2...v0.21.0) - 2026-11-27
+
+- Separate Check for updates and Install update commands ([#193](https://github.com/aapzu/drover/pull/193))
+
+## [0.20.2](https://github.com/aapzu/drover/compare/v0.20.1...v0.20.2) - 2026-11-27
+
+- Installing an update with `U` now offers to restart the board on the new version
+- Add a Check for updates command (`V`), and make Install update (`U`) look up the newest release instead of trusting the daily startup check
+
+## [0.20.1](https://github.com/aapzu/drover/compare/v0.20.0...v0.20.1) - 2026-11-26
+
+- Turn off Claude Code's agent view in drover agents, so ← on an empty prompt no longer leaves the card's session
+
 ## [0.20.0](https://github.com/aapzu/drover/compare/v0.19.2...v0.20.0) - 2026-11-26
 
 - Add quick tasks: agent sessions with no card, column or PR, opened with `w`; the Quick tasks run in setting picks a worktree or the main checkout

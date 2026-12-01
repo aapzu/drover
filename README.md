@@ -38,9 +38,11 @@ activity, so don't run it with `go run`.
 ### Updating
 
 When the board opens it checks GitHub for a newer release, at most once a day,
-and says so in the footer. Press `U` to download it, verify its checksum and
-replace the binary, then restart the board to use it. `drover update` does the
-same from the shell, and `drover update --check` only reports.
+and says so in the footer. That startup check is the only one that is cached.
+Press `V` to check for updates right now, or `U` to look up the newest release
+and install it: both always ask GitHub. Installing verifies the checksum and
+replaces the binary, then offers to restart the board on it. `drover update`
+does the same from the shell, and `drover update --check` only reports.
 
 Local builds and `go install` of a commit never check; `go install ...@latest` does, and `U` replaces that binary too. Turn the check off with
 `disableUpdateCheck` or `DROVER_NO_UPDATE_CHECK=1`.
@@ -81,9 +83,8 @@ dragging. Layout is saved in `ui.json` in the project's state
 directory.
 
 In live mode (`tab` or a click on the preview) every key goes to the agent,
-`ctrl+c` included, except `ctrl+z`, which is ignored so it can't stop the agent.
-`ctrl+q` and `esc` return to the board, and `ctrl+k` opens the command palette.
-Interrupt the agent with `ctrl+c`, or attach with `enter` when it needs `esc`.
+`esc` and `ctrl+c` included, except `ctrl+z`, which is ignored so it can't stop
+the agent. `ctrl+q` returns to the board, and `ctrl+k` opens the command palette.
 `shift+enter` inserts a newline in terminals that report it (iTerm2, xterm);
 elsewhere use `alt+enter`.
 
@@ -239,7 +240,9 @@ When an Executing agent finishes a turn and its reply asks you for a decision or
   anything deletes the card, and its worktree and that unused branch if it has
   any.
 - **Worktree per task.** Entering an agent column without `noWorktree` creates
-  `.drover/worktrees/drover-<N>` on branch `<slug>-<id8>` from the base branch.
+  `.drover/worktrees/drover-<N>` on branch `<slug>-<id8>` from the base branch
+  (the configured `defaultBaseBranch`, else `main`, `master` or the branch
+  checked out in the project root).
   Moving a card never removes it: Done suspends the agent and keeps the
   worktree, and archiving the card removes it, asking first if there are
   uncommitted changes. Branches are never deleted, except the unused one of a
@@ -457,6 +460,8 @@ more in that column), so a pile of merged PRs doesn't fill Done.
   from the first column gets no card at all. Existing split cards stay.
 - `{{prUrl}}`, `{{prNumber}}`, `{{prTitle}}` and `{{prBranch}}` work in
   automations. `{{branchName}}` is the PR's branch when known.
+- A card with a branch and no PR picks up the open PR on that branch (one you
+  opened by hand, say) without moving. It is looked up once a minute.
 - `gh pr view` refreshes every open PR's card once a minute. Cards
   show `✓ approved`, `✗ changes`, `⇉ queued` (in the merge queue), `merged`
   and `released`.
@@ -743,9 +748,11 @@ drover ask "which cards are waiting on review?"
   write the `#`). Columns are ids or names. A prompt of `-` is read from stdin.
 - Without `--force`, `rm` fails when the card's worktree has uncommitted
   changes. `--force` discards them. The branch is kept.
-- `add` puts the card in the first column and starts no agent. `add -c` into
-  another agent column starts the agent, like a move. If that fails the card
-  stays in the first column and the command says why. `add --review` is `-c`
+- `add` puts the card in the first column and starts no agent. `add -c` creates
+  the card in that column instead, and an agent column starts the agent. If
+  that fails no card is left and the command says why. `add --linear -c` still
+  imports into the first column and moves the card, which stays there if the
+  move fails. `add --review` is `-c`
   with the review lane's entry column; it can't be combined with `-c`.
 - `add --linear` imports the issue, so the board needs `LINEAR_API_KEY`. The
   title and prompt come from the issue, and one already on the board is refused.
@@ -785,13 +792,13 @@ It takes no agent slot and isn't a card, so `idleTimeoutMinutes` and slot
 evictions never suspend it.
 
 - The panel needs a terminal at least 100 columns wide and 8 rows tall. `:`
-  focuses it, so every key, `ctrl+c` included, goes to Claude except `ctrl+q`
-  and `esc`, which return to the board and hide the panel, and `ctrl+k`, which
+  focuses it, so every key, `esc` and `ctrl+c` included, goes to Claude except
+  `ctrl+q`, which returns to the board and hides the panel, and `ctrl+k`, which
   opens the command palette over it. You can also click the
   panel to focus it, and use the mouse wheel to scroll it.
 - From the board, `Z` (or a click on the panel's top border) makes the panel
-  fill the whole screen. Click the border again or press `ctrl+q` or `esc` to put it
-  back beside the board; `ctrl+q` or `esc` once more hides it. Fullscreen needs only
+  fill the whole screen. Click the border again or press `ctrl+q` to put it
+  back beside the board; `ctrl+q` once more hides it. Fullscreen needs only
   40 columns and the same 8 rows.
 - It is the `claude --model sonnet` TUI in a session on the private tmux server
   (`tmux -L drover ls`), started in the repo. It stops when the board that
