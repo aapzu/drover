@@ -154,8 +154,11 @@ Each column takes these fields:
 
 A model or effort change respawns the agent with `--resume`. A permission
 change switches it in place while it is idle, and respawns it when that fails
-or the new mode is left to Claude Code. A card keeps one conversation across
-every column.
+or the new mode is left to Claude Code. A respawn, or a suspend on a move into
+a plain column, waits until the agent's background tasks (subagents, background
+shells) finish, since stopping the agent would kill them. A move to Done or a
+suspend you ask for stops it at once, and the card log notes any background
+tasks that were lost. A card keeps one conversation across every column.
 
 ```json
 {

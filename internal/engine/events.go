@@ -712,6 +712,10 @@ func (e *Engine) stopPending(taskID, key string) bool {
 		due = s != nil && s.StopPending && s.Status == store.StatusRunning &&
 			key == store.MainSession && !isAgentColumn(col) && !col.KeepAgent
 	}
+	if due && s.HasBackground() {
+		e.mu.Unlock()
+		return false
+	}
 	if s != nil {
 		s.StopPending = false
 	}
