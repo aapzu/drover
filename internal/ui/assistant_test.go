@@ -616,7 +616,7 @@ func TestDroppingACardOnThePanelDoesNothing(t *testing.T) {
 	m := open(t, assistantModel(t))
 	m.mode = modeBoard
 	l := m.layout()
-	m.drag = dragState{kind: dragCard, task: m.snap.Tasks[0].ID, fromCol: 0, x: l.boardW + 2, y: l.bodyY + 2}
+	m.drag = dragState{kind: dragCard, task: m.snap.Tasks[0].ID, x: l.boardW + 2, y: l.bodyY + 2}
 	_, cmd := update(m, tea.MouseMsg{X: l.boardW + 2, Y: l.bodyY + 2, Action: tea.MouseActionRelease})
 	if cmd != nil {
 		t.Error("dropping a card on the assistant moved it")
@@ -1032,7 +1032,7 @@ func TestDroppingACardOnAColumnStillMovesItBesideThePanel(t *testing.T) {
 		}
 		l := m.layout()
 		x, y := l.cols[1].x+2, l.bodyY+columnHeaderHeight+1
-		m.drag = dragState{kind: dragCard, task: m.snap.Tasks[0].ID, fromCol: 0, x: x, y: y}
+		m.drag = dragState{kind: dragCard, task: m.snap.Tasks[0].ID, x: x, y: y}
 		m, cmd := update(m, tea.MouseMsg{X: x, Y: y, Action: tea.MouseActionRelease})
 		if cmd == nil || m.col != 1 || m.drag.kind != dragNone {
 			t.Errorf("panel %v: drop on a column: cmd nil %v, col %d, drag %v", panel, cmd == nil, m.col, m.drag.kind)

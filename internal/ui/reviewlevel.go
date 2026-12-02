@@ -18,6 +18,7 @@ type reviewLevelState struct {
 	number int
 	cursor int
 	start  func() tea.Cmd
+	batch  *batchMove
 }
 
 // askReviewLevel opens the level picker when starting t's agent would run
@@ -36,6 +37,7 @@ func (m Model) updateReviewLevel(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch k := msg.String(); {
 	case k == "esc" || k == "q":
 		m.mode = modeBoard
+		m.cancelLevels()
 		return m, nil
 	case k == "up" || k == "k":
 		m.level.cursor = max(0, m.level.cursor-1)
@@ -49,12 +51,18 @@ func (m Model) updateReviewLevel(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.mode = modeBoard
-	if err := m.eng.SetReviewLevel(m.level.task, engine.ReviewLevels[m.level.cursor]); err != nil {
-		m.setFlash(fmt.Sprintf("#%d: %v", m.level.number, err))
-		return m, nil
+	level := m.level
+	if err := m.eng.SetReviewLevel(level.task, engine.ReviewLevels[level.cursor]); err != nil {
+		if level.batch != nil {
+			m.flashIfDone(level.batch.settle(false, fmt.Errorf("#%d: %w", level.number, err)))
+		} else {
+			m.setFlash(fmt.Sprintf("#%d: %v", level.number, err))
+		}
+		return m, m.nextLevel()
 	}
 	m.snap = m.eng.Snapshot()
-	return m, m.level.start()
+	start := level.start()
+	return m, tea.Batch(start, m.nextLevel())
 }
 
 func (m Model) renderReviewLevel() string {

@@ -69,8 +69,9 @@ Then bring in the Claude Code work you already have:
 
 Press `?` for every shortcut, or `ctrl+k` to search cards (enter opens one full screen) or run a command.
 
-With the mouse on (`M` toggles it), drag a card onto another column to move it, double-click
-a card to attach, drag a column's right edge, the preview's top border or the review lane's
+With the mouse on (`M` toggles it), drag a card onto another column to move it, ctrl+click
+cards (or shift+click for the range from the last click) and drag any of them to move
+them all, double-click a card to attach, drag a column's right edge, the preview's top border or the review lane's
 divider to resize, click the preview to type into the agent, click the assistant
 panel to type into it, and click a row of the quick tasks panel to select it
 (double-click attaches). Dragging over the preview or the assistant panel
@@ -79,7 +80,9 @@ word, triple click a line, and dragging after either extends the selection by
 words or lines. While you type into an agent that reads mouse reports
 (`disableMouse` off), clicks go to it instead. To select text anywhere else with the
 terminal's own selection, hold Option on macOS or Shift elsewhere while
-dragging. Layout is saved in `ui.json` in the project's state
+dragging. Terminals often keep Shift and Ctrl clicks for themselves, so `space` also
+selects the card under the cursor, `shift+↑↓` extends the selection, `H`/`L` and `m` move
+the selected cards, and `esc` clears it. Layout is saved in `ui.json` in the project's state
 directory.
 
 In live mode (`tab` or a click on the preview) every key goes to the agent,

@@ -214,9 +214,11 @@ func TestWheelGoesToAgentThatTracksMouse(t *testing.T) {
 }
 
 // mouseModel is three columns of two cards with a temp project root so saving the layout works.
-func mouseModel(t *testing.T) Model {
+func mouseModel(t *testing.T) Model { return mouseModelWith(t, 2) }
+
+func mouseModelWith(t *testing.T, tasksPerColumn int) Model {
 	t.Helper()
-	m := testModel(120, 40, 3, 2)
+	m := testModel(120, 40, 3, tasksPerColumn)
 	m.eng = &engine.Engine{Root: t.TempDir()}
 	return m
 }
@@ -491,14 +493,15 @@ func TestDropTarget(t *testing.T) {
 		want int
 	}{
 		{"not dragging", dragState{kind: dragPending, x: 45, y: y}, -1},
-		{"over another column", dragState{kind: dragCard, fromCol: 0, x: 45, y: y}, 1},
-		{"over a column's empty space", dragState{kind: dragCard, fromCol: 0, x: 85, y: l.bodyY + 20}, 2},
-		{"over the source column", dragState{kind: dragCard, fromCol: 0, x: 5, y: y}, -1},
-		{"over the header row", dragState{kind: dragCard, fromCol: 0, x: 45, y: 0}, -1},
-		{"over the preview", dragState{kind: dragCard, fromCol: 0, x: 45, y: l.previewY + 2}, -1},
+		{"over another column", dragState{kind: dragCard, x: 45, y: y}, 1},
+		{"over a column's empty space", dragState{kind: dragCard, x: 85, y: l.bodyY + 20}, 2},
+		{"over the source column", dragState{kind: dragCard, x: 5, y: y}, -1},
+		{"over the header row", dragState{kind: dragCard, x: 45, y: 0}, -1},
+		{"over the preview", dragState{kind: dragCard, x: 45, y: l.previewY + 2}, -1},
 	}
 	for _, tt := range tests {
 		m.drag = tt.drag
+		m.drag.task = m.tasksForColumn(0)[0].ID
 		if got := m.dropTarget(l); got != tt.want {
 			t.Errorf("%s: drop target %d, want %d", tt.name, got, tt.want)
 		}
