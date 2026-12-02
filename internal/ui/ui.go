@@ -1472,6 +1472,26 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.prefs.ColumnWidths[cols[m.col].ID] = clamp(c.width+step, minResizedWidth, m.columnsWidth())
 			m.savePrefs()
 		}
+	case "[", "]":
+		if !m.hasReviewLane() {
+			m.setFlash(noReviewLane)
+			break
+		}
+		l := m.layout()
+		if l.laneH == 0 {
+			m.setFlash(oneLaneShown)
+			break
+		}
+		lo, hi := laneBounds(l.boardH)
+		if lo > hi {
+			break
+		}
+		step := 2
+		if msg.String() == "[" {
+			step = -2
+		}
+		m.prefs.ReviewLaneHeight = clamp(l.laneH+step, lo, hi)
+		m.savePrefs()
 	case "0":
 		m.prefs.PreviewHeight, m.prefs.AssistantWidth, m.prefs.ColumnWidths, m.prefs.Density = 0, 0, map[string]int{}, densityNormal
 		m.prefs.ReviewLaneHeight = 0

@@ -24,6 +24,7 @@ const (
 
 	tooSmallForAssistant = "The terminal is too small for the assistant panel"
 	noReviewLane         = `No review lane: give columns "lane": "review" in your config, or W writes the default board`
+	oneLaneShown         = "Resizing needs both lanes shown: R shows the review lane, X the main one"
 )
 
 var (
