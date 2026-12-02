@@ -4,6 +4,8 @@ Add a bullet under Unreleased in every pull request that isn't labelled no-relea
 
 ## Unreleased
 
+## [0.25.0](https://github.com/aapzu/drover/compare/v0.24.1...v0.25.0) - 2026-12-02
+
 - A card's PR opened outside drover is found right after its agent's turn ends, and a failed PR lookup now shows a notice
 
 ## [0.24.1](https://github.com/aapzu/drover/compare/v0.24.0...v0.24.1) - 2026-12-02
