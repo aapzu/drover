@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -34,12 +35,8 @@ func TestBoardKeysMoveTheSelection(t *testing.T) {
 		{"up stops at the first card", []tea.KeyMsg{special(tea.KeyUp), special(tea.KeyUp)}, 0, "c"},
 		{"G", []tea.KeyMsg{key("G")}, 0, "a"},
 		{"g", []tea.KeyMsg{key("G"), key("g")}, 0, "c"},
-		{"l", []tea.KeyMsg{key("l")}, 1, ""},
-		{"right", []tea.KeyMsg{special(tea.KeyRight)}, 1, ""},
-		{"h", []tea.KeyMsg{key("l"), key("h")}, 0, "c"},
-		{"left stops at the first column", []tea.KeyMsg{special(tea.KeyLeft)}, 0, "c"},
-		{"l stops at the last column", []tea.KeyMsg{key("l"), key("l"), key("l"), key("l"), key("l"), key("l")}, 4, ""},
-		{"j in an empty column", []tea.KeyMsg{key("l"), key("j"), key("G"), key("g")}, 1, ""},
+		{"l stays when every column after is empty", []tea.KeyMsg{key("l")}, 0, "c"},
+		{"right stays when every column after is empty", []tea.KeyMsg{special(tea.KeyRight)}, 0, "c"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -57,6 +54,46 @@ func TestBoardKeysMoveTheSelection(t *testing.T) {
 				t.Errorf("selected %v, want %q", cur, tt.card)
 			}
 		})
+	}
+}
+
+func TestBoardKeysSkipEmptyColumns(t *testing.T) {
+	m := testModel(120, 40, 5, 1)
+	m.snap.Tasks = slices.DeleteFunc(m.snap.Tasks, func(task *store.Task) bool {
+		return task.ColumnID == "c1" || task.ColumnID == "c2" || task.ColumnID == "c4"
+	})
+	for i, want := range []struct {
+		key string
+		col int
+	}{{"l", 3}, {"l", 3}, {"h", 0}, {"h", 0}} {
+		m, _ = update(m, key(want.key))
+		if m.col != want.col {
+			t.Fatalf("step %d: %q left col = %d, want %d", i, want.key, m.col, want.col)
+		}
+	}
+}
+
+func TestBoardKeysLeaveAnEmptyFocusedColumn(t *testing.T) {
+	m := testModel(120, 40, 5, 1)
+	m.snap.Tasks = slices.DeleteFunc(m.snap.Tasks, func(task *store.Task) bool {
+		return task.ColumnID == "c1" || task.ColumnID == "c2" || task.ColumnID == "c4"
+	})
+	m.col = 1
+	for _, k := range []string{"j", "k", "G", "g"} {
+		m, _ = update(m, key(k))
+		if m.col != 1 || m.current() != nil {
+			t.Fatalf("%q in an empty column: col %d, current %v", k, m.col, m.current())
+		}
+	}
+	for _, want := range []struct {
+		key string
+		col int
+	}{{"l", 3}, {"h", 0}} {
+		m.col = 1
+		m, _ = update(m, key(want.key))
+		if m.col != want.col {
+			t.Errorf("%q from the empty column left col = %d, want %d", want.key, m.col, want.col)
+		}
 	}
 }
 
