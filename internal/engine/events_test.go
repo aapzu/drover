@@ -40,7 +40,7 @@ func TestStopHookLoopMovesToWaiting(t *testing.T) {
 	const tool = `{"hook_event_name":"PreToolUse","tool_name":"Bash"}`
 	const prompt = `{"hook_event_name":"UserPromptSubmit","prompt":"hi"}`
 	const failure = `{"hook_event_name":"StopFailure","error":"server_error"}`
-	const turnEnd = 3
+	const turnEnd = 4
 	for name, tc := range map[string]struct {
 		lines     []string
 		hookStops int

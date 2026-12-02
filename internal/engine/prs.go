@@ -27,11 +27,11 @@ func (e *Engine) pollPRs() []func() {
 	e.lastPRPoll = time.Now()
 	flow := e.board.PRFlow
 	var open, merged []string
-	unlinked := map[string]string{}
+	unlinked := map[string]branchRef{}
 	for _, t := range e.state.Tasks {
 		col, _, _ := e.board.Column(t.ColumnID)
-		if t.PR == nil && e.isRepo && !col.IsDone() && t.GroupID == "" && !t.Quick && t.Branch != "" && t.Branch != t.BaseBranch && agentIdle(t) {
-			unlinked[t.ID] = t.Branch
+		if ref, ok := e.branchLookup(t); ok {
+			unlinked[t.ID] = ref
 		}
 		if t.PR == nil || col.IsDone() && !reviewedOpen(t) {
 			continue
@@ -71,13 +71,11 @@ func (e *Engine) pollPRs() []func() {
 		e.scanTranscripts(scans)
 		var wg sync.WaitGroup
 		slots := make(chan struct{}, prLookups)
-		for id, branch := range unlinked {
+		for id, ref := range unlinked {
 			slots <- struct{}{}
 			wg.Go(func() {
 				defer func() { <-slots }()
-				if e.attachBranchPR(id, branch) {
-					e.refreshPR(id)
-				}
+				e.findBranchPR(id, ref)
 			})
 		}
 		for _, id := range open {
@@ -103,8 +101,59 @@ func (e *Engine) pollPRs() []func() {
 	}}
 }
 
+// branchRef is where to look for the branch a card's PR would be opened from.
+type branchRef struct{ recorded, base, dir string }
+
+// branch is the one to look the PR up on: the recorded branch, or the one
+// checked out in the worktree when the agent renamed the recorded one away.
+// It runs git, so call it without mu.
+func (r branchRef) branch() string {
+	if r.dir == "" || gitx.BranchExists(r.dir, r.recorded) {
+		return r.recorded
+	}
+	if live := gitx.CurrentBranch(r.dir); live != "" && live != r.base {
+		return live
+	}
+	return r.recorded
+}
+
+// branchLookup is where to look for the PR of t, which has none yet and a
+// branch of its own, once its agent is idle. Called with mu held.
+func (e *Engine) branchLookup(t *store.Task) (branchRef, bool) {
+	col, _, _ := e.board.Column(t.ColumnID)
+	if t.PR != nil || !e.isRepo || col.IsDone() || t.GroupID != "" || t.Quick || t.Branch == "" || t.Branch == t.BaseBranch || !agentIdle(t) {
+		return branchRef{}, false
+	}
+	return branchRef{recorded: t.Branch, base: t.BaseBranch, dir: t.WorktreePath}, true
+}
+
+// lookupBranchPR looks for the PR of one card, such as right after its turn
+// ends, instead of waiting for the next poll.
+func (e *Engine) lookupBranchPR(id string) {
+	var ref branchRef
+	ok := false
+	e.mu.Lock()
+	if t := e.find(id); t != nil {
+		ref, ok = e.branchLookup(t)
+	}
+	e.mu.Unlock()
+	if ok {
+		e.findBranchPR(id, ref)
+	}
+}
+
+// findBranchPR attaches the PR on ref's branch, refreshes it and moves the
+// card along. It runs gh and git, so call it without mu.
+func (e *Engine) findBranchPR(id string, ref branchRef) {
+	if e.attachBranchPR(id, ref.branch()) {
+		e.refreshPR(id)
+		e.shipTask(e.taskByID(id))
+	}
+}
+
 // attachBranchPR gives the card the open PR on its branch, one drover never
-// saw the agent create, such as one opened by hand.
+// saw the agent create, such as one opened by hand. The card moves to the
+// prFlow's opened column like one whose agent opened the PR.
 // It reports whether it attached one.
 func (e *Engine) attachBranchPR(id, branch string) bool {
 	found, ok, err := gh.ForBranch(e.Root, branch)
@@ -117,11 +166,12 @@ func (e *Engine) attachBranchPR(id, branch string) bool {
 	defer unlock()
 	attached := false
 	e.with(func() {
-		if card == nil || card.PR != nil || card.Branch != branch || !agentIdle(card) ||
+		if card == nil || card.PR != nil || !agentIdle(card) ||
 			slices.ContainsFunc(e.state.Tasks, func(o *store.Task) bool { return o.PR != nil && o.PR.URL == found.URL }) {
 			return
 		}
 		card.PR = &store.PR{URL: found.URL, Number: found.Number, Title: found.Title, Author: found.Author.Login}
+		card.PRMovePending = e.flowColumn(e.startRef(false)).ID != ""
 		card.AddLog(fmt.Sprintf("Found PR #%d on branch %s", found.Number, branch))
 		attached = true
 	})
@@ -129,12 +179,14 @@ func (e *Engine) attachBranchPR(id, branch string) bool {
 }
 
 // noteBranchPRLookup logs a failed branch lookup on the card once per distinct
-// error, and forgets the error when a lookup succeeds. A lookup that changes
-// nothing doesn't save the state.
+// error, and notifies once per distinct error across cards. It forgets the
+// error when a lookup succeeds. A lookup that changes nothing doesn't save the
+// state.
 func (e *Engine) noteBranchPRLookup(id, branch string, err error) {
 	e.mu.Lock()
 	if err == nil {
 		delete(e.branchPRErrs, id)
+		e.branchPRNotice = ""
 	}
 	changed := err != nil && e.branchPRErrs[id] != err.Error()
 	e.mu.Unlock()
@@ -142,9 +194,15 @@ func (e *Engine) noteBranchPRLookup(id, branch string, err error) {
 		return
 	}
 	e.with(func() {
-		if card := e.find(id); card != nil {
-			e.branchPRErrs[id] = err.Error()
-			card.AddLog(fmt.Sprintf("Looking for a PR on branch %s failed: %v", branch, err))
+		card := e.find(id)
+		if card == nil || e.branchPRErrs[id] == err.Error() {
+			return
+		}
+		e.branchPRErrs[id] = err.Error()
+		card.AddLog(fmt.Sprintf("Looking for a PR on branch %s failed: %v", branch, err))
+		if e.branchPRNotice != err.Error() {
+			e.branchPRNotice = err.Error()
+			e.notify("#%d: looking for a PR on %s failed: %v", card.Number, branch, err)
 		}
 	})
 }

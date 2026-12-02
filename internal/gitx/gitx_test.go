@@ -488,6 +488,9 @@ func TestToplevelCurrentBranchAndHasCommits(t *testing.T) {
 	if got := CurrentBranch(root); got != "main" {
 		t.Errorf("CurrentBranch = %q", got)
 	}
+	if !BranchExists(root, "main") || BranchExists(root, "other") {
+		t.Error("BranchExists is wrong for main or a missing branch")
+	}
 	git(t, root, "checkout", "-q", "--detach")
 	if got := CurrentBranch(root); got != "" {
 		t.Errorf("detached CurrentBranch = %q, want empty", got)

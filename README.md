@@ -460,7 +460,9 @@ more in that column), so a pile of merged PRs doesn't fill Done.
 - `{{prUrl}}`, `{{prNumber}}`, `{{prTitle}}` and `{{prBranch}}` work in
   automations. `{{branchName}}` is the PR's branch when known.
 - A card with a branch and no PR picks up the open PR on that branch (one you
-  opened by hand, say) without moving. It is looked up once a minute.
+  opened by hand or a script made, say) and moves to the prFlow's `opened`
+  column like one its agent opened. It follows the branch the agent renamed it
+  to, and looks once a minute and right after a turn ends.
 - `gh pr view` refreshes every open PR's card once a minute. Cards
   show `✓ approved`, `✗ changes`, `⇉ queued` (in the merge queue), `merged`
   and `released`.

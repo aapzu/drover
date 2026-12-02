@@ -52,6 +52,7 @@ type Engine struct {
 	prPolling        atomic.Bool
 	prScanErrs       map[string]string
 	branchPRErrs     map[string]string
+	branchPRNotice   string
 	meMu             sync.Mutex
 	me               string
 	meErr            error

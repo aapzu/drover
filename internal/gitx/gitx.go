@@ -393,6 +393,9 @@ func linksTo(path, target string) bool {
 	return err == nil && got == target
 }
 
+// BranchExists reports whether dir has a local branch of that name.
+func BranchExists(dir, branch string) bool { return refExists(dir, "refs/heads/"+branch) }
+
 func CurrentBranch(dir string) string {
 	out, _ := run(dir, "branch", "--show-current")
 	return out
