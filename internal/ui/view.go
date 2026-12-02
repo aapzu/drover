@@ -826,6 +826,7 @@ var helpKeys = [][2]string{
 	{"p", "toggle live preview"},
 	{"+ / -", "taller / shorter preview"},
 	{"< / >", "narrower / wider column"},
+	{"[ / ]", "shorter / taller review lane"},
 	{"z", "card size: normal, compact, tall with last reply"},
 	{"0", "reset layout"},
 	{"drag", "select text in the preview or assistant and copy it (double click a word, triple click a line)"},
