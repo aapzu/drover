@@ -361,6 +361,21 @@ func (m Model) stepColumn(i, dir int) int {
 	return i
 }
 
+// stepFocus is the nearest column from i in direction dir that the board draws
+// and holds cards, or i when there is none.
+func (m Model) stepFocus(i, dir int) int {
+	for j := i; ; {
+		next := m.stepColumn(j, dir)
+		switch {
+		case next == j:
+			return i
+		case len(m.tasksForColumn(next)) > 0:
+			return next
+		}
+		j = next
+	}
+}
+
 // shownColumn is col if the board draws it, else the nearest one before it, or
 // after it when none before it is drawn.
 func (m Model) shownColumn(col int) int {
@@ -1254,9 +1269,9 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case liveExitKey:
 		m.assist.open, m.assist.full = false, false
 	case "left", "h":
-		m.col = m.stepColumn(m.col, -1)
+		m.col = m.stepFocus(m.col, -1)
 	case "right", "l":
-		m.col = m.stepColumn(m.col, 1)
+		m.col = m.stepFocus(m.col, 1)
 	case "up", "k", "down", "j":
 		tasks := m.tasksForColumn(m.col)
 		if len(tasks) == 0 {

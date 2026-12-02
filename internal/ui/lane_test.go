@@ -121,13 +121,13 @@ func TestNavigationWalksIntoTheLaneAndSkipsItWhenHidden(t *testing.T) {
 		t.Errorf("l from the last main column went to %d, want the lane's first", m.col)
 	}
 	m, _ = update(m, key("h"))
-	if m.col != 1 {
-		t.Errorf("h from the lane's first column went to %d, want 1", m.col)
+	if m.col != 0 {
+		t.Errorf("h from the lane's first column went to %d, want 0 (column 1 is empty)", m.col)
 	}
 
 	m.prefs.ReviewLane = ptr(false)
 	m, _ = update(m, key("l"))
-	if m.col != 1 {
+	if m.col != 0 {
 		t.Errorf("l into a hidden lane went to %d", m.col)
 	}
 }
@@ -401,8 +401,8 @@ func TestNavigationStaysInTheReviewLaneWhileMainIsHidden(t *testing.T) {
 		t.Errorf("h from the lane's first column went to %d", m.col)
 	}
 	m, _ = update(m, key("l"))
-	if m.col != 3 {
-		t.Errorf("l went to %d, want 3", m.col)
+	if m.col != 2 {
+		t.Errorf("l went to %d, want 2 (column 3 is empty)", m.col)
 	}
 }
 

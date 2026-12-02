@@ -6,6 +6,35 @@ Add a bullet under Unreleased in every pull request that isn't labelled no-relea
 
 - `[` and `]` make the review lane shorter or taller from the keyboard
 
+## [0.22.7](https://github.com/aapzu/drover/compare/v0.22.6...v0.22.7) - 2026-12-02
+
+- The issue import says when your assigned issues are already on the board instead of "No open issues assigned to you"
+
+## [0.22.6](https://github.com/aapzu/drover/compare/v0.22.5...v0.22.6) - 2026-12-02
+
+- Keyboard navigation skips empty columns, and clicking an empty column no longer moves the focus
+
+## [0.22.5](https://github.com/aapzu/drover/compare/v0.22.4...v0.22.5) - 2026-12-02
+
+- Moving a card no longer kills its agent's background tasks: the restart or suspend waits until they finish
+
+## [0.22.4](https://github.com/aapzu/drover/compare/v0.22.3...v0.22.4) - 2026-12-01
+
+- Find a card's PR on its renamed branch and move it to In review ([#195](https://github.com/aapzu/drover/pull/195))
+
+## [0.22.3](https://github.com/aapzu/drover/compare/v0.22.2...v0.22.3) - 2026-12-01
+
+- Show in the card's activity log and the alert why an agent exited when it was killed or failed, with its last output
+- Cards whose agent renamed the branch now find their PR and move to the opened column
+
+## [0.22.2](https://github.com/aapzu/drover/compare/v0.22.1...v0.22.2) - 2026-12-01
+
+- Send esc to the agent in live mode and the assistant panel again; ctrl+q is the only way back to the board
+
+## [0.22.1](https://github.com/aapzu/drover/compare/v0.22.0...v0.22.1) - 2026-12-01
+
+- Worktrees branch from the project's checked-out branch when it has no `main` or `master`, instead of failing and interrupting the agent after you approve a plan
+
 ## [0.22.0](https://github.com/aapzu/drover/compare/v0.21.1...v0.22.0) - 2026-11-27
 
 - Cards pick up a PR that is already open on their branch, so you can search for it by number
