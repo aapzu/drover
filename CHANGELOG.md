@@ -4,6 +4,8 @@ Add a bullet under Unreleased in every pull request that isn't labelled no-relea
 
 ## Unreleased
 
+## [0.22.6](https://github.com/aapzu/drover/compare/v0.22.5...v0.22.6) - 2026-12-02
+
 - Keyboard navigation skips empty columns, and clicking an empty column no longer moves the focus
 
 ## [0.22.5](https://github.com/aapzu/drover/compare/v0.22.4...v0.22.5) - 2026-12-02
