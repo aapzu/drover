@@ -203,6 +203,9 @@ func TestAttachBranchPRLogsALookupFailureOncePerError(t *testing.T) {
 
 	e.attachBranchPR(card.ID, card.Branch)
 	e.attachBranchPR(card.ID, card.Branch)
+	if n := notice(e); !strings.Contains(n, "#1: looking for a PR on me/feature failed") || notice(e) != "" {
+		t.Errorf("first notice %q, want one about the failed lookup", n)
+	}
 	if got := strings.Count(logText(card), "Looking for a PR on branch me/feature failed: gh pr list: not logged in"); got != 1 || card.PR != nil {
 		t.Errorf("failure logged %d times, PR %+v; want once and no PR", got, card.PR)
 	}
@@ -230,6 +233,100 @@ esac`)
 	}
 	if card.PR == nil || card.PR.State != "OPEN" || card.PR.Branch != "me/feature" || card.PR.Error != "" || card.ColumnID != "review" {
 		t.Errorf("PR %+v, column %q; want PR #9 attached, refreshed and the card moved to review", card.PR, card.ColumnID)
+	}
+}
+
+func TestBranchPRLookupFailureNotifiesOncePerErrorAcrossCards(t *testing.T) {
+	fail := func(msg string) { pathGh(t, "echo '"+msg+"' >&2\nexit 1") }
+	e := boardEngine(t, prFlowBoard)
+	a := branchCard(e)
+	b := &store.Task{ID: "b", Number: 2, ColumnID: "exec", Branch: "me/other", BaseBranch: "main"}
+	e.state.Tasks = append(e.state.Tasks, b)
+	lookupBoth := func() {
+		e.attachBranchPR(a.ID, a.Branch)
+		e.attachBranchPR(b.ID, b.Branch)
+	}
+
+	fail("not logged in")
+	lookupBoth()
+	if n := notice(e); !strings.Contains(n, "not logged in") || notice(e) != "" {
+		t.Errorf("first notice %q; want exactly one for two cards failing alike", n)
+	}
+	if !hasLog(a, "not logged in") || !hasLog(b, "not logged in") {
+		t.Errorf("logs %v, %v; want each card to log the failure", a.Log, b.Log)
+	}
+
+	fail("rate limited")
+	lookupBoth()
+	if n := notice(e); !strings.Contains(n, "rate limited") || notice(e) != "" {
+		t.Errorf("notice %q; want one for a different error", n)
+	}
+
+	fakeBranchGh(t, `[]`)
+	e.attachBranchPR(a.ID, a.Branch)
+	fail("rate limited")
+	e.attachBranchPR(b.ID, b.Branch)
+	if n := notice(e); !strings.Contains(n, "#2") || !strings.Contains(n, "rate limited") {
+		t.Errorf("notice %q; want the same outage to notify again for a card that gh's recovery didn't reach", n)
+	}
+}
+
+func TestDeleteTaskForgetsItsBranchPRError(t *testing.T) {
+	e := boardEngine(t, prFlowBoard)
+	card := branchCard(e)
+	card.ID = "card-with-a-long-id"
+	e.branchPRErrs[card.ID] = "boom"
+
+	if err := e.DeleteTask(card.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.branchPRErrs) != 0 {
+		t.Errorf("branchPRErrs = %v; want the deleted card's error forgotten", e.branchPRErrs)
+	}
+}
+
+func TestLookupBranchPRFindsTheCardsPRAndMovesIt(t *testing.T) {
+	pathGh(t, `case "$1 $2" in
+"pr list") echo '[{"number":9,"title":"Feature","url":"https://github.com/o/r/pull/9","author":{"login":"me"}}]';;
+"pr view") echo '{"title":"Feature","headRefName":"me/feature","state":"OPEN","author":{"login":"me"}}';;
+esac`)
+	e := boardEngine(t, prFlowBoard)
+	e.isRepo = true
+	card := branchCard(e)
+
+	e.lookupBranchPR(card.ID)
+	if card.PR == nil || card.PR.Number != 9 || card.PR.State != "OPEN" || card.PRMovePending || card.ColumnID != "review" {
+		t.Errorf("PR %+v, move pending %v, column %q; want #9 attached and refreshed, and the card in review", card.PR, card.PRMovePending, card.ColumnID)
+	}
+}
+
+func TestLookupBranchPRSkipsCardsThatCantHaveOne(t *testing.T) {
+	for name, change := range map[string]func(*Engine, *store.Task){
+		"a card with a PR":      func(_ *Engine, c *store.Task) { c.PR = &store.PR{Number: 7, State: "MERGED"} },
+		"a card on the base":    func(_ *Engine, c *store.Task) { c.Branch = "main" },
+		"a quick task":          func(_ *Engine, c *store.Task) { c.Quick = true },
+		"a split card":          func(_ *Engine, c *store.Task) { c.GroupID = "owner" },
+		"a card in done":        func(_ *Engine, c *store.Task) { c.ColumnID = "done" },
+		"a card without branch": func(_ *Engine, c *store.Task) { c.Branch = "" },
+		"a card outside a repo": func(e *Engine, _ *store.Task) { e.isRepo = false },
+		"a card mid-turn": func(_ *Engine, c *store.Task) {
+			c.Sessions = map[string]*store.Session{store.MainSession: {Status: store.StatusRunning, Activity: store.ActivityThinking}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			marker := filepath.Join(t.TempDir(), "called")
+			pathGh(t, "touch "+marker+"\necho '[]'")
+			e := boardEngine(t, prFlowBoard)
+			e.isRepo = true
+			card := branchCard(e)
+			change(e, card)
+
+			e.lookupBranchPR(card.ID)
+			e.lookupBranchPR("missing")
+			if _, err := os.Stat(marker); err == nil {
+				t.Error("gh ran for a card that can't have a branch PR")
+			}
+		})
 	}
 }
 

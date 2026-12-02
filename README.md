@@ -468,7 +468,8 @@ more in that column), so a pile of merged PRs doesn't fill Done.
   automations. `{{branchName}}` is the PR's branch when known.
 - A card with a branch and no PR picks up the open PR on the branch its
   worktree is on now (one you opened by hand, or after the agent renamed the
-  branch) and moves like one the agent opened. It is looked up once a minute.
+  branch) and moves like one the agent opened. It is looked up once a minute and
+  right after the card's turn ends, and a failed lookup shows a notice.
 - `gh pr view` refreshes every open PR's card once a minute. Cards
   show `✓ approved`, `✗ changes`, `⇉ queued` (in the merge queue), `merged`
   and `released`.

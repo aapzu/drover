@@ -251,6 +251,7 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 				e.alert(t, alertNeedsYou, "can't stop: a Stop hook keeps sending it back")
 				s.TurnInVisit = true
 			}
+			out = append(out, func() { e.lookupBranchPR(taskID) })
 			out = append(out, func() { e.scanUsage(taskID, key) })
 			out = append(out, func() { e.summarize(taskID, key, reply) })
 			next := func() {
