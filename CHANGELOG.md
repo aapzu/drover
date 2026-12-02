@@ -1,8 +1,6 @@
 # Changelog
 
-Add a bullet under Unreleased in every pull request that isn't labelled no-release. The release moves it under the new version, or lists the merged pull request titles if Unreleased is empty.
-
-## Unreleased
+Release notes are generated from the files in `changelog.d/`; see its README.
 
 ## [0.22.0](https://github.com/aapzu/drover/compare/v0.21.1...v0.22.0) - 2026-11-27
 
