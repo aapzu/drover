@@ -171,7 +171,7 @@ func TestIssueTrackerFollowsTheBoardSetting(t *testing.T) {
 	if e.Tracker() != config.TrackerLinear || e.TrackerName() != "Linear" || e.TrackerReady() {
 		t.Fatalf("default tracker %q %q ready %v", e.Tracker(), e.TrackerName(), e.TrackerReady())
 	}
-	if _, err := e.IssueList(context.Background()); err == nil || !strings.Contains(err.Error(), "LINEAR_API_KEY") {
+	if _, _, err := e.IssueList(context.Background()); err == nil || !strings.Contains(err.Error(), "LINEAR_API_KEY") {
 		t.Errorf("Linear list without a key: %v", err)
 	}
 
@@ -183,13 +183,13 @@ func TestIssueTrackerFollowsTheBoardSetting(t *testing.T) {
 		t.Fatalf("github tracker %q %q ready %v", e.Tracker(), e.TrackerName(), e.TrackerReady())
 	}
 	ctx := context.Background()
-	issues, err := e.IssueList(ctx)
+	issues, _, err := e.IssueList(ctx)
 	if err != nil || len(issues) != 2 || issues[0].Key != "GH-7" {
 		t.Fatalf("IssueList = %+v, %v", issues, err)
 	}
 	e.ImportIssues(issues[:1])
-	if issues, _ = e.IssueList(ctx); len(issues) != 1 || issues[0].Key != "GH-8" {
-		t.Errorf("an imported issue is listed again: %+v", issues)
+	if issues, onBoard, _ := e.IssueList(ctx); len(issues) != 1 || issues[0].Key != "GH-8" || onBoard != 1 {
+		t.Errorf("an imported issue is listed again: %+v, %d on the board", issues, onBoard)
 	}
 	one, err := e.IssueByRef(ctx, "#8")
 	if err != nil || one.Key != "GH-8" {
@@ -310,15 +310,15 @@ func TestLinearIssuesSkipsTheOnesOnTheBoard(t *testing.T) {
 	if e.TrackerReady() {
 		t.Error("TrackerReady without a client")
 	}
-	if _, err := e.IssueList(context.Background()); err == nil || !strings.Contains(err.Error(), "LINEAR_API_KEY") {
+	if _, _, err := e.IssueList(context.Background()); err == nil || !strings.Contains(err.Error(), "LINEAR_API_KEY") {
 		t.Errorf("IssueList without a key = %v", err)
 	}
 
 	e.linear, _ = linearServer(t)
 	e.state.Tasks = []*store.Task{{ID: "a", Issue: &store.Issue{Provider: "linear", ID: "i1"}}, {ID: "b"}}
-	issues, err := e.IssueList(context.Background())
-	if !e.TrackerReady() || err != nil || len(issues) != 1 || issues[0].Key != "DX-2" {
-		t.Errorf("TrackerReady = %v, IssueList = %+v, %v, want only DX-2", e.TrackerReady(), issues, err)
+	issues, onBoard, err := e.IssueList(context.Background())
+	if !e.TrackerReady() || err != nil || len(issues) != 1 || issues[0].Key != "DX-2" || onBoard != 1 {
+		t.Errorf("TrackerReady = %v, IssueList = %+v, %d on the board, %v, want only DX-2 and 1 on the board", e.TrackerReady(), issues, onBoard, err)
 	}
 }
 
