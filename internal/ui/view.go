@@ -3,7 +3,9 @@ package ui
 import (
 	"cmp"
 	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -437,9 +439,10 @@ func stuckStarting(s *store.Session) bool {
 // siblings the card stands for.
 func (m Model) renderCard(t *store.Task, width int, active, dragged bool, folded int) string {
 	content := width - 4
-	title := fmt.Sprintf("#%d %s", t.Number, taskTitle(t))
+	name := linkPRs(taskTitle(t), m.snap.RepoURL, t.PR)
+	title := fmt.Sprintf("#%d %s", t.Number, name)
 	if t.Issue != nil {
-		title = fmt.Sprintf("#%d %s %s", t.Number, t.Issue.Key, taskTitle(t))
+		title = fmt.Sprintf("#%d %s %s", t.Number, t.Issue.Key, name)
 	}
 	g := m.groupOf(t)
 	sibling := m.isSibling(g, t)
@@ -564,6 +567,30 @@ func (m Model) isSibling(g *cardGroup, t *store.Task) bool {
 	}
 	cur := m.current()
 	return cur != nil && cur != t && slices.Contains(g.members, cur)
+}
+
+var titlePR = regexp.MustCompile(`(?i)\bPR[ -]?(#?(\d+))\b`)
+
+// linkPRs links the PR numbers a title mentions, like "PR 21" or "PR #21", to
+// the pull request in the repo at repoURL, or to pr when it has that number.
+func linkPRs(title, repoURL string, pr *store.PR) string {
+	var b strings.Builder
+	end := 0
+	for _, loc := range titlePR.FindAllStringSubmatchIndex(title, -1) {
+		number := title[loc[4]:loc[5]]
+		url := ""
+		switch {
+		case pr != nil && pr.URL != "" && strconv.Itoa(pr.Number) == number:
+			url = pr.URL
+		case repoURL != "":
+			url = repoURL + "/pull/" + number
+		default:
+			continue
+		}
+		b.WriteString(title[end:loc[2]] + ansi.SetHyperlink(url) + title[loc[2]:loc[3]] + ansi.ResetHyperlink())
+		end = loc[3]
+	}
+	return b.String() + title[end:]
 }
 
 // cardRef is the card's PR, or the branch its agent works on.
