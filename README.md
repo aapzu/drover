@@ -913,7 +913,5 @@ Every pull request merged to `main` publishes a release with binaries. Label
 each PR with exactly one of `patch`, `minor`, `major` or `no-release` (a CI
 check requires it); `no-release` skips the release.
 
-Add a bullet under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) in each PR
-that isn't labelled `no-release`. The release moves it under the new version;
-if Unreleased is empty it lists the merged pull request titles instead, so
-write PR titles for readers.
+Add a file under [changelog.d/](changelog.d/README.md) in each PR that isn't
+labelled `no-release`, so PRs never conflict on [CHANGELOG.md](CHANGELOG.md).
