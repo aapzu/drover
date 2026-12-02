@@ -614,6 +614,19 @@ func TestStopPendingGuards(t *testing.T) {
 	}
 }
 
+func TestStopPendingWaitsForBackgroundTasks(t *testing.T) {
+	s := &store.Session{Status: store.StatusRunning, StopPending: true, Background: []string{"bg1"}}
+	task := &store.Task{ID: "t1", ColumnID: "c", Sessions: map[string]*store.Session{store.MainSession: s}}
+	e := &Engine{Root: t.TempDir(), state: &store.State{Tasks: []*store.Task{task}}, board: &config.Board{Columns: []config.Column{{ID: "c"}}}}
+	if e.stopPending("t1", store.MainSession) || !s.StopPending || s.Status != store.StatusRunning {
+		t.Fatalf("stopped with a background task running: stopPending=%v status=%s", s.StopPending, s.Status)
+	}
+	s.Background = nil
+	if !e.stopPending("t1", store.MainSession) || s.Status != store.StatusSuspended {
+		t.Errorf("not stopped once the background task finished: status=%s", s.Status)
+	}
+}
+
 func TestScheduleToolsFillTheSessionsSchedules(t *testing.T) {
 	s := &store.Session{}
 	consumeLines(t, s,
