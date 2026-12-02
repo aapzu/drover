@@ -5,6 +5,7 @@ Add a bullet under Unreleased in every pull request that isn't labelled no-relea
 ## Unreleased
 
 - A card's PR opened outside drover is found right after its agent's turn ends, and a failed PR lookup now shows a notice
+- `[` and `]` make the review lane shorter or taller from the keyboard
 
 ## [0.22.7](https://github.com/aapzu/drover/compare/v0.22.6...v0.22.7) - 2026-12-02
 
