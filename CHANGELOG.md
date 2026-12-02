@@ -4,6 +4,8 @@ Add a bullet under Unreleased in every pull request that isn't labelled no-relea
 
 ## Unreleased
 
+## [0.24.0](https://github.com/aapzu/drover/compare/v0.23.0...v0.24.0) - 2026-12-02
+
 - Select several cards (ctrl/shift+click, or space and shift+up/down) and drag or move them together
 
 ## [0.23.0](https://github.com/aapzu/drover/compare/v0.22.7...v0.23.0) - 2026-12-02
