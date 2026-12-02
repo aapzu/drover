@@ -773,9 +773,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.applySnap(msg.snap)
 		if msg.batch != nil {
-			m.flashIfDone(msg.batch.settle(msg.err == nil, msg.err))
+			m.flashIfDone(msg.batch.settle(msg.err))
 		}
-		if msg.confirm != nil {
+		if msg.confirm != nil && m.mode != modeReviewLevel {
 			m.mode = modeConfirm
 			m.confirmText = msg.confirmText
 			m.confirmAction = msg.confirm
@@ -813,6 +813,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case externalAttachMsg:
 		if msg.cmd != nil {
 			return m, attachExternal(msg.cmd)
+		}
+		if m.mode == modeReviewLevel {
+			m.setFlash(fmt.Sprintf("#%d runs in another terminal (pid %d); attach again to take it over", msg.number, msg.pid))
+			return m, nil
 		}
 		m.confirmTakeOver(msg.id, msg.number, msg.pid)
 		return m, nil
@@ -1869,8 +1873,8 @@ func (m Model) updateMove(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if !m.anyOutside(cards, target.ID) {
 		return m, nil
 	}
-	m.col = m.shownColumn(i)
 	if slices.Contains(cards, t) {
+		m.col = m.shownColumn(i)
 		m.selected[target.ID] = t.ID
 	}
 	cmd := m.moveCards(cards, target)

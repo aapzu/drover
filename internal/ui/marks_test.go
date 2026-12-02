@@ -227,6 +227,35 @@ func TestMovingKeysActOnTheMarkedCards(t *testing.T) {
 	if got := m.busy["c1-t1"]; got.column != "c2" {
 		t.Errorf("c1-t1 busy = %+v, want moving to c2", got)
 	}
+
+	b := m.busy["c0-t0"].batch
+	if b == nil || b.target != "" {
+		t.Fatalf("batch = %+v, want one with no single target", b)
+	}
+	m, _ = update(m, actionDoneMsg{id: "c0-t0", snap: m.snap, batch: b})
+	m, _ = update(m, actionDoneMsg{id: "c1-t1", snap: m.snap, batch: b})
+	if m.flash != "Moved 2 cards" {
+		t.Errorf("flash = %q, want the summary without a column", m.flash)
+	}
+}
+
+func TestThePickerNamesTheMarkedCardsNotTheCursorsCard(t *testing.T) {
+	m := tallMouseModel(t)
+	m = clickCard(m, colX0, cardY(m, 0), true, false)
+	m = clickCard(m, colX0, cardY(m, 1), true, false)
+	m.col = 1
+	m.selected["c1"] = "c1-t2"
+
+	m, _ = update(m, key("m"))
+	view := ansi.Strip(m.renderMovePicker())
+	if !strings.Contains(view, "Move 2 cards to…") || strings.Contains(view, "(current)") {
+		t.Errorf("picker:\n%s", view)
+	}
+
+	m, _ = update(m, key("3"))
+	if m.col != 1 {
+		t.Errorf("focus moved to column %d though the cursor's card stayed", m.col)
+	}
 }
 
 func TestTheMovePickerMovesTheMarkedCards(t *testing.T) {
@@ -270,17 +299,17 @@ func TestABatchFlashesOnceWhenItsLastCardSettles(t *testing.T) {
 
 func TestSettlingABatch(t *testing.T) {
 	b := &batchMove{target: "Done", pending: 3, skipped: 1}
-	if msg, done := b.settle(true, nil); done || msg != "" {
+	if msg, done := b.settle(nil); done || msg != "" {
 		t.Fatalf("first card: %q %v", msg, done)
 	}
-	b.settle(false, errors.New("boom"))
-	msg, done := b.settle(true, nil)
+	b.settle(errors.New("boom"))
+	msg, done := b.settle(nil)
 	if !done || msg != "Moved 2 cards to Done; 1 failed: boom; 1 busy, skipped" {
 		t.Errorf("summary = %q, done %v", msg, done)
 	}
 
 	one := &batchMove{pending: 1}
-	if msg, _ := one.settle(true, nil); msg != "Moved 1 card" {
+	if msg, _ := one.settle(nil); msg != "Moved 1 card" {
 		t.Errorf("mixed targets: %q", msg)
 	}
 }
@@ -455,10 +484,82 @@ func TestATakeOverNeverReplacesAnOpenLevelPicker(t *testing.T) {
 	}
 }
 
+func TestAConfirmNeverReplacesAnOpenLevelPicker(t *testing.T) {
+	m := twoImportedReviews(t)
+	m, _ = boardPress(t, m, "L")
+	asked := m.level.task
+
+	m, _ = update(m, actionDoneMsg{id: "x", snap: m.snap, confirm: func() tea.Cmd { return nil }, confirmText: "Archive?"})
+	if m.mode != modeReviewLevel || m.level.task != asked || len(m.levelQueue) != 1 || m.level.batch == nil {
+		t.Errorf("mode %v, asking %q, queue %d, batch %v; want the picker and its queue untouched", m.mode, m.level.task, len(m.levelQueue), m.level.batch)
+	}
+
+	m, _ = update(m, externalAttachMsg{id: "x", number: 3, pid: 99})
+	if m.mode != modeReviewLevel || len(m.levelQueue) != 1 {
+		t.Errorf("after an external attach: mode %v, queue %d", m.mode, len(m.levelQueue))
+	}
+}
+
+func TestAFailedLevelOpensTheNextCardsPicker(t *testing.T) {
+	m := twoImportedReviews(t)
+	m, _ = boardPress(t, m, "L")
+	b, first := m.level.batch, m.level.task
+	if err := m.eng.SetReviewLevel(first, "high"); err != nil {
+		t.Fatal(err)
+	}
+
+	next, _ := m.updateReviewLevel(key("enter"))
+	m = next.(Model)
+	if m.mode != modeReviewLevel || m.level.task == first || len(m.levelQueue) != 0 {
+		t.Fatalf("mode %v, asking %q, queue %d; want the second card's picker", m.mode, m.level.task, len(m.levelQueue))
+	}
+
+	second := m.level.task
+	next, _ = m.updateReviewLevel(key("enter"))
+	m = next.(Model)
+	m, _ = update(m, actionDoneMsg{id: second, snap: m.snap, batch: b})
+	if want := "Moved 1 card to "; !strings.HasPrefix(m.flash, want) || !strings.Contains(m.flash, "; 1 failed: #") {
+		t.Errorf("flash = %q, want %q… 1 failed: #N: …", m.flash, want)
+	}
+}
+
+func TestQueuedCardsThatNeedNoLevelAnymoreStartAtOnce(t *testing.T) {
+	for name, change := range map[string]func(m *Model, id string){
+		"already has a level": func(m *Model, id string) {
+			if err := m.eng.SetReviewLevel(id, "high"); err != nil {
+				t.Fatal(err)
+			}
+			m.snap = m.eng.Snapshot()
+		},
+		"is gone": func(m *Model, id string) {
+			if err := m.eng.DeleteTask(id); err != nil {
+				t.Fatal(err)
+			}
+			m.snap = m.eng.Snapshot()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := twoImportedReviews(t)
+			m, _ = boardPress(t, m, "L")
+			queued := m.levelQueue[0].id
+			change(&m, queued)
+
+			next, cmd := m.updateReviewLevel(key("enter"))
+			m = next.(Model)
+			if cmd == nil || m.mode != modeBoard || len(m.levelQueue) != 0 {
+				t.Errorf("cmd nil %v, mode %v, queue %d; want the queued card started without a picker", cmd == nil, m.mode, len(m.levelQueue))
+			}
+			if _, ok := m.busy[queued]; !ok {
+				t.Errorf("busy = %+v, want %s moving", m.busy, queued)
+			}
+		})
+	}
+}
+
 func TestCancelledCardsAreCountedInTheSummary(t *testing.T) {
 	b := &batchMove{target: "Done", pending: 2, moved: 1}
-	b.settle(false, errCancelled)
-	msg, done := b.settle(false, errCancelled)
+	b.settle(errCancelled)
+	msg, done := b.settle(errCancelled)
 	if !done || msg != "Moved 1 card to Done; 2 cancelled" {
 		t.Errorf("summary = %q, done %v", msg, done)
 	}

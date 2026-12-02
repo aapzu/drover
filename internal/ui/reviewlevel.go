@@ -54,15 +54,17 @@ func (m Model) updateReviewLevel(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	level := m.level
 	if err := m.eng.SetReviewLevel(level.task, engine.ReviewLevels[level.cursor]); err != nil {
 		if level.batch != nil {
-			m.flashIfDone(level.batch.settle(false, fmt.Errorf("#%d: %w", level.number, err)))
+			m.flashIfDone(level.batch.settle(fmt.Errorf("#%d: %w", level.number, err)))
 		} else {
 			m.setFlash(fmt.Sprintf("#%d: %v", level.number, err))
 		}
-		return m, m.nextLevel()
+		next := m.nextLevel()
+		return m, next
 	}
 	m.snap = m.eng.Snapshot()
 	start := level.start()
-	return m, tea.Batch(start, m.nextLevel())
+	next := m.nextLevel()
+	return m, tea.Batch(start, next)
 }
 
 func (m Model) renderReviewLevel() string {

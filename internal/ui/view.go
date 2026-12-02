@@ -781,8 +781,11 @@ func (m Model) renderMovePicker() string {
 	if t == nil {
 		return ""
 	}
-	lines := []string{bold.Render(fmt.Sprintf("Move #%d to…", t.Number)), ""}
-	cur := m.columnOf(t)
+	title, cur := fmt.Sprintf("Move #%d to…", t.Number), m.columnOf(t)
+	if len(m.marked) > 0 {
+		title, cur = fmt.Sprintf("Move %s to…", countCards(len(m.markedTasks()))), ""
+	}
+	lines := []string{bold.Render(title), ""}
 	for i, c := range m.moveColumns() {
 		marker := "  "
 		if i == m.moveSel {

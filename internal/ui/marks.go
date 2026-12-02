@@ -141,7 +141,8 @@ func (m Model) anyOutside(cards []*store.Task, colID string) bool {
 }
 
 // stepMark applies shift+up/down as the cursor moves from cur to next: it marks
-// both, or unmarks cur when next is already marked (moving back over the marks).
+// both, or unmarks cur only when both are already marked (moving back over the
+// marks).
 func (m *Model) stepMark(cur, next *store.Task) {
 	m.editMarks(func(set map[string]bool) {
 		if set[cur.ID] && set[next.ID] {
@@ -176,14 +177,14 @@ type batchMove struct {
 
 var errCancelled = errors.New("cancelled")
 
-// settle records one card's outcome: moved, or failed with err. A card that
-// turned busy meanwhile counts as skipped, one whose review level prompt was
-// dismissed as cancelled. It returns the summary to flash once no card is
-// pending.
-func (b *batchMove) settle(moved bool, err error) (string, bool) {
+// settle records one card's outcome: moved when err is nil, else failed. A
+// card that turned busy meanwhile counts as skipped, one whose review level
+// prompt was dismissed as cancelled. It returns the summary to flash once no
+// card is pending.
+func (b *batchMove) settle(err error) (string, bool) {
 	b.pending--
 	switch {
-	case moved:
+	case err == nil:
 		b.moved++
 	case errors.Is(err, errBusy):
 		b.skipped++
@@ -198,12 +199,15 @@ func (b *batchMove) settle(moved bool, err error) (string, bool) {
 	return b.summary(), true
 }
 
-func (b *batchMove) summary() string {
-	cards := "card"
-	if b.moved != 1 {
-		cards = "cards"
+func countCards(n int) string {
+	if n == 1 {
+		return "1 card"
 	}
-	msg := fmt.Sprintf("Moved %d %s", b.moved, cards)
+	return fmt.Sprintf("%d cards", n)
+}
+
+func (b *batchMove) summary() string {
+	msg := "Moved " + countCards(b.moved)
 	if b.target != "" {
 		msg += " to " + b.target
 	}
@@ -299,7 +303,7 @@ func (m *Model) cancelLevels() {
 	m.levelQueue = nil
 	cancel := func(b *batchMove) {
 		if b != nil {
-			m.flashIfDone(b.settle(false, errCancelled))
+			m.flashIfDone(b.settle(errCancelled))
 		}
 	}
 	cancel(m.level.batch)

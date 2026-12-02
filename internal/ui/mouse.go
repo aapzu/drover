@@ -326,8 +326,8 @@ func (m Model) isDragged(id string) bool {
 // dropTarget is the column a dragged card would land in, or -1.
 func (m Model) dropTarget(l layout) int { return m.dropColumn(l, m.drag) }
 
-// dropColumn is dropTarget for the drag d, which must carry a card out of
-// the column it would land in.
+// dropColumn is dropTarget for the drag d: the column under the drag, or -1
+// when it isn't over a column or every carried card is already there.
 func (m Model) dropColumn(l layout, d dragState) int {
 	if d.kind != dragCard {
 		return -1
