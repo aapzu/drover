@@ -54,7 +54,6 @@ type Board struct {
 	Notifications         Notifications `json:"notifications"`
 	AutoName              bool          `json:"autoName"`
 	SplitByPR             bool          `json:"splitByPR"`
-	DisableMouse          bool          `json:"disableMouse,omitempty"`
 	IssueTracker          string        `json:"issueTracker,omitempty"`
 	QuickWorkdir          string        `json:"quickWorkdir,omitempty"`
 	DisableUpdateCheck    bool          `json:"disableUpdateCheck,omitempty"`
@@ -283,14 +282,6 @@ func (b *Board) useDefaultBoard() {
 	if b.ArchiveDoneAfter == "" {
 		b.ArchiveDoneAfter = def.ArchiveDoneAfter
 	}
-}
-
-// ClaudeEnv is the environment drover adds to every claude session it starts.
-func (b *Board) ClaudeEnv() map[string]string {
-	if b != nil && b.DisableMouse {
-		return map[string]string{"CLAUDE_CODE_DISABLE_MOUSE": "1"}
-	}
-	return nil
 }
 
 // dropTodo removes columns with the "todo" role, which no longer exists, and

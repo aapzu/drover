@@ -76,8 +76,8 @@ panel to type into it, and click a row of the quick tasks panel to select it
 (double-click attaches). Dragging over the preview or the assistant panel
 selects text and copies it, without the panes' borders; double click selects a
 word, triple click a line, and dragging after either extends the selection by
-words or lines. While you type into an agent that reads mouse reports
-(`disableMouse` off), clicks go to it instead. To select text anywhere else with the
+words or lines. While you type into an agent that reads mouse reports,
+clicks go to it instead. To select text anywhere else with the
 terminal's own selection, hold Option on macOS or Shift elsewhere while
 dragging. Layout is saved in `ui.json` in the project's state
 directory.
@@ -91,7 +91,7 @@ elsewhere use `alt+enter`.
 
 The mouse wheel over the preview scrolls the agent's history, as do `pgup` /
 `pgdown` on the board. When the agent has no history and doesn't read mouse
-reports (for example with `disableMouse`), the wheel sends it `pgup` /
+reports, the wheel sends it `pgup` /
 `pgdown`. Typing in live mode jumps back to the bottom.
 
 ## Columns
@@ -296,7 +296,6 @@ reloaded while the board runs.
   "idleTimeoutMinutes": 0,
   "notifications": { "turnDone": true, "needsYou": true, "planReady": true, "exited": true, "cooldownSeconds": 10 },
   "autoName": true,
-  "disableMouse": false,
   "disableUpdateCheck": false
 }
 ```
@@ -319,10 +318,6 @@ reloaded while the board runs.
 - `E` renames the selected card: the input starts with its current title and
   swaps in a suggestion made the same way as `autoName`'s, unless you've started
   typing. It works whether or not `autoName` is on.
-- **`disableMouse`** (default `false`) starts agents and the assistant with
-  `CLAUDE_CODE_DISABLE_MOUSE=1` and turns tmux's mouse mode off in their
-  sessions, so your terminal handles selection and scrolling when you attach.
-  It applies to sessions started or resumed after you change it.
 - **`disableUpdateCheck`** (default `false`) stops the board from checking
   GitHub for a newer release when it opens. See [Updating](#updating).
 - **`issueTracker`** (`"linear"`, the default, or `"github"`) picks the issue
