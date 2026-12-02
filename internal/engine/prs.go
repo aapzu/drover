@@ -185,12 +185,13 @@ func (e *Engine) attachBranchPR(id, branch string) bool {
 
 // noteBranchPRLookup logs a failed branch lookup on the card once per distinct
 // error, and notifies once per distinct error across cards. It forgets the
-// error when a lookup succeeds. A lookup that changes nothing doesn't save the
+// errors when any lookup succeeds, so a card that no lookup reaches meanwhile
+// reports the next outage too. A lookup that changes nothing doesn't save the
 // state.
 func (e *Engine) noteBranchPRLookup(id, branch string, err error) {
 	e.mu.Lock()
 	if err == nil {
-		delete(e.branchPRErrs, id)
+		clear(e.branchPRErrs)
 		e.branchPRNotice = ""
 	}
 	changed := err != nil && e.branchPRErrs[id] != err.Error()

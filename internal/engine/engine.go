@@ -579,6 +579,7 @@ func (e *Engine) deleteCard(t, owner *store.Task) error {
 		}
 	}
 	e.with(func() {
+		delete(e.branchPRErrs, t.ID)
 		if len(members) > 1 && t == owner {
 			e.handOver(owner, members[1])
 		}
