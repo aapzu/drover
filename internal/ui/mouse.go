@@ -78,7 +78,7 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			}
 			return m.scrollPreview(-3)
 		}
-		if m.mode == modeLive || m.mode == modeAssistant || (h.kind != hitCard && h.kind != hitColumn) {
+		if m.mode == modeLive || m.mode == modeAssistant || (h.kind != hitCard && h.kind != hitColumn) || len(m.tasksForColumn(h.col)) == 0 {
 			return m, nil
 		}
 		m.col = h.col
@@ -108,7 +108,9 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 				startX: msg.X, startY: msg.Y, x: msg.X, y: msg.Y, clickAt: time.Now(), clickFor: h.task.ID}
 		case hitColumn:
 			m.mode = modeBoard
-			m.col = h.col
+			if len(m.tasksForColumn(h.col)) > 0 {
+				m.col = h.col
+			}
 		case hitQuick:
 			m.mode = modeQuick
 			if h.task == nil {
