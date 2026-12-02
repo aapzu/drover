@@ -98,8 +98,12 @@ func (m *Model) pruneMarks() {
 	}
 }
 
-// actOn are the cards a command acts on: the marked ones, else t.
+// actOn are the cards a command acts on: the marked ones, else t. A quick task
+// is never marked, so it acts alone.
 func (m Model) actOn(t *store.Task) []*store.Task {
+	if t != nil && t.Quick {
+		return []*store.Task{t}
+	}
 	if cards := m.markedTasks(); len(cards) > 0 {
 		return cards
 	}
@@ -164,12 +168,14 @@ type cardMove struct {
 	target config.Column
 }
 
-// batchMove tallies a move of several cards so the board reports it once, when
-// the last card is settled.
-type batchMove struct {
+// batch tallies one command run on several cards so the board reports it
+// once, when the last card is settled. verb opens the summary ("Moved", "Sent
+// to") and target, when set, closes it as " to target".
+type batch struct {
+	verb      string
 	target    string
 	pending   int
-	moved     int
+	done      int
 	skipped   int
 	cancelled int
 	errs      []string
@@ -177,15 +183,15 @@ type batchMove struct {
 
 var errCancelled = errors.New("cancelled")
 
-// settle records one card's outcome: moved when err is nil, else failed. A
+// settle records one card's outcome: done when err is nil, else failed. A
 // card that turned busy meanwhile counts as skipped, one whose review level
 // prompt was dismissed as cancelled. It returns the summary to flash once no
 // card is pending.
-func (b *batchMove) settle(err error) (string, bool) {
+func (b *batch) settle(err error) (string, bool) {
 	b.pending--
 	switch {
 	case err == nil:
-		b.moved++
+		b.done++
 	case errors.Is(err, errBusy):
 		b.skipped++
 	case errors.Is(err, errCancelled):
@@ -206,8 +212,8 @@ func countCards(n int) string {
 	return fmt.Sprintf("%d cards", n)
 }
 
-func (b *batchMove) summary() string {
-	msg := "Moved " + countCards(b.moved)
+func (b *batch) summary() string {
+	msg := b.verb + " " + countCards(b.done)
 	if b.target != "" {
 		msg += " to " + b.target
 	}
@@ -226,12 +232,12 @@ func (b *batchMove) summary() string {
 	return msg
 }
 
-// levelAsk is a card waiting for its review level before it moves.
+// levelAsk is a card waiting for its review level before its agent starts.
 type levelAsk struct {
 	id     string
 	number int
 	start  func() tea.Cmd
-	batch  *batchMove
+	batch  *batch
 }
 
 // moveCards moves each card in tasks to target, skipping those already there.
@@ -244,34 +250,69 @@ func (m *Model) moveCards(tasks []*store.Task, target config.Column) tea.Cmd {
 }
 
 // moveEach moves each card to its own target, dropping those already there.
-// One card goes through moveCmd; several share one summary flash, skip busy
-// cards and ask for review levels one at a time.
 func (m *Model) moveEach(moves []cardMove) tea.Cmd {
 	moves = slices.DeleteFunc(moves, func(mv cardMove) bool { return m.columnOf(mv.task) == mv.target.ID })
-	switch len(moves) {
+	if len(moves) == 0 {
+		return nil
+	}
+	name := moves[0].target.Name
+	jobs := make([]cardJob, 0, len(moves))
+	eng, busy := m.eng, m.busy
+	for _, mv := range moves {
+		if mv.target.Name != name {
+			name = ""
+		}
+		id, number, target := mv.task.ID, mv.task.Number, mv.target
+		jobs = append(jobs, cardJob{task: mv.task, level: target.IsAgent(), run: func(b *batch) tea.Cmd {
+			return moveTo(eng, busy, id, number, target, b)
+		}})
+	}
+	return m.runJobs("Moved", name, jobs)
+}
+
+// cardJob is one card's share of a command that acts on several cards. level
+// is set when starting the card's agent may first ask for a review level.
+type cardJob struct {
+	task  *store.Task
+	level bool
+	run   func(b *batch) tea.Cmd
+}
+
+// cardRun does a command's work on card t, as one of the cards of batch b or,
+// when b is nil, alone. It gets the engine and busy map to capture, as a job
+// can outlive the Model it was made from.
+type cardRun func(eng *engine.Engine, busy map[string]op, t *store.Task, b *batch) tea.Cmd
+
+// runJobs runs each job. One card runs on its own and reports as usual; several
+// share one summary flash, skip busy cards and ask for review levels one at a
+// time. A job can run after the Model has moved on (from the level picker), so
+// it must capture the engine and busy map, not the Model.
+func (m *Model) runJobs(verb, target string, jobs []cardJob) tea.Cmd {
+	switch len(jobs) {
 	case 0:
 		return nil
 	case 1:
-		return m.moveCmd(moves[0].task, moves[0].target)
-	}
-	b := &batchMove{target: moves[0].target.Name}
-	var cmds []tea.Cmd
-	for _, mv := range moves {
-		if mv.target.Name != b.target {
-			b.target = ""
+		job := jobs[0]
+		run := func() tea.Cmd { return job.run(nil) }
+		if job.level && m.askReviewLevel(job.task, run) {
+			return nil
 		}
-		if _, working := m.busy[mv.task.ID]; working {
+		return run()
+	}
+	b := &batch{verb: verb, target: target}
+	var cmds []tea.Cmd
+	for _, job := range jobs {
+		if _, working := m.busy[job.task.ID]; working {
 			b.skipped++
 			continue
 		}
 		b.pending++
-		id, number, target, eng, busy := mv.task.ID, mv.task.Number, mv.target, m.eng, m.busy
-		start := func() tea.Cmd { return moveInBatch(eng, busy, id, number, target, b) }
-		if target.IsAgent() && engine.UnleveledReview(mv.task) {
-			m.levelQueue = append(m.levelQueue, levelAsk{id, number, start, b})
+		run := func() tea.Cmd { return job.run(b) }
+		if job.level && engine.UnleveledReview(job.task) {
+			m.levelQueue = append(m.levelQueue, levelAsk{job.task.ID, job.task.Number, run, b})
 			continue
 		}
-		cmds = append(cmds, start())
+		cmds = append(cmds, run())
 	}
 	if b.pending == 0 {
 		m.setFlash(b.summary())
@@ -279,6 +320,86 @@ func (m *Model) moveEach(moves []cardMove) tea.Cmd {
 	}
 	cmds = append(cmds, m.nextLevel())
 	return tea.Batch(cmds...)
+}
+
+// runEach runs run on each card as one command named by verb. level, if set,
+// says which cards may ask for a review level before their agent starts.
+func (m *Model) runEach(verb string, cards []*store.Task, level func(*store.Task) bool, run cardRun) tea.Cmd {
+	eng, busy := m.eng, m.busy
+	jobs := make([]cardJob, 0, len(cards))
+	for _, t := range cards {
+		jobs = append(jobs, cardJob{task: t, level: level != nil && level(t), run: func(b *batch) tea.Cmd { return run(eng, busy, t, b) }})
+	}
+	return m.runJobs(verb, "", jobs)
+}
+
+// toggleEach sets a flag on the cards, or clears it when every card has it, and
+// leaves cards already in that state alone. setVerb and clearVerb open the
+// summary.
+func (m *Model) toggleEach(setVerb, clearVerb string, cards []*store.Task, has func(*store.Task) bool, run func(eng *engine.Engine, busy map[string]op, t *store.Task, set bool, b *batch) tea.Cmd) tea.Cmd {
+	set := slices.ContainsFunc(cards, func(t *store.Task) bool { return !has(t) })
+	cards = slices.DeleteFunc(slices.Clone(cards), func(t *store.Task) bool { return has(t) == set })
+	verb := clearVerb
+	if set {
+		verb = setVerb
+	}
+	return m.runEach(verb, cards, nil, func(eng *engine.Engine, busy map[string]op, t *store.Task, b *batch) tea.Cmd {
+		return run(eng, busy, t, set, b)
+	})
+}
+
+// byAgent drops the cards that share an agent with an earlier one, so that
+// agent is acted on once.
+func (m Model) byAgent(cards []*store.Task) []*store.Task {
+	seen := map[string]bool{}
+	return slices.DeleteFunc(slices.Clone(cards), func(t *store.Task) bool {
+		owner := store.Owner(m.snap.Tasks, t).ID
+		dup := seen[owner]
+		seen[owner] = true
+		return dup
+	})
+}
+
+// liveAgents are the cards that have a running agent, one per agent.
+func (m Model) liveAgents(cards []*store.Task) []*store.Task {
+	return m.byAgent(slices.DeleteFunc(slices.Clone(cards), func(t *store.Task) bool { return !m.hasLiveSession(t.ID) }))
+}
+
+// sendTargets are the cards with a running agent that a message goes to: the
+// marked cards, else t. Cards sharing an agent count once.
+func (m Model) sendTargets(t *store.Task) []*store.Task {
+	return m.liveAgents(m.actOn(t))
+}
+
+// deleteText is the confirm prompt for deleting cards: what is stopped,
+// removed and kept.
+func (m Model) deleteText(cards []*store.Task) string {
+	if len(cards) == 1 {
+		t := cards[0]
+		what := fmt.Sprintf("#%d %q", t.Number, taskTitle(t))
+		switch {
+		case len(store.Members(m.snap.Tasks, store.Owner(m.snap.Tasks, t))) > 1:
+			return fmt.Sprintf("Delete %s? Only this card goes; its agent keeps working for the other cards. (y/N)", what)
+		case t.Quick && m.snap.Board.QuickDir() == config.QuickRoot:
+			return fmt.Sprintf("Delete quick task %s? Its agent is stopped; the main checkout is left as it is. (y/N)", what)
+		case t.Quick:
+			return fmt.Sprintf("Delete quick task %s? Its agent is stopped and its worktree removed with any uncommitted changes; the branch is kept. (y/N)", what)
+		}
+		return fmt.Sprintf("Delete %s? Its agent is stopped and worktree removed; the branch is kept. (y/N)", what)
+	}
+	text := fmt.Sprintf("Delete %s? Their agents are stopped and worktrees removed; the branches are kept.", countCards(len(cards)))
+	picked := map[string]bool{}
+	for _, t := range cards {
+		picked[t.ID] = true
+	}
+	shared := slices.ContainsFunc(cards, func(t *store.Task) bool {
+		members := store.Members(m.snap.Tasks, store.Owner(m.snap.Tasks, t))
+		return slices.ContainsFunc(members, func(member *store.Task) bool { return !picked[member.ID] })
+	})
+	if shared {
+		text += " An agent shared with other cards keeps working for them."
+	}
+	return text + " (y/N)"
 }
 
 // nextLevel opens the level picker for the next queued card that needs one, and
@@ -301,7 +422,7 @@ func (m *Model) nextLevel() tea.Cmd {
 func (m *Model) cancelLevels() {
 	asks := m.levelQueue
 	m.levelQueue = nil
-	cancel := func(b *batchMove) {
+	cancel := func(b *batch) {
 		if b != nil {
 			m.flashIfDone(b.settle(errCancelled))
 		}

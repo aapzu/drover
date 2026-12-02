@@ -18,7 +18,7 @@ type reviewLevelState struct {
 	number int
 	cursor int
 	start  func() tea.Cmd
-	batch  *batchMove
+	batch  *batch
 }
 
 // askReviewLevel opens the level picker when starting t's agent would run

@@ -81,9 +81,11 @@ words or lines. While you type into an agent that reads mouse reports
 (`disableMouse` off), clicks go to it instead. To select text anywhere else with the
 terminal's own selection, hold Option on macOS or Shift elsewhere while
 dragging. Terminals often keep Shift and Ctrl clicks for themselves, so `space` also
-selects the card under the cursor, `shift+↑↓` extends the selection, `H`/`L` and `m` move
-the selected cards, and `esc` clears it. Layout is saved in `ui.json` in the project's state
-directory.
+selects the card under the cursor, `shift+↑↓` extends the selection and `esc` clears it.
+`H`/`L`, `m`, `s`, `r`, `S`, `u`, `A`, `b`, `P` and `x` act on every selected card: `s`
+reaches the ones with a running agent, cards sharing an agent count once, and `A`, `b` and
+`P` undo themselves when every selected card already has the flag. Layout is saved in
+`ui.json` in the project's state directory.
 
 In live mode (`tab` or a click on the preview) every key goes to the agent,
 `esc` and `ctrl+c` included, except `ctrl+z`, which is ignored so it can't stop

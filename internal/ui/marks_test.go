@@ -286,7 +286,7 @@ func TestMarkedCardsAreCountedAndDrawnAtTheSameHeight(t *testing.T) {
 
 func TestABatchFlashesOnceWhenItsLastCardSettles(t *testing.T) {
 	m := tallMouseModel(t)
-	b := &batchMove{target: "c1", pending: 2}
+	b := &batch{verb: "Moved", target: "c1", pending: 2}
 	m, _ = update(m, actionDoneMsg{id: "c0-t0", snap: m.snap, batch: b, done: "Moved #1 to c1"})
 	if m.flash != "" {
 		t.Errorf("flash after the first card = %q", m.flash)
@@ -298,7 +298,7 @@ func TestABatchFlashesOnceWhenItsLastCardSettles(t *testing.T) {
 }
 
 func TestSettlingABatch(t *testing.T) {
-	b := &batchMove{target: "Done", pending: 3, skipped: 1}
+	b := &batch{verb: "Moved", target: "Done", pending: 3, skipped: 1}
 	if msg, done := b.settle(nil); done || msg != "" {
 		t.Fatalf("first card: %q %v", msg, done)
 	}
@@ -308,7 +308,7 @@ func TestSettlingABatch(t *testing.T) {
 		t.Errorf("summary = %q, done %v", msg, done)
 	}
 
-	one := &batchMove{pending: 1}
+	one := &batch{verb: "Moved", pending: 1}
 	if msg, _ := one.settle(nil); msg != "Moved 1 card" {
 		t.Errorf("mixed targets: %q", msg)
 	}
@@ -427,9 +427,9 @@ func TestABatchOfOnlyBusyCardsSaysSo(t *testing.T) {
 
 func TestABatchMemberThatTurnedBusyStillSettlesTheBatch(t *testing.T) {
 	m := tallMouseModel(t)
-	b := &batchMove{target: "c1", pending: 1}
+	b := &batch{verb: "Moved", target: "c1", pending: 1}
 	m.busy["c0-t0"] = op{label: "committing", at: time.Now()}
-	msg := moveInBatch(fakeFor(m, nil), m.busy, "c0-t0", 1, m.columns()[1], b)().(actionDoneMsg)
+	msg := moveTo(fakeFor(m, nil), m.busy, "c0-t0", 1, m.columns()[1], b)().(actionDoneMsg)
 	if msg.batch != b || !errors.Is(msg.err, errBusy) {
 		t.Fatalf("msg = %+v, want the batch carried with errBusy", msg)
 	}
@@ -444,8 +444,8 @@ func TestABatchMemberThatTurnedBusyStillSettlesTheBatch(t *testing.T) {
 
 func TestABatchCardsResultJoinsTheBatchSummary(t *testing.T) {
 	m := tallMouseModel(t)
-	b := &batchMove{target: "c1", pending: 2}
-	msg := moveInBatch(fakeFor(m, errors.New("boom")), m.busy, "c0-t0", 1, m.columns()[1], b)().(actionDoneMsg)
+	b := &batch{verb: "Moved", target: "c1", pending: 2}
+	msg := moveTo(fakeFor(m, errors.New("boom")), m.busy, "c0-t0", 1, m.columns()[1], b)().(actionDoneMsg)
 	if msg.batch != b || msg.err == nil || !strings.HasPrefix(msg.err.Error(), "#1: ") {
 		t.Fatalf("msg = %+v, want the batch and an error naming the card", msg)
 	}
@@ -453,7 +453,7 @@ func TestABatchCardsResultJoinsTheBatchSummary(t *testing.T) {
 	if m.flash != "" {
 		t.Errorf("flash after the first of two cards = %q", m.flash)
 	}
-	m, _ = update(m, moveInBatch(fakeFor(m, nil), m.busy, "c0-t1", 2, m.columns()[1], b)().(actionDoneMsg))
+	m, _ = update(m, moveTo(fakeFor(m, nil), m.busy, "c0-t1", 2, m.columns()[1], b)().(actionDoneMsg))
 	if want := "Moved 1 card to c1; 1 failed: #1: boom"; m.flash != want {
 		t.Errorf("flash = %q, want %q", m.flash, want)
 	}
@@ -461,7 +461,7 @@ func TestABatchCardsResultJoinsTheBatchSummary(t *testing.T) {
 
 func TestTheSummaryIsKeptWhenTheLastCardNeedsATakeOver(t *testing.T) {
 	m := tallMouseModel(t)
-	b := &batchMove{target: "c1", pending: 2}
+	b := &batch{verb: "Moved", target: "c1", pending: 2}
 	m, _ = update(m, actionDoneMsg{id: "c0-t0", batch: b, snap: m.snap})
 	ext := &engine.ExternalError{ID: "c0-t1", Number: 2, PID: 99}
 	m, _ = update(m, actionDoneMsg{id: "c0-t1", batch: b, snap: m.snap, err: fmt.Errorf("#2: %w", ext)})
@@ -557,7 +557,7 @@ func TestQueuedCardsThatNeedNoLevelAnymoreStartAtOnce(t *testing.T) {
 }
 
 func TestCancelledCardsAreCountedInTheSummary(t *testing.T) {
-	b := &batchMove{target: "Done", pending: 2, moved: 1}
+	b := &batch{verb: "Moved", target: "Done", pending: 2, done: 1}
 	b.settle(errCancelled)
 	msg, done := b.settle(errCancelled)
 	if !done || msg != "Moved 1 card to Done; 2 cancelled" {

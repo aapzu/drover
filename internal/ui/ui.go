@@ -71,7 +71,7 @@ type actionDoneMsg struct {
 	confirmText string
 	confirm     func() tea.Cmd
 	attach      bool
-	batch       *batchMove
+	batch       *batch
 }
 type attachDoneMsg struct {
 	id       string
@@ -189,7 +189,7 @@ type Model struct {
 	moveSel   int
 
 	confirmText   string
-	confirmAction func() tea.Cmd
+	confirmAction func(m *Model) tea.Cmd
 
 	level reviewLevelState
 
@@ -448,8 +448,9 @@ func (m Model) offBoardIn(colID string) int {
 // jumps there at once instead of waiting for the engine.
 type op struct {
 	label, column string
+	number        int
 	at            time.Time
-	batch         *batchMove
+	batch         *batch
 }
 
 // columnOf is the column the card is shown in: the one it is being moved to,
@@ -778,11 +779,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.confirm != nil && m.mode != modeReviewLevel {
 			m.mode = modeConfirm
 			m.confirmText = msg.confirmText
-			m.confirmAction = msg.confirm
+			confirm := msg.confirm
+			m.confirmAction = func(*Model) tea.Cmd { return confirm() }
 			return m, nil
 		}
 		var ext *engine.ExternalError
-		if errors.As(msg.err, &ext) && m.mode != modeReviewLevel {
+		if errors.As(msg.err, &ext) && m.mode != modeReviewLevel && m.mode != modeConfirm {
 			m.confirmTakeOver(ext.ID, ext.Number, ext.PID)
 			return m, nil
 		}
@@ -1103,24 +1105,27 @@ type mover interface {
 
 var errBusy = errors.New("that card is still busy")
 
-// action runs fn off the UI thread and marks the card busy until it returns.
-func (m Model) action(id, label string, fn func() error) tea.Cmd {
-	return runOp(m.eng, m.busy, id, op{label: label}, func() actionDoneMsg {
+// taskOp runs fn off the UI thread and marks card t busy until it returns. t
+// may be one of several cards in batch b.
+func taskOp(eng snapshotter, busy map[string]op, t *store.Task, label string, b *batch, fn func() error) tea.Cmd {
+	return runOp(eng, busy, t.ID, op{label: label, number: t.Number, batch: b}, func() actionDoneMsg {
 		return actionDoneMsg{err: fn()}
 	})
 }
 
 // discardSilent asks the engine to drop the card if it is still untitled.
 func (m Model) discardSilent(id string) tea.Cmd {
-	if t := m.task(id); t == nil || t.Title != "" {
+	t := m.task(id)
+	if t == nil || t.Title != "" {
 		return nil
 	}
 	eng := m.eng
-	return m.action(id, "discarding", func() error { return eng.DiscardSilent(id) })
+	return taskOp(eng, m.busy, t, "discarding", nil, func() error { return eng.DiscardSilent(id) })
 }
 
 // runOp marks the card busy, runs work off the UI thread and returns its
 // result with the board as it stands afterwards. A card runs one op at a time.
+// An error from a card in a batch is prefixed with its number.
 func runOp(eng snapshotter, busy map[string]op, id string, o op, work func() actionDoneMsg) tea.Cmd {
 	if _, working := busy[id]; working {
 		return func() tea.Msg { return actionDoneMsg{id: id, err: errBusy, batch: o.batch} }
@@ -1129,6 +1134,9 @@ func runOp(eng snapshotter, busy map[string]op, id string, o op, work func() act
 	busy[id] = o
 	return func() tea.Msg {
 		msg := work()
+		if msg.err != nil && o.batch != nil {
+			msg.err = fmt.Errorf("#%d: %w", o.number, msg.err)
+		}
 		msg.id, msg.at, msg.snap, msg.batch = id, o.at, eng.Snapshot(), o.batch
 		return msg
 	}
@@ -1154,7 +1162,7 @@ func (m *Model) confirmTakeOver(id string, number, pid int) {
 	m.mode = modeConfirm
 	m.confirmText = fmt.Sprintf("#%d runs in another terminal (pid %d). Stop it there and resume it here? (y/N)", number, pid)
 	eng := m.eng
-	m.confirmAction = func() tea.Cmd {
+	m.confirmAction = func(*Model) tea.Cmd {
 		return func() tea.Msg {
 			err := eng.TakeOver(id)
 			return takeOverDoneMsg{taskID: id, err: err, snap: eng.Snapshot()}
@@ -1167,33 +1175,13 @@ func attachExternal(cmd *exec.Cmd) tea.Cmd {
 	return tea.ExecProcess(cmd, func(err error) tea.Msg { return attachDoneMsg{err: err} })
 }
 
-// moveCmd moves t to target, first asking for the review level when the move
-// starts an imported review.
-func (m *Model) moveCmd(t *store.Task, target config.Column) tea.Cmd {
-	eng, busy, id, number := m.eng, m.busy, t.ID, t.Number
-	move := func() tea.Cmd { return moveTo(eng, busy, id, number, target) }
-	if target.IsAgent() && m.askReviewLevel(t, move) {
-		return nil
-	}
-	return move()
-}
-
 // moveTo shows the card in the target column straight away while the engine
-// works. A move that fails puts the card back.
-func moveTo(eng mover, busy map[string]op, id string, number int, target config.Column) tea.Cmd {
-	return moveInBatch(eng, busy, id, number, target, nil)
-}
-
-// moveInBatch is moveTo for one card of several moved together, whose result
-// joins the batch's summary.
-func moveInBatch(eng mover, busy map[string]op, id string, number int, target config.Column, b *batchMove) tea.Cmd {
-	return runOp(eng, busy, id, op{label: "moving", column: target.ID, batch: b}, func() actionDoneMsg {
-		err := eng.Move(id, target.ID, engine.MoveOptions{})
-		if err != nil && b != nil {
-			err = fmt.Errorf("#%d: %w", number, err)
-		}
-		msg := actionDoneMsg{err: err}
-		if err == nil {
+// works. A move that fails puts the card back. b is the batch the card is one
+// of, whose summary its result joins.
+func moveTo(eng mover, busy map[string]op, id string, number int, target config.Column, b *batch) tea.Cmd {
+	return runOp(eng, busy, id, op{label: "moving", column: target.ID, number: number, batch: b}, func() actionDoneMsg {
+		msg := actionDoneMsg{err: eng.Move(id, target.ID, engine.MoveOptions{})}
+		if msg.err == nil {
 			msg.done = fmt.Sprintf("Moved #%d to %s", number, target.Name)
 		}
 		return msg
@@ -1206,9 +1194,10 @@ type archiver interface {
 }
 
 // archiveCard archives or restores a card off the UI thread. A worktree with
-// uncommitted changes asks first, then retries with force.
-func archiveCard(eng archiver, busy map[string]op, id string, number int, archive, force bool) tea.Cmd {
-	return runOp(eng, busy, id, op{label: "archiving"}, func() actionDoneMsg {
+// uncommitted changes asks first, then retries with force. A card in batch b
+// doesn't ask: its dirty worktree counts as a failure in b's summary.
+func archiveCard(eng archiver, busy map[string]op, id string, number int, archive, force bool, b *batch) tea.Cmd {
+	return runOp(eng, busy, id, op{label: "archiving", number: number, batch: b}, func() actionDoneMsg {
 		err := eng.ArchiveTask(id, archive, force)
 		msg := actionDoneMsg{err: err}
 		switch {
@@ -1216,16 +1205,18 @@ func archiveCard(eng archiver, busy map[string]op, id string, number int, archiv
 			msg.done = fmt.Sprintf("Archived #%d. v shows archived cards.", number)
 		case err == nil:
 			msg.done = fmt.Sprintf("Restored #%d", number)
+		case errors.Is(err, engine.ErrDirty) && b != nil:
+			msg.err = fmt.Errorf("%w; archive it alone to force", err)
 		case errors.Is(err, engine.ErrDirty):
 			msg.confirmText = fmt.Sprintf("#%d's worktree has uncommitted changes. Archive and delete the worktree anyway? (y/N)", number)
-			msg.confirm = func() tea.Cmd { return archiveCard(eng, busy, id, number, archive, true) }
+			msg.confirm = func() tea.Cmd { return archiveCard(eng, busy, id, number, archive, true, nil) }
 		}
 		return msg
 	})
 }
 
-func hideCard(eng *engine.Engine, busy map[string]op, id string, number int, hide bool) tea.Cmd {
-	return runOp(eng, busy, id, op{label: "hiding"}, func() actionDoneMsg {
+func hideCard(eng *engine.Engine, busy map[string]op, id string, number int, hide bool, b *batch) tea.Cmd {
+	return runOp(eng, busy, id, op{label: "hiding", number: number, batch: b}, func() actionDoneMsg {
 		err := eng.HideTask(id, hide)
 		msg := actionDoneMsg{err: err}
 		switch {
@@ -1238,8 +1229,8 @@ func hideCard(eng *engine.Engine, busy map[string]op, id string, number int, hid
 	})
 }
 
-func pinCard(eng *engine.Engine, busy map[string]op, id string, number int, pin bool) tea.Cmd {
-	return runOp(eng, busy, id, op{label: "pinning"}, func() actionDoneMsg {
+func pinCard(eng *engine.Engine, busy map[string]op, id string, number int, pin bool, b *batch) tea.Cmd {
+	return runOp(eng, busy, id, op{label: "pinning", number: number, batch: b}, func() actionDoneMsg {
 		err := eng.PinTask(id, pin)
 		msg := actionDoneMsg{err: err}
 		switch {
@@ -1273,7 +1264,7 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		m.mode = modeConfirm
 		m.confirmText = fmt.Sprintf("Suspend all %d agents and quit? You can continue them with claude --resume. (y/N)", n)
-		m.confirmAction = func() tea.Cmd { return func() tea.Msg { return suspendAllMsg{} } }
+		m.confirmAction = func(*Model) tea.Cmd { return func() tea.Msg { return suspendAllMsg{} } }
 	case "?":
 		m.mode = modeHelp
 	case paletteKey:
@@ -1390,22 +1381,17 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.openRename(t)
 		}
 	case "x", "D", "delete":
-		if t == nil {
+		cards := m.actOn(t)
+		if len(cards) == 0 {
 			break
 		}
-		id := t.ID
 		m.mode = modeConfirm
-		m.confirmText = fmt.Sprintf("Delete #%d %q? Its agent is stopped and worktree removed; the branch is kept. (y/N)", t.Number, taskTitle(t))
-		if t.Quick {
-			m.confirmText = fmt.Sprintf("Delete quick task #%d %q? Its agent is stopped and its worktree removed with any uncommitted changes; the branch is kept. (y/N)", t.Number, taskTitle(t))
-			if m.snap.Board.QuickDir() == config.QuickRoot {
-				m.confirmText = fmt.Sprintf("Delete quick task #%d %q? Its agent is stopped; the main checkout is left as it is. (y/N)", t.Number, taskTitle(t))
-			}
+		m.confirmText = m.deleteText(cards)
+		m.confirmAction = func(m *Model) tea.Cmd {
+			return m.runEach("Deleted", cards, nil, func(eng *engine.Engine, busy map[string]op, c *store.Task, b *batch) tea.Cmd {
+				return taskOp(eng, busy, c, "deleting", b, func() error { return eng.DeleteTask(c.ID) })
+			})
 		}
-		if len(store.Members(m.snap.Tasks, store.Owner(m.snap.Tasks, t))) > 1 {
-			m.confirmText = fmt.Sprintf("Delete #%d %q? Only this card goes; its agent keeps working for the other cards. (y/N)", t.Number, taskTitle(t))
-		}
-		m.confirmAction = func() tea.Cmd { return m.action(id, "deleting", func() error { return m.eng.DeleteTask(id) }) }
 	case "enter", "a":
 		if t == nil {
 			break
@@ -1435,8 +1421,12 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if t == nil {
 			break
 		}
-		if _, ok := m.liveSession(t.ID); !ok {
-			m.setFlash("No running agent for this task")
+		if len(m.sendTargets(t)) == 0 {
+			what := "this task"
+			if len(m.actOn(t)) > 1 {
+				what = "these cards"
+			}
+			m.setFlash("No running agent for " + what)
 			break
 		}
 		m.mode = modeSend
@@ -1445,14 +1435,10 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.sendInput.Focus()
 		return m, textinput.Blink
 	case "r":
-		if t != nil {
-			id := t.ID
-			start := func() tea.Cmd { return m.action(id, "starting agent", func() error { return m.eng.Start(id) }) }
-			if m.startsAgent(t) && m.askReviewLevel(t, start) {
-				return m, nil
-			}
-			return m, start()
-		}
+		cmd := m.runEach("Started", m.byAgent(m.actOn(t)), m.startsAgent, func(eng *engine.Engine, busy map[string]op, c *store.Task, b *batch) tea.Cmd {
+			return taskOp(eng, busy, c, "starting agent", b, func() error { return eng.Start(c.ID) })
+		})
+		return m, cmd
 	case "/":
 		m.mode = modeFilter
 		m.filterInput.SetValue(m.filter)
@@ -1480,18 +1466,18 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			})
 		}
 	case "u":
-		if t != nil {
-			id, eng := t.ID, m.eng
-			return m, runOp(eng, m.busy, id, op{label: "updating from base"}, func() actionDoneMsg {
-				done, err := eng.UpdateFromBase(id)
+		cmd := m.runEach("Updated from base:", m.byAgent(m.actOn(t)), nil, func(eng *engine.Engine, busy map[string]op, c *store.Task, b *batch) tea.Cmd {
+			return runOp(eng, busy, c.ID, op{label: "updating from base", number: c.Number, batch: b}, func() actionDoneMsg {
+				done, err := eng.UpdateFromBase(c.ID)
 				return actionDoneMsg{err: err, done: done}
 			})
-		}
+		})
+		return m, cmd
 	case "S":
-		if t != nil {
-			id := t.ID
-			return m, m.action(id, "suspending", func() error { m.eng.Suspend(id); return nil })
-		}
+		cmd := m.runEach("Suspended", m.byAgent(m.actOn(t)), nil, func(eng *engine.Engine, busy map[string]op, c *store.Task, b *batch) tea.Cmd {
+			return taskOp(eng, busy, c, "suspending", b, func() error { eng.Suspend(c.ID); return nil })
+		})
+		return m, cmd
 	case "p":
 		m.prefs.HidePreview = !m.prefs.HidePreview
 		m.savePrefs()
@@ -1578,10 +1564,10 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		cmd := m.openImport(sourceClaude)
 		return m, cmd
 	case "A":
-		if t == nil {
-			break
-		}
-		return m, archiveCard(m.eng, m.busy, t.ID, t.Number, !t.Archived, false)
+		cmd := m.toggleEach("Archived", "Restored", m.actOn(t), func(c *store.Task) bool { return c.Archived }, func(eng *engine.Engine, busy map[string]op, c *store.Task, on bool, b *batch) tea.Cmd {
+			return archiveCard(eng, busy, c.ID, c.Number, on, false, b)
+		})
+		return m, cmd
 	case "C":
 		if !cols[m.col].IsDone() {
 			m.setFlash("Only the Done column can be archived")
@@ -1600,22 +1586,22 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		eng, colID := m.eng, cols[m.col].ID
 		m.mode = modeConfirm
 		m.confirmText = fmt.Sprintf("Archive %s in %s? They are hidden and their worktrees removed unless dirty; v shows them. (y/N)", pluralCards(n), cols[m.col].Name)
-		m.confirmAction = func() tea.Cmd {
+		m.confirmAction = func(*Model) tea.Cmd {
 			return func() tea.Msg {
 				eng.ArchiveColumn(colID)
 				return snapMsg(eng.Snapshot())
 			}
 		}
 	case "b":
-		if t == nil {
-			break
-		}
-		return m, hideCard(m.eng, m.busy, t.ID, t.Number, !t.Hidden)
+		cmd := m.toggleEach("Hid", "Unhid", m.actOn(t), func(c *store.Task) bool { return c.Hidden }, func(eng *engine.Engine, busy map[string]op, c *store.Task, on bool, b *batch) tea.Cmd {
+			return hideCard(eng, busy, c.ID, c.Number, on, b)
+		})
+		return m, cmd
 	case "P":
-		if t == nil {
-			break
-		}
-		return m, pinCard(m.eng, m.busy, t.ID, t.Number, !t.Pinned)
+		cmd := m.toggleEach("Pinned", "Unpinned", m.actOn(t), func(c *store.Task) bool { return c.Pinned }, func(eng *engine.Engine, busy map[string]op, c *store.Task, on bool, b *batch) tea.Cmd {
+			return pinCard(eng, busy, c.ID, c.Number, on, b)
+		})
+		return m, cmd
 	case "B":
 		m.prefs.ShowHidden = !m.prefs.ShowHidden
 		m.savePrefs()
@@ -1828,12 +1814,21 @@ func (m Model) updateSend(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		text := strings.TrimSpace(m.sendInput.Value())
 		m.mode = modeBoard
 		t := m.task(m.modalTask)
+		cards := m.sendTargets(t)
 		if text == "" || t == nil {
 			return m, nil
 		}
-		id := t.ID
-		m.setFlash(fmt.Sprintf("Sent to #%d", t.Number))
-		return m, m.action(id, "sending", func() error { return m.eng.Send(id, text) })
+		if len(cards) == 0 {
+			m.setFlash("No running agent any more; the message was not sent")
+			return m, nil
+		}
+		if len(cards) == 1 {
+			m.setFlash(fmt.Sprintf("Sent to #%d", cards[0].Number))
+		}
+		cmd := m.runEach("Sent to", cards, nil, func(eng *engine.Engine, busy map[string]op, c *store.Task, b *batch) tea.Cmd {
+			return taskOp(eng, busy, c, "sending", b, func() error { return eng.Send(c.ID, text) })
+		})
+		return m, cmd
 	}
 	var cmd tea.Cmd
 	m.sendInput, cmd = m.sendInput.Update(msg)
@@ -1892,7 +1887,8 @@ func (m Model) RestartRequested() bool { return m.restart }
 func (m Model) updateConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.mode = modeBoard
 	if msg.String() == "y" || msg.String() == "Y" {
-		return m, m.confirmAction()
+		cmd := m.confirmAction(&m)
+		return m, cmd
 	}
 	return m, nil
 }
