@@ -60,7 +60,12 @@ func (m Model) View() string {
 			if t := m.task(m.drag.task); t != nil {
 				w := min(36, m.width)
 				ghost := m.renderCard(t, w, true, false, 0)
-				body = overlay(body, ghost, clamp(m.drag.x-w/2, 0, m.width-w), clamp(m.drag.y-l.bodyY-1, 0, max(0, l.bodyH-1)))
+				x, y := clamp(m.drag.x-w/2, 0, m.width-w), clamp(m.drag.y-l.bodyY-1, 0, max(0, l.bodyH-1))
+				body = overlay(body, ghost, x, y)
+				if n := len(m.marked); n > 1 && m.marked[m.drag.task] {
+					badge := lipgloss.NewStyle().Foreground(accent).Bold(true).Render(fmt.Sprintf(" +%d ", n-1))
+					body = overlay(body, badge, x+w-lipgloss.Width(badge)-2, y)
+				}
 			}
 		}
 		switch m.mode {
@@ -202,6 +207,9 @@ func (m Model) boardFooter() string {
 		right = bold.Render(m.updateTag+" available: U") + dim.Render(" · ") + right
 	}
 	var parts []string
+	if n := len(m.marked); n > 0 {
+		parts = append(parts, lipgloss.NewStyle().Foreground(accent).Bold(true).Render(fmt.Sprintf("%d selected", n)))
+	}
 	if t := m.current(); t != nil {
 		parts = append(parts, bold.Render(fmt.Sprintf("#%d", t.Number)))
 		if s := m.sessionFor(t); s != nil {
@@ -337,7 +345,7 @@ func (m Model) renderColumn(box colBox, height int, dropping bool) string {
 		sel = m.selectedIndex()
 	}
 	for j := box.first; j < len(tasks) && j < box.first+box.slots; j++ {
-		dragged := m.drag.kind == dragCard && tasks[j].ID == m.drag.task
+		dragged := m.isDragged(tasks[j].ID)
 		lines = append(lines, m.renderCard(tasks[j], inner, selected && j == sel, dragged, folded[tasks[j].ID]))
 	}
 	if hidden := len(tasks) - (box.first + box.slots); hidden > 0 {
@@ -443,6 +451,9 @@ func (m Model) renderCard(t *store.Task, width int, active, dragged bool, folded
 		style = style.Border(lipgloss.ThickBorder()).BorderForeground(g.color)
 	case g != nil:
 		style = style.BorderForeground(g.color)
+	}
+	if m.marked[t.ID] {
+		style = style.BorderForeground(accent)
 	}
 	if dragged {
 		style = style.Faint(true).BorderForeground(lipgloss.Color("#1f2937"))
@@ -770,8 +781,11 @@ func (m Model) renderMovePicker() string {
 	if t == nil {
 		return ""
 	}
-	lines := []string{bold.Render(fmt.Sprintf("Move #%d to…", t.Number)), ""}
-	cur := m.columnOf(t)
+	title, cur := fmt.Sprintf("Move #%d to…", t.Number), m.columnOf(t)
+	if len(m.marked) > 0 {
+		title, cur = fmt.Sprintf("Move %s to…", countCards(len(m.markedTasks()))), ""
+	}
+	lines := []string{bold.Render(title), ""}
 	for i, c := range m.moveColumns() {
 		marker := "  "
 		if i == m.moveSel {
@@ -790,8 +804,11 @@ var helpKeys = [][2]string{
 	{"ctrl+k", "search cards and run a command"},
 	{"←→ / h l", "select column"},
 	{"↑↓ / j k, g G", "select card"},
-	{"H / L, shift+←→", "move card to previous / next column"},
-	{"m", "move card to a column (↑↓ and enter, or 1-9)"},
+	{"H / L, shift+←→", "move card (or the selected cards) to previous / next column"},
+	{"m", "move card (or the selected cards) to a column (↑↓ and enter, or 1-9)"},
+	{"space", "select or unselect the card to move several together"},
+	{"shift+↑↓", "extend the selection while moving the cursor"},
+	{"esc", "clear the selection, or the filter"},
 	{"n", "new card with an agent in the first column"},
 	{newReviewKey, "new card with an agent in the review lane"},
 	{"e", "edit title and prompt"},
@@ -843,6 +860,8 @@ var helpKeys = [][2]string{
 
 var helpMouse = [][2]string{
 	{"drag a card", "move it to another column"},
+	{"ctrl+click", "select cards to drag together"},
+	{"shift+click", "select a range of cards"},
 	{"double-click", "attach"},
 	{"drag column edge", "resize the column"},
 	{"drag preview top", "resize the preview"},
