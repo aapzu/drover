@@ -27,11 +27,11 @@ func (e *Engine) pollPRs() []func() {
 	e.lastPRPoll = time.Now()
 	flow := e.board.PRFlow
 	var open, merged []string
-	unlinked := map[string]string{}
+	unlinked := map[string]branchRef{}
 	for _, t := range e.state.Tasks {
 		col, _, _ := e.board.Column(t.ColumnID)
 		if t.PR == nil && e.isRepo && !col.IsDone() && t.GroupID == "" && !t.Quick && t.Branch != "" && t.Branch != t.BaseBranch && agentIdle(t) {
-			unlinked[t.ID] = t.Branch
+			unlinked[t.ID] = branchRef{branch: t.Branch, base: t.BaseBranch, dir: t.WorktreePath}
 		}
 		if t.PR == nil || col.IsDone() && !reviewedOpen(t) {
 			continue
@@ -71,12 +71,17 @@ func (e *Engine) pollPRs() []func() {
 		e.scanTranscripts(scans)
 		var wg sync.WaitGroup
 		slots := make(chan struct{}, prLookups)
-		for id, branch := range unlinked {
+		for id, ref := range unlinked {
 			slots <- struct{}{}
 			wg.Go(func() {
 				defer func() { <-slots }()
-				if e.attachBranchPR(id, branch) {
+				onBranch := e.currentBranch(ref)
+				if onBranch == ref.base {
+					return
+				}
+				if e.attachBranchPR(id, onBranch) {
 					e.refreshPR(id)
+					e.shipTask(e.taskByID(id))
 				}
 			})
 		}
@@ -103,8 +108,25 @@ func (e *Engine) pollPRs() []func() {
 	}}
 }
 
+// branchRef is the branch a card was created on and the worktree it lives in.
+type branchRef struct{ branch, base, dir string }
+
+// currentBranch returns the branch the card's worktree is on now, which differs
+// from the recorded one once the agent renames it. It returns the recorded one
+// for a folder drover didn't make, such as an imported session's, which can be
+// the main checkout, and when the worktree can't say.
+func (e *Engine) currentBranch(r branchRef) string {
+	if e.ownsWorktree(r.dir) {
+		if b := gitx.CurrentBranch(r.dir); b != "" {
+			return b
+		}
+	}
+	return r.branch
+}
+
 // attachBranchPR gives the card the open PR on its branch, one drover never
-// saw the agent create, such as one opened by hand.
+// saw the agent create, such as one opened by hand, and queues the move to the
+// prFlow's opened column. The card takes the branch as its own.
 // It reports whether it attached one.
 func (e *Engine) attachBranchPR(id, branch string) bool {
 	found, ok, err := gh.ForBranch(e.Root, branch)
@@ -117,11 +139,13 @@ func (e *Engine) attachBranchPR(id, branch string) bool {
 	defer unlock()
 	attached := false
 	e.with(func() {
-		if card == nil || card.PR != nil || card.Branch != branch || !agentIdle(card) ||
+		if card == nil || card.PR != nil || !agentIdle(card) ||
 			slices.ContainsFunc(e.state.Tasks, func(o *store.Task) bool { return o.PR != nil && o.PR.URL == found.URL }) {
 			return
 		}
 		card.PR = &store.PR{URL: found.URL, Number: found.Number, Title: found.Title, Author: found.Author.Login}
+		card.PRMovePending = true
+		card.Branch = branch
 		card.AddLog(fmt.Sprintf("Found PR #%d on branch %s", found.Number, branch))
 		attached = true
 	})
