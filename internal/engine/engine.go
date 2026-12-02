@@ -380,17 +380,25 @@ func (e *Engine) talkedTo(t *store.Task, key string) bool {
 }
 
 // reconcile marks sessions whose tmux session vanished while the TUI was
-// closed (reboot, manual kill) as exited, so they can be resumed.
+// closed (reboot, manual kill) as exited, so they can be resumed. It logs how
+// the ones that crashed ended and removes the dead sessions they left.
 func (e *Engine) reconcile() {
-	live := tmux.List()
+	live, dead := tmux.Panes()
+	reasons := exitReasons(dead)
 	e.with(func() {
 		for _, t := range e.state.Tasks {
 			for _, s := range t.Sessions {
 				if s.Status == store.StatusRunning && !live[s.Tmux] {
 					s.Status = store.StatusExited
 					s.Activity = store.ActivityIdle
+					if reason := reasons[s.Tmux]; reason != "" {
+						t.AddLog("Agent exited" + reason)
+					}
 				}
 			}
+		}
+		for name := range dead {
+			tmux.Kill(name)
 		}
 	})
 }
@@ -843,9 +851,12 @@ func (e *Engine) moveLocked(id, targetID string, opts MoveOptions) error {
 func (e *Engine) stopOrDefer(owner *store.Task) {
 	e.mu.Lock()
 	sess := owner.Sessions[store.MainSession]
-	busy := live(sess) && sess.Activity == store.ActivityThinking
+	busy := live(sess) && (sess.Activity == store.ActivityThinking || sess.HasBackground())
+	wait := ""
 	if busy {
 		sess.StopPending = true
+		sess.RespawnPending = false
+		wait = stopWait(sess)
 	}
 	e.mu.Unlock()
 	if !busy {
@@ -853,7 +864,15 @@ func (e *Engine) stopOrDefer(owner *store.Task) {
 		return
 	}
 	e.stopSessions(owner, store.MainSession, store.StatusSuspended)
-	e.logf(owner, "Agent stops when its current turn ends")
+	e.logf(owner, "Agent stops when %s", wait)
+}
+
+// stopWait is what a pending stop of s waits for. Called with mu held.
+func stopWait(s *store.Session) string {
+	if s.Activity == store.ActivityIdle && s.HasBackground() {
+		return "its background tasks finish"
+	}
+	return "its current turn ends"
 }
 
 // Start resumes or starts the agent for a task in place. A card that never had
@@ -1140,6 +1159,23 @@ func settingsDiffer(s *store.Session, col config.Column, mode, worktree string) 
 	return modeDiffers || s.Model != col.ModelOverride || s.Effort != col.EffortOverride
 }
 
+// restarts reports whether switching s to col's settings needs a new process,
+// which kills its background tasks, rather than a retune: a move, a mode left
+// to Claude Code, or a model or effort change, since /model and /effort save
+// your pick as the default for every new session.
+func restarts(s *store.Session, col config.Column, mode, worktree string) bool {
+	return s.MovedFrom(worktree) || s.Model != col.ModelOverride || s.Effort != col.EffortOverride || mode == ""
+}
+
+// dropBackground forgets s's background tasks, which stopping it kills, and
+// logs the loss. Called with mu held.
+func dropBackground(t *store.Task, s *store.Session) {
+	if n := len(s.Background); n > 0 {
+		t.AddLog(fmt.Sprintf("Stopped the agent with %d background task(s) still running; they were lost", n))
+		s.Background = nil
+	}
+}
+
 // resumeMode is the --permission-mode to launch with. Left unset, a resumed
 // conversation restores the mode in its transcript, which can still be plan
 // after an approval, so a column that inherits the mode pins the last observed
@@ -1160,29 +1196,28 @@ func resumeMode(want, observed string, fresh bool) string {
 func (e *Engine) switchSettings(t *store.Task, key string, col config.Column, worktree string) error {
 	e.mu.Lock()
 	s := t.Sessions[key]
-	name, moved := s.Tmux, s.MovedFrom(worktree)
+	name, lost := s.Tmux, s.HasBackground()
+	restart := restarts(s, col, e.board.PermissionMode(col), worktree)
 	e.mu.Unlock()
-	if !moved && e.retune(t, key, col) {
+	if !restart && e.retune(t, key, col) {
 		return nil
+	}
+	if lost {
+		e.with(func() { dropBackground(t, s) })
 	}
 	tmux.Stop(name)
 	return e.spawn(t, col, key, worktree, false, "", false)
 }
 
 // retune switches a running agent to col's permission mode as you would,
-// and reports whether it did. A model or effort change needs a restart:
-// /model and /effort save your pick as the default for every new session. It
-// leaves Activity alone: switching modes starts no turn.
+// and reports whether it did. The caller checks restarts first. It leaves
+// Activity alone: switching modes starts no turn.
 func (e *Engine) retune(t *store.Task, key string, col config.Column) bool {
 	e.mu.Lock()
 	s := t.Sessions[key]
 	name, mode := s.Tmux, s.PermissionMode
-	same := s.Model == col.ModelOverride && s.Effort == col.EffortOverride
 	want := e.board.PermissionMode(col)
 	e.mu.Unlock()
-	if !same || want == "" {
-		return false
-	}
 
 	defer e.lockTyping(name)()
 	var err error
@@ -1328,6 +1363,7 @@ func (e *Engine) stopSessions(t *store.Task, keep string, status store.SessionSt
 		s.Activity = store.ActivityIdle
 		s.Pending = nil
 		s.StopPending = false
+		dropBackground(t, s)
 		stopped++
 	}
 	e.with(func() {
@@ -1435,7 +1471,11 @@ func (e *Engine) activate(card *store.Task, col, from config.Column, message str
 	changed := live && settingsDiffer(sess, col, mode, worktree)
 	busy := changed && sess.Activity != store.ActivityIdle && sess.Activity != store.ActivityStarting
 	interrupt := busy && mode == "plan" && sess.PermissionMode != "plan" && !sess.RespawnPending
+	waits := changed && !busy && !later && restarts(sess, col, mode, worktree) && waitsForBackground(sess, mode)
 	name := ""
+	if waits {
+		sess.RespawnPending = true
+	}
 	if busy {
 		name = sess.Tmux
 		sess.RespawnPending = true
@@ -1456,6 +1496,9 @@ func (e *Engine) activate(card *store.Task, col, from config.Column, message str
 			e.logf(t, "Agent switches to %s's settings when its current turn ends", col.Name)
 		}
 	}
+	if waits {
+		e.logf(t, "Agent switches to %s's settings when its background tasks finish", col.Name)
+	}
 
 	enter := col.Automations.OnEnter
 	if !runEnter {
@@ -1464,7 +1507,7 @@ func (e *Engine) activate(card *store.Task, col, from config.Column, message str
 	gc := groupContext{from: from, to: col}
 
 	switch {
-	case live && changed && !busy && !later:
+	case live && changed && !busy && !waits && !later:
 		if err := e.switchSettings(t, key, col, worktree); err != nil {
 			return err
 		}
@@ -1771,7 +1814,7 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch claude.La
 		launch.SystemPrompt = claude.QuickPrompt
 	}
 	tmux.Kill(name)
-	if err := tmux.NewSession(name, worktree, launch.Argv(), env); err != nil {
+	if err := tmux.NewAgentSession(name, worktree, launch.Argv(), env); err != nil {
 		e.with(func() {
 			s.Status = store.StatusExited
 			s.Activity = store.ActivityIdle
@@ -1865,8 +1908,9 @@ func (e *Engine) Send(id, text string) error {
 		if s == nil || (s.Status != store.StatusRunning && s.Status != store.StatusQueued) {
 			t = nil
 		} else if s.StopPending {
+			wait := stopWait(s)
 			e.mu.Unlock()
-			return errors.New("the agent stops when its current turn ends")
+			return errors.New("the agent stops when " + wait)
 		}
 	}
 	e.mu.Unlock()

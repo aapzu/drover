@@ -460,8 +460,12 @@ func TestResolveBase(t *testing.T) {
 		t.Errorf("master fallback: %q, %v", got, err)
 	}
 	git(t, root, "branch", "-m", "master", "trunk")
+	if got, err := ResolveBase(root, "", "nope"); got != "trunk" || err != nil {
+		t.Errorf("checked-out branch fallback: %q, %v", got, err)
+	}
+	git(t, root, "checkout", "-q", "--detach")
 	if _, err := ResolveBase(root, "", "nope"); err == nil {
-		t.Error("no main, master or default is not an error")
+		t.Error("no main, master, default or checked-out branch is not an error")
 	}
 }
 
@@ -487,9 +491,6 @@ func TestToplevelCurrentBranchAndHasCommits(t *testing.T) {
 	}
 	if got := CurrentBranch(root); got != "main" {
 		t.Errorf("CurrentBranch = %q", got)
-	}
-	if !BranchExists(root, "main") || BranchExists(root, "other") {
-		t.Error("BranchExists is wrong for main or a missing branch")
 	}
 	git(t, root, "checkout", "-q", "--detach")
 	if got := CurrentBranch(root); got != "" {

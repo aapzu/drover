@@ -174,7 +174,7 @@ func TestAttachBranchPRShowsAPRTheAgentDidNotCreate(t *testing.T) {
 		t.Fatal("the open PR on the card's branch was not attached")
 	}
 	if card.PR == nil || card.PR.URL != url || card.PR.Number != 9 || card.PR.Review || !card.PRMovePending || card.ColumnID != "exec" {
-		t.Errorf("PR %+v, move pending %v, column %q; want PR #9 attached with the move pending", card.PR, card.PRMovePending, card.ColumnID)
+		t.Errorf("PR %+v, move pending %v, column %q; want PR #9 attached, its move pending and the card still in exec", card.PR, card.PRMovePending, card.ColumnID)
 	}
 	if !hasLog(card, "Found PR #9 on branch me/feature") {
 		t.Errorf("log = %v", card.Log)
@@ -184,119 +184,6 @@ func TestAttachBranchPRShowsAPRTheAgentDidNotCreate(t *testing.T) {
 	e.state.Tasks = append(e.state.Tasks, other)
 	if e.attachBranchPR(other.ID, other.Branch) || other.PR != nil {
 		t.Error("a PR another card already holds was attached again")
-	}
-}
-
-func TestAttachBranchPRMovesTheCardLikeAPRTheAgentOpened(t *testing.T) {
-	for name, tc := range map[string]struct {
-		column, want string
-	}{
-		"an agent column":        {column: "exec", want: "review"},
-		"a column with no agent": {column: "parked", want: "parked"},
-		"the opened column":      {column: "review", want: "review"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			fakeBranchGh(t, `[{"number":9,"title":"Feature","url":"https://github.com/o/r/pull/9","author":{"login":"me"}}]`)
-			e := boardEngine(t, prFlowBoard)
-			card := branchCard(e)
-			card.ColumnID = tc.column
-
-			if !e.attachBranchPR(card.ID, card.Branch) {
-				t.Fatal("the PR was not attached")
-			}
-			e.shipTask(card)
-			if card.ColumnID != tc.want || card.PRMovePending {
-				t.Errorf("column %q, move pending %v; want %q and no move pending", card.ColumnID, card.PRMovePending, tc.want)
-			}
-			if got := hasLog(card, "PR opened, moving to In review"); got != (tc.column != tc.want) {
-				t.Errorf("logged the move = %v, want %v; log %v", got, tc.column != tc.want, card.Log)
-			}
-		})
-	}
-}
-
-// headGh puts a gh on PATH that has an open PR #9 on branch only.
-func headGh(t *testing.T, branch string) {
-	t.Helper()
-	pathGh(t, `case "$1 $2" in
-"pr list")
-	while [ $# -gt 0 ]; do [ "$1" = --head ] && head=$2; shift; done
-	if [ "$head" = "`+branch+`" ]; then echo '[{"number":9,"title":"Feature","url":"https://github.com/o/r/pull/9","author":{"login":"me"}}]'; else echo '[]'; fi;;
-"pr view") echo '{"title":"Feature","headRefName":"`+branch+`","state":"OPEN","author":{"login":"me"}}';;
-esac`)
-}
-
-func TestPollPRsLooksUpTheBranchCheckedOutInTheWorktree(t *testing.T) {
-	for name, tc := range map[string]struct {
-		switchBranch []string
-		want         bool
-	}{
-		"the recorded branch was renamed":      {switchBranch: []string{"branch", "-m", "me/other"}, want: true},
-		"the agent switched to another branch": {switchBranch: []string{"checkout", "-q", "-b", "me/other"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			headGh(t, "me/other")
-			e := boardEngine(t, prFlowBoard)
-			e.isRepo = true
-			card := branchCard(e)
-			card.WorktreePath = t.TempDir()
-			gitIn(t, card.WorktreePath, "init", "-q", "-b", "me/feature")
-			gitIn(t, card.WorktreePath, "commit", "-q", "--allow-empty", "-m", "x")
-			gitIn(t, card.WorktreePath, tc.switchBranch...)
-
-			var followUps []func()
-			e.with(func() { followUps = e.pollPRs() })
-			for _, f := range followUps {
-				f()
-			}
-			if got := card.PR != nil && card.PR.Number == 9 && card.PR.Branch == "me/other"; got != tc.want {
-				t.Errorf("PR %+v, want it found = %v", card.PR, tc.want)
-			}
-			if wantColumn := map[bool]string{true: "review", false: "exec"}[tc.want]; card.ColumnID != wantColumn {
-				t.Errorf("column %q, want %q", card.ColumnID, wantColumn)
-			}
-		})
-	}
-}
-
-func TestLookupBranchPRFindsTheCardsPRAndMovesIt(t *testing.T) {
-	headGh(t, "me/feature")
-	e := boardEngine(t, prFlowBoard)
-	e.isRepo = true
-	card := branchCard(e)
-
-	e.lookupBranchPR(card.ID)
-	if card.PR == nil || card.PR.Number != 9 || card.PR.State != "OPEN" || card.PRMovePending || card.ColumnID != "review" {
-		t.Errorf("PR %+v, move pending %v, column %q; want #9 attached and refreshed, and the card in review", card.PR, card.PRMovePending, card.ColumnID)
-	}
-}
-
-func TestLookupBranchPRSkipsCardsThatCantHaveOne(t *testing.T) {
-	for name, tc := range map[string]struct {
-		change func(*Engine, *store.Task)
-	}{
-		"a card with a PR":      {func(_ *Engine, c *store.Task) { c.PR = &store.PR{Number: 7, State: "MERGED"} }},
-		"a card on the base":    {func(_ *Engine, c *store.Task) { c.Branch = "main" }},
-		"a quick task":          {func(_ *Engine, c *store.Task) { c.Quick = true }},
-		"a card outside a repo": {func(e *Engine, _ *store.Task) { e.isRepo = false }},
-		"a card mid-turn": {func(_ *Engine, c *store.Task) {
-			c.Sessions = map[string]*store.Session{store.MainSession: {Status: store.StatusRunning, Activity: store.ActivityThinking}}
-		}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			marker := filepath.Join(t.TempDir(), "called")
-			pathGh(t, "touch "+marker+"\necho '[]'")
-			e := boardEngine(t, prFlowBoard)
-			e.isRepo = true
-			card := branchCard(e)
-			tc.change(e, card)
-
-			e.lookupBranchPR(card.ID)
-			e.lookupBranchPR("missing")
-			if _, err := os.Stat(marker); err == nil {
-				t.Error("gh ran for a card that can't have a branch PR")
-			}
-		})
 	}
 }
 
@@ -330,7 +217,7 @@ func TestAttachBranchPRLogsALookupFailureOncePerError(t *testing.T) {
 	}
 }
 
-func TestPollPRsRefreshesAndMovesTheCardItAttachedAPRTo(t *testing.T) {
+func TestPollPRsRefreshesTheCardItAttachedAPRTo(t *testing.T) {
 	pathGh(t, `case "$1 $2" in
 "pr list") echo '[{"number":9,"title":"Feature","url":"https://github.com/o/r/pull/9","author":{"login":"me"}}]';;
 "pr view") echo '{"title":"Feature","headRefName":"me/feature","state":"OPEN","author":{"login":"me"}}';;
@@ -345,7 +232,94 @@ esac`)
 		f()
 	}
 	if card.PR == nil || card.PR.State != "OPEN" || card.PR.Branch != "me/feature" || card.PR.Error != "" || card.ColumnID != "review" {
-		t.Errorf("PR %+v, column %q; want PR #9 attached, refreshed and moved to review", card.PR, card.ColumnID)
+		t.Errorf("PR %+v, column %q; want PR #9 attached, refreshed and the card moved to review", card.PR, card.ColumnID)
+	}
+}
+
+func TestLookupBranchPRFindsTheCardsPRAndMovesIt(t *testing.T) {
+	pathGh(t, `case "$1 $2" in
+"pr list") echo '[{"number":9,"title":"Feature","url":"https://github.com/o/r/pull/9","author":{"login":"me"}}]';;
+"pr view") echo '{"title":"Feature","headRefName":"me/feature","state":"OPEN","author":{"login":"me"}}';;
+esac`)
+	e := boardEngine(t, prFlowBoard)
+	e.isRepo = true
+	card := branchCard(e)
+
+	e.lookupBranchPR(card.ID)
+	if card.PR == nil || card.PR.Number != 9 || card.PR.State != "OPEN" || card.PRMovePending || card.ColumnID != "review" {
+		t.Errorf("PR %+v, move pending %v, column %q; want #9 attached and refreshed, and the card in review", card.PR, card.PRMovePending, card.ColumnID)
+	}
+}
+
+func TestLookupBranchPRSkipsCardsThatCantHaveOne(t *testing.T) {
+	for name, change := range map[string]func(*Engine, *store.Task){
+		"a card with a PR":      func(_ *Engine, c *store.Task) { c.PR = &store.PR{Number: 7, State: "MERGED"} },
+		"a card on the base":    func(_ *Engine, c *store.Task) { c.Branch = "main" },
+		"a quick task":          func(_ *Engine, c *store.Task) { c.Quick = true },
+		"a card outside a repo": func(e *Engine, _ *store.Task) { e.isRepo = false },
+		"a card mid-turn": func(_ *Engine, c *store.Task) {
+			c.Sessions = map[string]*store.Session{store.MainSession: {Status: store.StatusRunning, Activity: store.ActivityThinking}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			marker := filepath.Join(t.TempDir(), "called")
+			pathGh(t, "touch "+marker+"\necho '[]'")
+			e := boardEngine(t, prFlowBoard)
+			e.isRepo = true
+			card := branchCard(e)
+			change(e, card)
+
+			e.lookupBranchPR(card.ID)
+			e.lookupBranchPR("missing")
+			if _, err := os.Stat(marker); err == nil {
+				t.Error("gh ran for a card that can't have a branch PR")
+			}
+		})
+	}
+}
+
+func TestPollPRsFollowsTheBranchTheAgentRenamed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		folder, branch string
+		wantPR         bool
+	}{
+		"a worktree drover made on a renamed branch": {folder: "drover-1", branch: "me/renamed", wantPR: true},
+		"a folder drover didn't make":                {branch: "me/renamed"},
+		"a worktree on the base branch":              {folder: "drover-1", branch: "main"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pathGh(t, `case "$1 $2" in
+"pr list") case "$*" in *"--head me/renamed "*|*"--head main "*) echo '[{"number":9,"title":"Feature","url":"https://github.com/o/r/pull/9","author":{"login":"me"}}]';; *) echo '[]';; esac;;
+"pr view") echo '{"title":"Feature","headRefName":"me/renamed","state":"OPEN","author":{"login":"me"}}';;
+esac`)
+			e := boardEngine(t, prFlowBoard)
+			e.isRepo = true
+			dir := t.TempDir()
+			if tc.folder != "" {
+				dir = filepath.Join(e.worktreesDir(), tc.folder)
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			gitIn(t, dir, "init", "-q", "-b", tc.branch)
+			card := branchCard(e)
+			card.Branch, card.WorktreePath = "original-1234", dir
+
+			var followUps []func()
+			e.with(func() { followUps = e.pollPRs() })
+			for _, f := range followUps {
+				f()
+			}
+			if tc.wantPR {
+				if card.PR == nil || card.PR.Number != 9 || card.Branch != tc.branch || card.ColumnID != "review" {
+					t.Errorf("PR %+v, branch %q, column %q; want PR #9 found on %s and the card moved to review", card.PR, card.Branch, card.ColumnID, tc.branch)
+				}
+				return
+			}
+			if card.PR != nil || card.Branch != "original-1234" || card.ColumnID != "exec" {
+				t.Errorf("PR %+v, branch %q, column %q; want the card left alone", card.PR, card.Branch, card.ColumnID)
+			}
+		})
 	}
 }
 

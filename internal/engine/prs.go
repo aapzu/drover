@@ -101,20 +101,20 @@ func (e *Engine) pollPRs() []func() {
 	}}
 }
 
-// branchRef is where to look for the branch a card's PR would be opened from.
-type branchRef struct{ recorded, base, dir string }
+// branchRef is the branch a card was created on and the worktree it lives in.
+type branchRef struct{ branch, base, dir string }
 
-// branch is the one to look the PR up on: the recorded branch, or the one
-// checked out in the worktree when the agent renamed the recorded one away.
-// It runs git, so call it without mu.
-func (r branchRef) branch() string {
-	if r.dir == "" || gitx.BranchExists(r.dir, r.recorded) {
-		return r.recorded
+// currentBranch returns the branch the card's worktree is on now, which differs
+// from the recorded one once the agent renames it. It returns the recorded one
+// for a folder drover didn't make, such as an imported session's, which can be
+// the main checkout, and when the worktree can't say.
+func (e *Engine) currentBranch(r branchRef) string {
+	if e.ownsWorktree(r.dir) {
+		if b := gitx.CurrentBranch(r.dir); b != "" {
+			return b
+		}
 	}
-	if live := gitx.CurrentBranch(r.dir); live != "" && live != r.base {
-		return live
-	}
-	return r.recorded
+	return r.branch
 }
 
 // branchLookup is where to look for the PR of t, which has none yet and a
@@ -124,7 +124,7 @@ func (e *Engine) branchLookup(t *store.Task) (branchRef, bool) {
 	if t.PR != nil || !e.isRepo || col.IsDone() || t.GroupID != "" || t.Quick || t.Branch == "" || t.Branch == t.BaseBranch || !agentIdle(t) {
 		return branchRef{}, false
 	}
-	return branchRef{recorded: t.Branch, base: t.BaseBranch, dir: t.WorktreePath}, true
+	return branchRef{branch: t.Branch, base: t.BaseBranch, dir: t.WorktreePath}, true
 }
 
 // lookupBranchPR looks for the PR of one card, such as right after its turn
@@ -142,18 +142,22 @@ func (e *Engine) lookupBranchPR(id string) {
 	}
 }
 
-// findBranchPR attaches the PR on ref's branch, refreshes it and moves the
-// card along. It runs gh and git, so call it without mu.
+// findBranchPR attaches the PR on the branch ref's worktree is on, refreshes
+// it and moves the card along. It runs gh and git, so call it without mu.
 func (e *Engine) findBranchPR(id string, ref branchRef) {
-	if e.attachBranchPR(id, ref.branch()) {
+	onBranch := e.currentBranch(ref)
+	if onBranch == ref.base {
+		return
+	}
+	if e.attachBranchPR(id, onBranch) {
 		e.refreshPR(id)
 		e.shipTask(e.taskByID(id))
 	}
 }
 
 // attachBranchPR gives the card the open PR on its branch, one drover never
-// saw the agent create, such as one opened by hand. The card moves to the
-// prFlow's opened column like one whose agent opened the PR.
+// saw the agent create, such as one opened by hand, and queues the move to the
+// prFlow's opened column. The card takes the branch as its own.
 // It reports whether it attached one.
 func (e *Engine) attachBranchPR(id, branch string) bool {
 	found, ok, err := gh.ForBranch(e.Root, branch)
@@ -171,7 +175,8 @@ func (e *Engine) attachBranchPR(id, branch string) bool {
 			return
 		}
 		card.PR = &store.PR{URL: found.URL, Number: found.Number, Title: found.Title, Author: found.Author.Login}
-		card.PRMovePending = e.flowColumn(e.startRef(false)).ID != ""
+		card.PRMovePending = true
+		card.Branch = branch
 		card.AddLog(fmt.Sprintf("Found PR #%d on branch %s", found.Number, branch))
 		attached = true
 	})

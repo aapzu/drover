@@ -69,7 +69,8 @@ func refExists(root, ref string) bool {
 }
 
 // ResolveBase picks the start point: the task's own base must exist, otherwise
-// the configured default, main and master are tried in order.
+// the configured default, main, master and the branch checked out in root are
+// tried in order.
 func ResolveBase(root, taskBase, defaultBase string) (string, error) {
 	if taskBase != "" {
 		if refExists(root, taskBase) {
@@ -82,7 +83,10 @@ func ResolveBase(root, taskBase, defaultBase string) (string, error) {
 			return candidate, nil
 		}
 	}
-	return "", errors.New("no base branch found (tried the configured default, main and master)")
+	if current := CurrentBranch(root); current != "" && refExists(root, current) {
+		return current, nil
+	}
+	return "", errors.New("no base branch found (tried the configured default, main, master and the checked-out branch)")
 }
 
 var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
@@ -392,9 +396,6 @@ func linksTo(path, target string) bool {
 	got, err := os.Readlink(path)
 	return err == nil && got == target
 }
-
-// BranchExists reports whether dir has a local branch of that name.
-func BranchExists(dir, branch string) bool { return refExists(dir, "refs/heads/"+branch) }
 
 func CurrentBranch(dir string) string {
 	out, _ := run(dir, "branch", "--show-current")
