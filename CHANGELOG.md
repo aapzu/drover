@@ -5,6 +5,9 @@ Add a bullet under Unreleased in every pull request that isn't labelled no-relea
 ## Unreleased
 
 - Select several cards (ctrl/shift+click, or space and shift+up/down) and drag or move them together
+
+## [0.23.0](https://github.com/aapzu/drover/compare/v0.22.7...v0.23.0) - 2026-12-02
+
 - `[` and `]` make the review lane shorter or taller from the keyboard
 
 ## [0.22.7](https://github.com/aapzu/drover/compare/v0.22.6...v0.22.7) - 2026-12-02
