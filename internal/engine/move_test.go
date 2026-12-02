@@ -97,3 +97,37 @@ func TestMovingACardThatDoesNotDriveLeavesTheAgentToTheDriver(t *testing.T) {
 		t.Errorf("active card %q, session %s, sibling in %q", owner.ActiveCard, owner.Sessions[store.MainSession].Status, sibling.ColumnID)
 	}
 }
+
+func TestMoveToAColumnWithoutAnAgentWaitsForBackgroundTasks(t *testing.T) {
+	e := boardEngine(t, moveBoard)
+	card := agentCard("a", 1, "exec", 0)
+	s := card.Sessions[store.MainSession]
+	s.Background = []string{"bg1"}
+	s.RespawnPending = true
+	e.state.Tasks = []*store.Task{card}
+
+	if err := e.Move("a", "review", MoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if s.Status != store.StatusRunning || !s.StopPending || s.RespawnPending || !hasLog(card, "Agent stops when its background tasks finish") {
+		t.Errorf("session %s, stopPending %v, respawnPending %v, log %v", s.Status, s.StopPending, s.RespawnPending, card.Log)
+	}
+	if err := e.Send("a", "hi"); err == nil || !strings.Contains(err.Error(), "background tasks finish") {
+		t.Errorf("send = %v", err)
+	}
+}
+
+func TestMoveToDoneLogsLostBackgroundTasks(t *testing.T) {
+	e := boardEngine(t, moveBoard)
+	card := agentCard("a", 1, "exec", 0)
+	card.Sessions[store.MainSession].Background = []string{"bg1", "bg2"}
+	e.state.Tasks = []*store.Task{card}
+
+	if err := e.Move("a", "done", MoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	s := card.Sessions[store.MainSession]
+	if s.Status != store.StatusSuspended || s.HasBackground() || !hasLog(card, "2 background task(s) still running; they were lost") {
+		t.Errorf("session %s, background %v, log %v", s.Status, s.Background, card.Log)
+	}
+}
