@@ -44,6 +44,7 @@ type Engine struct {
 	ReleaseFetchInterval time.Duration
 	exe                  string
 	isRepo               bool
+	repoURL              string
 	linear               *linear.Client
 	lastPoll             time.Time
 
@@ -128,6 +129,7 @@ func New(root string) (*Engine, error) {
 		e.linear = client
 	}
 	if e.isRepo {
+		e.repoURL = gitx.WebURL(root)
 		gitx.EnsureExcluded(root, board.WorktreesPath(root))
 	}
 	if migrated != "" {
@@ -162,6 +164,8 @@ type Snapshot struct {
 	// Live maps task ids to the tmux session of their running agent, so the
 	// UI can look one up without taking the engine's lock.
 	Live map[string]string
+	// RepoURL is the web address of the repo's origin, or "" without one.
+	RepoURL string
 	// At is when the state was read, under the engine's lock. A snapshot with
 	// an earlier At is older.
 	At time.Time
@@ -183,7 +187,7 @@ func (e *Engine) Snapshot() Snapshot {
 			live[t.ID] = name
 		}
 	}
-	return Snapshot{Board: e.board, BoardFound: e.boardFound, Tasks: tasks, Busy: busy, Live: live, Running: e.runningCount(), MaxConcurrent: e.limit(), At: time.Now()}
+	return Snapshot{Board: e.board, BoardFound: e.boardFound, Tasks: tasks, Busy: busy, Live: live, Running: e.runningCount(), MaxConcurrent: e.limit(), RepoURL: e.repoURL, At: time.Now()}
 }
 
 func (e *Engine) setBusy(id, what string) {

@@ -512,6 +512,29 @@ func TestHasOrigin(t *testing.T) {
 	}
 }
 
+func TestWebURL(t *testing.T) {
+	for remote, want := range map[string]string{
+		"git@github.com:acme/app.git":           "https://github.com/acme/app",
+		"https://github.com/acme/app.git":       "https://github.com/acme/app",
+		"https://github.com/acme/app/":          "https://github.com/acme/app",
+		"ssh://git@ghe.example.com:22/acme/app": "https://ghe.example.com/acme/app",
+		"/srv/git/origin.git":                   "",
+		"file:///srv/git/origin.git":            "",
+	} {
+		if got := webURL(remote); got != want {
+			t.Errorf("webURL(%q) = %q, want %q", remote, got, want)
+		}
+	}
+	root := newRepo(t)
+	if got := WebURL(root); got != "" {
+		t.Errorf("WebURL without a remote = %q", got)
+	}
+	git(t, root, "remote", "add", "origin", "git@github.com:acme/app.git")
+	if got := WebURL(root); got != "https://github.com/acme/app" {
+		t.Errorf("WebURL = %q", got)
+	}
+}
+
 func TestDeleteUnusedBranch(t *testing.T) {
 	root := newRepo(t)
 	git(t, root, "branch", "merged")
