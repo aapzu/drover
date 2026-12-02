@@ -173,8 +173,8 @@ func TestAttachBranchPRShowsAPRTheAgentDidNotCreate(t *testing.T) {
 	if !e.attachBranchPR(card.ID, card.Branch) {
 		t.Fatal("the open PR on the card's branch was not attached")
 	}
-	if card.PR == nil || card.PR.URL != url || card.PR.Number != 9 || card.PR.Review || card.PRMovePending || card.ColumnID != "exec" {
-		t.Errorf("PR %+v, move pending %v, column %q; want PR #9 attached and the card left in exec", card.PR, card.PRMovePending, card.ColumnID)
+	if card.PR == nil || card.PR.URL != url || card.PR.Number != 9 || card.PR.Review || !card.PRMovePending || card.ColumnID != "exec" {
+		t.Errorf("PR %+v, move pending %v, column %q; want PR #9 attached, its move pending and the card still in exec", card.PR, card.PRMovePending, card.ColumnID)
 	}
 	if !hasLog(card, "Found PR #9 on branch me/feature") {
 		t.Errorf("log = %v", card.Log)
@@ -228,8 +228,53 @@ esac`)
 	for _, f := range followUps {
 		f()
 	}
-	if card.PR == nil || card.PR.State != "OPEN" || card.PR.Branch != "me/feature" || card.PR.Error != "" || card.ColumnID != "exec" {
-		t.Errorf("PR %+v, column %q; want PR #9 attached, refreshed and left in exec", card.PR, card.ColumnID)
+	if card.PR == nil || card.PR.State != "OPEN" || card.PR.Branch != "me/feature" || card.PR.Error != "" || card.ColumnID != "review" {
+		t.Errorf("PR %+v, column %q; want PR #9 attached, refreshed and the card moved to review", card.PR, card.ColumnID)
+	}
+}
+
+func TestPollPRsFollowsTheBranchTheAgentRenamed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		folder, branch string
+		wantPR         bool
+	}{
+		"a worktree drover made on a renamed branch": {folder: "drover-1", branch: "me/renamed", wantPR: true},
+		"a folder drover didn't make":                {branch: "me/renamed"},
+		"a worktree on the base branch":              {folder: "drover-1", branch: "main"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pathGh(t, `case "$1 $2" in
+"pr list") case "$*" in *"--head me/renamed "*|*"--head main "*) echo '[{"number":9,"title":"Feature","url":"https://github.com/o/r/pull/9","author":{"login":"me"}}]';; *) echo '[]';; esac;;
+"pr view") echo '{"title":"Feature","headRefName":"me/renamed","state":"OPEN","author":{"login":"me"}}';;
+esac`)
+			e := boardEngine(t, prFlowBoard)
+			e.isRepo = true
+			dir := t.TempDir()
+			if tc.folder != "" {
+				dir = filepath.Join(e.worktreesDir(), tc.folder)
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			gitIn(t, dir, "init", "-q", "-b", tc.branch)
+			card := branchCard(e)
+			card.Branch, card.WorktreePath = "original-1234", dir
+
+			var followUps []func()
+			e.with(func() { followUps = e.pollPRs() })
+			for _, f := range followUps {
+				f()
+			}
+			if tc.wantPR {
+				if card.PR == nil || card.PR.Number != 9 || card.Branch != tc.branch || card.ColumnID != "review" {
+					t.Errorf("PR %+v, branch %q, column %q; want PR #9 found on %s and the card moved to review", card.PR, card.Branch, card.ColumnID, tc.branch)
+				}
+				return
+			}
+			if card.PR != nil || card.Branch != "original-1234" || card.ColumnID != "exec" {
+				t.Errorf("PR %+v, branch %q, column %q; want the card left alone", card.PR, card.Branch, card.ColumnID)
+			}
+		})
 	}
 }
 

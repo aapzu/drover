@@ -144,15 +144,12 @@ func TestTypingInThePanelReachesClaudeNotTheBoard(t *testing.T) {
 	}
 }
 
-func TestEscHidesThePanelAndCtrlKOpensThePaletteOverIt(t *testing.T) {
+func TestEscReachesClaudeAndCtrlKOpensThePaletteOverIt(t *testing.T) {
 	fakePanel(t)
 	m := open(t, assistantModel(t))
 	m, _ = update(m, tea.KeyMsg{Type: tea.KeyEsc})
-	if m.mode != modeBoard || m.assist.open {
-		t.Fatalf("esc: mode %v, open %v", m.mode, m.assist.open)
-	}
-	if _, ok := sentJob(m); ok {
-		t.Error("esc was sent to claude")
+	if job, _ := sentJob(m); job.key != "Escape" || m.mode != modeAssistant || !m.assist.open {
+		t.Errorf("esc should go to claude: %+v, mode %v, open %v", job, m.mode, m.assist.open)
 	}
 
 	m = open(t, assistantModel(t))
@@ -1242,7 +1239,7 @@ func TestFullscreenHintsNameTheWayOut(t *testing.T) {
 	}
 	m.mode = modeBoard
 	m, _ = update(m, key(zoomKey))
-	if view := m.View(); strings.Count(view, "ctrl+q or esc exit fullscreen") != 2 {
+	if view := m.View(); strings.Count(view, "ctrl+q exit fullscreen") != 2 {
 		t.Errorf("title and footer should both name ctrl+q:\n%s", view)
 	}
 }
