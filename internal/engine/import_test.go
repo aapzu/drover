@@ -183,9 +183,9 @@ func TestIssueTrackerFollowsTheBoardSetting(t *testing.T) {
 		t.Fatalf("github tracker %q %q ready %v", e.Tracker(), e.TrackerName(), e.TrackerReady())
 	}
 	ctx := context.Background()
-	issues, _, err := e.IssueList(ctx)
-	if err != nil || len(issues) != 2 || issues[0].Key != "GH-7" {
-		t.Fatalf("IssueList = %+v, %v", issues, err)
+	issues, onBoard, err := e.IssueList(ctx)
+	if err != nil || len(issues) != 2 || issues[0].Key != "GH-7" || onBoard != 0 {
+		t.Fatalf("IssueList = %+v, %d on the board, %v", issues, onBoard, err)
 	}
 	e.ImportIssues(issues[:1])
 	if issues, onBoard, _ := e.IssueList(ctx); len(issues) != 1 || issues[0].Key != "GH-8" || onBoard != 1 {
