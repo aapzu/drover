@@ -354,9 +354,19 @@ func (m Model) renderColumn(box colBox, height int, dropping bool) string {
 	if selected {
 		sel = m.selectedIndex()
 	}
+	links := m.stackLinks()
+	railed := hasStack(tasks, links)
+	cardW := inner
+	if railed {
+		cardW--
+	}
 	for j := box.first; j < len(tasks) && j < box.first+box.slots; j++ {
 		dragged := m.isDragged(tasks[j].ID)
-		lines = append(lines, m.renderCard(tasks[j], inner, selected && j == sel, dragged, folded[tasks[j].ID]))
+		card := m.renderCard(tasks[j], cardW, selected && j == sel, dragged, folded[tasks[j].ID])
+		if railed {
+			card = m.railed(card, tasks, j, links)
+		}
+		lines = append(lines, card)
 	}
 	if hidden := len(tasks) - (box.first + box.slots); hidden > 0 {
 		lines = append(lines, dim.Render(fmt.Sprintf("  +%d more", hidden)))

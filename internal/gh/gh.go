@@ -16,6 +16,7 @@ import (
 type PR struct {
 	Title          string `json:"title"`
 	Branch         string `json:"headRefName"`
+	Base           string `json:"baseRefName"`
 	State          string `json:"state"`
 	ReviewDecision string `json:"reviewDecision"`
 	HeadSHA        string `json:"headRefOid"`
@@ -103,7 +104,7 @@ func run(dir, what string, args ...string) ([]byte, error) {
 
 // View fetches a pull request's title, branches, state and reviews.
 func View(dir, url string) (PR, error) {
-	out, err := run(dir, "gh pr view", "pr", "view", url, "--json", "title,headRefName,state,reviewDecision,headRefOid,mergeable,mergeCommit,latestReviews,reviewRequests,author")
+	out, err := run(dir, "gh pr view", "pr", "view", url, "--json", "title,headRefName,baseRefName,state,reviewDecision,headRefOid,mergeable,mergeCommit,latestReviews,reviewRequests,author")
 	if err != nil {
 		return PR{}, err
 	}

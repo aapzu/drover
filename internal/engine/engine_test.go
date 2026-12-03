@@ -1471,7 +1471,7 @@ func TestPRCardShowsTheMergeQueue(t *testing.T) {
 	t.Setenv("FAKE_GH", ghFile)
 	t.Setenv("FAKE_QUEUE", queueFile)
 	pr := func(title, state string) {
-		os.WriteFile(ghFile, []byte(fmt.Sprintf(`{"title":%q,"headRefName":"one","state":%q,"headRefOid":"aaa","reviewDecision":"","latestReviews":[],"mergeCommit":null}`, title, state)), 0o644)
+		os.WriteFile(ghFile, []byte(fmt.Sprintf(`{"title":%q,"headRefName":"one","baseRefName":"main","state":%q,"headRefOid":"aaa","reviewDecision":"","latestReviews":[],"mergeCommit":null}`, title, state)), 0o644)
 	}
 	pr("PR one", "OPEN")
 	os.WriteFile(queueFile, []byte("false\n"), 0o644)
@@ -1488,7 +1488,7 @@ func TestPRCardShowsTheMergeQueue(t *testing.T) {
 	}
 	queued := func(want bool) func([]*store.Task) bool {
 		return func(tasks []*store.Task) bool {
-			return len(tasks) == 1 && tasks[0].PR != nil && tasks[0].PR.Title == "PR one" && tasks[0].PR.InMergeQueue == want
+			return len(tasks) == 1 && tasks[0].PR != nil && tasks[0].PR.Title == "PR one" && tasks[0].PR.Base == "main" && tasks[0].PR.InMergeQueue == want
 		}
 	}
 	waitForAll(t, e, "the PR is polled and not queued", queued(false))

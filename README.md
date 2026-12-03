@@ -473,6 +473,11 @@ more in that column), so a pile of merged PRs doesn't fill Done.
 - `gh pr view` refreshes every open PR's card once a minute. Cards
   show `✓ approved`, `✗ changes`, `⇉ queued` (in the merge queue), `merged`
   and `released`.
+- Cards whose PRs are stacked (each targets the branch of the one below) sit
+  together in a column with the tip on top, joined by a rail: solid green while
+  every PR up to that card is approved or queued, dotted otherwise. When the PR
+  below is in another column, the card's bottom border says where
+  (`▶ #414 · In review`); a base other than the default branch is named there too.
 
 ### Following a PR to release
 

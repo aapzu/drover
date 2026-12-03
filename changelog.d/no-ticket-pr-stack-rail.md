@@ -1,0 +1,1 @@
+Cards whose PRs are stacked on each other are joined by a rail: solid green while every PR up to that card is approved or queued, dotted otherwise, with a hint to where the stack continues in another column
