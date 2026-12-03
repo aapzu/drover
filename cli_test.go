@@ -126,26 +126,32 @@ func TestQuickTasksAreHiddenFromTheAssistant(t *testing.T) {
 func TestCardsReportTheOwnersBranchAndAgent(t *testing.T) {
 	board := &config.Board{Columns: []config.Column{{ID: "inbox", Name: "Inbox"}, {ID: "exec", Name: "Executing"}}}
 	owner := &store.Task{ID: "a", Number: 1, ColumnID: "exec", Branch: "b/one", WorktreePath: "/wt/1", Sessions: map[string]*store.Session{
-		store.MainSession: {Status: store.StatusRunning, Activity: store.ActivityThinking},
+		store.MainSession: {Status: store.StatusRunning, Activity: store.ActivityThinking, AgentSessionID: "sess-1", Started: true},
 	}}
 	split := &store.Task{ID: "b", Number: 2, ColumnID: "exec", GroupID: "a", PR: &store.PR{URL: "https://x/pr/2"}}
 	bare := &store.Task{ID: "c", Number: 3, ColumnID: "inbox", Issue: &store.Issue{Key: "DX-1"}}
+	unstarted := &store.Task{ID: "d", Number: 4, ColumnID: "inbox", Sessions: map[string]*store.Session{
+		store.MainSession: {Status: store.StatusQueued, AgentSessionID: "sess-2"},
+	}}
 
-	cards := buildCards(board, []*store.Task{split, owner, bare})
-	if got := []int{cards[0].Number, cards[1].Number, cards[2].Number}; !slices.Equal(got, []int{3, 1, 2}) {
+	cards := buildCards(board, []*store.Task{split, owner, bare, unstarted})
+	if got := []int{cards[0].Number, cards[1].Number, cards[2].Number, cards[3].Number}; !slices.Equal(got, []int{3, 4, 1, 2}) {
 		t.Fatalf("order = %v, want board order then number", got)
 	}
-	for _, c := range cards[1:] {
-		if c.Branch != "b/one" || c.Worktree != "/wt/1" || c.Agent != "working" {
-			t.Errorf("#%d = %+v, want the owner's branch, worktree and agent", c.Number, c)
+	if cards[1].Session != "" {
+		t.Errorf("#4 hasn't recorded a conversation, so it can't be resumed and its id is left out: %+v", cards[1])
+	}
+	for _, c := range cards[2:] {
+		if c.Branch != "b/one" || c.Worktree != "/wt/1" || c.Agent != "working" || c.Session != "sess-1" {
+			t.Errorf("#%d = %+v, want the owner's branch, worktree, agent and session", c.Number, c)
 		}
 	}
 	data, _ := json.Marshal(cards[0])
-	if strings.Contains(string(data), "branch") || strings.Contains(string(data), "agent") || !strings.Contains(string(data), `"issue":"DX-1"`) {
+	if strings.Contains(string(data), "branch") || strings.Contains(string(data), "agent") || strings.Contains(string(data), "session") || !strings.Contains(string(data), `"issue":"DX-1"`) {
 		t.Errorf("a card with no worktree should omit the empty fields: %s", data)
 	}
-	data, _ = json.Marshal(cards[1])
-	for _, key := range []string{`"branch":"b/one"`, `"worktree":"/wt/1"`, `"agent":"working"`} {
+	data, _ = json.Marshal(cards[2])
+	for _, key := range []string{`"branch":"b/one"`, `"worktree":"/wt/1"`, `"agent":"working"`, `"session":"sess-1"`} {
 		if !strings.Contains(string(data), key) {
 			t.Errorf("json lacks %s: %s", key, data)
 		}
@@ -319,7 +325,9 @@ func project(t *testing.T) string {
 	root := filepath.Join(t.TempDir(), "repo")
 	os.MkdirAll(root, 0o755)
 	state := &store.State{NextNumber: 3, Tasks: []*store.Task{
-		{ID: "a", Number: 1, Title: "Fix login", ColumnID: "executing", Issue: &store.Issue{Key: "DX-1"}},
+		{ID: "a", Number: 1, Title: "Fix login", ColumnID: "executing", Issue: &store.Issue{Key: "DX-1"}, Sessions: map[string]*store.Session{
+			store.MainSession: {Status: store.StatusRunning, Activity: store.ActivityIdle, AgentSessionID: "sess-1", Started: true},
+		}},
 		{ID: "b", Number: 2, ColumnID: "planning"},
 	}}
 	if err := state.Save(root); err != nil {
@@ -561,6 +569,9 @@ func TestListPrintsTheCards(t *testing.T) {
 			t.Errorf("line %d = %q, want %q", i, lines[i], want)
 		}
 	}
+	if got := strings.Fields(lines[1]); !slices.Equal(got[len(got)-2:], []string{"sess-1", "DX-1"}) || strings.Contains(lines[0], "sess") {
+		t.Errorf("list should show the session between the title and the issue: %q", out)
+	}
 }
 
 func TestListJSON(t *testing.T) {
@@ -575,7 +586,7 @@ func TestListJSON(t *testing.T) {
 		t.Fatalf("list --json = %q: %v", out, err)
 	}
 	if len(cards) != 2 || cards[0].Number != 2 || cards[0].ColumnID != "planning" || cards[0].Agent != "not started" ||
-		cards[1].Number != 1 || cards[1].Title != "Fix login" || cards[1].Issue != "DX-1" || cards[1].Column != "Executing" {
+		cards[0].Session != "" || cards[1].Number != 1 || cards[1].Title != "Fix login" || cards[1].Issue != "DX-1" || cards[1].Column != "Executing" || cards[1].Session != "sess-1" {
 		t.Errorf("cards = %+v", cards)
 	}
 }

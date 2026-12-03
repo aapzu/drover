@@ -399,7 +399,7 @@ func systemPrompt(exe, root string, board *config.Board) string {
 		extraTools(board) +
 		"When the user wants a change to the code, say that you can't make it and offer a card for it, with a clear title and a prompt that says what to change and why. " +
 		"Run `add` only after the user agrees to the card.\n" +
-		"`" + cmd + " list --json` shows every card: number, title, column, branch, worktree, issue, pull request and what its agent is doing. " +
+		"`" + cmd + " list --json` shows every card: number, title, column, branch, worktree, issue, pull request, what its agent is doing and its Claude `session` id once the agent has started. " +
 		"Run it before every answer that depends on the cards. The board changes while you talk, so never rely on an earlier run.\n" +
 		"A card's `pr` has the `url`, `number`, `state` (open, merged, closed or unknown), `reviewDecision` (approved or changes requested), `inMergeQueue` (waiting in the merge queue), `released` (the merge reached the release branch), `reviewing` (a pull request you were asked to review, not one you opened) and `error` of its pull request. " +
 		"A card without `pr` has no pull request the board has seen. " +
