@@ -71,8 +71,10 @@ type actionDoneMsg struct {
 	snap        engine.Snapshot
 	confirmText string
 	confirm     func() tea.Cmd
-	attach      bool
-	batch       *batch
+	// confirmExact accepts only a lowercase y, so a held Y can't answer it.
+	confirmExact bool
+	attach       bool
+	batch        *batch
 }
 type attachDoneMsg struct {
 	id       string
@@ -191,6 +193,7 @@ type Model struct {
 
 	confirmText   string
 	confirmAction func(m *Model) tea.Cmd
+	confirmExact  bool
 
 	level reviewLevelState
 
@@ -782,6 +785,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.confirmText = msg.confirmText
 			confirm := msg.confirm
 			m.confirmAction = func(*Model) tea.Cmd { return confirm() }
+			m.confirmExact = msg.confirmExact
 			return m, nil
 		}
 		var ext *engine.ExternalError
@@ -1228,6 +1232,38 @@ func archiveCard(eng archiver, busy map[string]op, id string, number int, archiv
 	})
 }
 
+type merger interface {
+	snapshotter
+	PlanMerge(id string) (engine.MergePlan, error)
+	MergePR(id string, plan engine.MergePlan) error
+}
+
+// mergeCard looks at the card's PR as GitHub has it now and asks before
+// merging it, enabling auto-merge or cancelling it, whichever fits.
+func mergeCard(eng merger, busy map[string]op, id string) tea.Cmd {
+	return runOp(eng, busy, id, op{label: "checking the PR"}, func() actionDoneMsg {
+		plan, err := eng.PlanMerge(id)
+		if err != nil {
+			return actionDoneMsg{err: err}
+		}
+		return actionDoneMsg{
+			confirmText: plan.Action.Prompt(plan.Number, plan.Settings.MethodName()),
+			confirm:     func() tea.Cmd { return runMerge(eng, busy, id, plan) },
+			// Y starts the merge, so a repeated Y mustn't also confirm it.
+			confirmExact: true,
+		}
+	})
+}
+
+func runMerge(eng merger, busy map[string]op, id string, plan engine.MergePlan) tea.Cmd {
+	return runOp(eng, busy, id, op{label: plan.Action.Busy()}, func() actionDoneMsg {
+		if err := eng.MergePR(id, plan); err != nil {
+			return actionDoneMsg{err: err}
+		}
+		return actionDoneMsg{done: plan.Action.Done(plan.Number)}
+	})
+}
+
 func hideCard(eng *engine.Engine, busy map[string]op, id string, number int, hide bool, b *batch) tea.Cmd {
 	return runOp(eng, busy, id, op{label: "hiding", number: number, batch: b}, func() actionDoneMsg {
 		err := eng.HideTask(id, hide)
@@ -1498,6 +1534,10 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			})
 		})
 		return m, cmd
+	case mergeKey:
+		if t != nil {
+			return m, mergeCard(m.eng, m.busy, t.ID)
+		}
 	case "S":
 		cards := m.byAgent(m.actOn(t))
 		running := map[string]bool{}
@@ -1925,7 +1965,9 @@ func (m Model) RestartRequested() bool { return m.restart }
 
 func (m Model) updateConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.mode = modeBoard
-	if msg.String() == "y" || msg.String() == "Y" {
+	exact := m.confirmExact
+	m.confirmExact = false
+	if k := msg.String(); k == "y" || k == "Y" && !exact {
 		cmd := m.confirmAction(&m)
 		return m, cmd
 	}

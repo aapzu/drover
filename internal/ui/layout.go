@@ -180,6 +180,7 @@ const (
 	hitAssistantEdge
 	hitAssistantTitle
 	hitQuick
+	hitMergeChip
 )
 
 type hit struct {
@@ -200,6 +201,12 @@ func (l layout) assistantCell(msg tea.MouseMsg) (x, y int) {
 }
 
 func (l layout) hitTest(m Model, x, y int) hit {
+	if y == m.height-1 {
+		if from, to, ok := m.mergeChipSpan(); ok && x >= from && x < to {
+			return hit{kind: hitMergeChip}
+		}
+		return hit{}
+	}
 	if l.assistantW > 0 && x >= l.boardW && y >= l.bodyY && y < l.bodyY+l.bodyH {
 		switch {
 		case x == l.boardW && !l.assistantFull:

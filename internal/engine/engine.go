@@ -57,6 +57,8 @@ type Engine struct {
 	me               string
 	meErr            error
 	meFailedAt       time.Time
+	settingsMu       sync.Mutex
+	settings         map[string]cachedSettings
 
 	mu         sync.Mutex
 	state      *store.State

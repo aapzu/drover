@@ -471,13 +471,21 @@ more in that column), so a pile of merged PRs doesn't fill Done.
   branch) and moves like one the agent opened. It is looked up once a minute and
   right after the card's turn ends, and a failed lookup shows a notice.
 - `gh pr view` refreshes every open PR's card once a minute. Cards
-  show `✓ approved`, `✗ changes`, `⇉ queued` (in the merge queue), `merged`
-  and `released`.
+  show `✓ approved`, `✗ changes`, `⇉ queued` (in the merge queue),
+  `⇢ auto-merge` (auto-merge is on), `merged` and `released`.
 - Cards whose PRs are stacked (each targets the branch of the one below) sit
   together in a column with the tip on top, joined by a rail: solid green while
   every PR up to that card is approved or queued, dotted otherwise. When the PR
   below is in another column, the card's bottom border says where
   (`▶ #414 · In review`); a base other than the default branch is named there too.
+- `Y` (or a click on it in the footer) merges the selected card's PR with your
+  default merge method on the repository, after asking. The footer says what it
+  will do: `Y merge`, `Y auto merge` when the PR is blocked and the repository
+  allows auto-merge, or `Y cancel auto merge` while it's on. It shows nothing
+  when the PR can't be merged or auto-merged, say a draft, one with conflicts or
+  one behind its base. The footer follows the once-a-minute refresh; the key
+  checks the PR again and says why if there is nothing to do. After it runs,
+  Drover refreshes the card at once rather than at the next refresh.
 
 ### Following a PR to release
 
