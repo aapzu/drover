@@ -553,12 +553,6 @@ func TestLayers(t *testing.T) {
 					t.Error("project splitByPR:true does not override the global file")
 				}
 			}},
-		{"disableMouse is off by default", "", "",
-			func(t *testing.T, b *Board) {
-				if b.DisableMouse {
-					t.Error("default board disables the mouse")
-				}
-			}},
 		{"project disableUpdateCheck true overrides the global file", `{"disableUpdateCheck":false,"columns":[{"id":"done","name":"Done","role":"done"}]}`, `{"disableUpdateCheck":true}`,
 			func(t *testing.T, b *Board) {
 				if !b.DisableUpdateCheck {
@@ -581,12 +575,6 @@ func TestLayers(t *testing.T) {
 			func(t *testing.T, b *Board) {
 				if b.Tracker() != TrackerLinear {
 					t.Errorf("tracker = %q", b.Tracker())
-				}
-			}},
-		{"project disableMouse true overrides the global file", `{"disableMouse":false,"columns":[{"id":"done","name":"Done","role":"done"}]}`, `{"disableMouse":true}`,
-			func(t *testing.T, b *Board) {
-				if !b.DisableMouse {
-					t.Error("project disableMouse:true does not override the global file")
 				}
 			}},
 		{"team review requests are off by default", "", "",
@@ -725,18 +713,6 @@ func TestFind(t *testing.T) {
 		col, ok := board.Find(tc.ref)
 		if col.ID != tc.wantID || ok != (tc.wantID != "") {
 			t.Errorf("Find(%q) = %q, %v, want %q", tc.ref, col.ID, ok, tc.wantID)
-		}
-	}
-}
-
-func TestClaudeEnv(t *testing.T) {
-	if got := (&Board{DisableMouse: true}).ClaudeEnv(); !reflect.DeepEqual(got, map[string]string{"CLAUDE_CODE_DISABLE_MOUSE": "1"}) {
-		t.Errorf("disableMouse env = %v", got)
-	}
-	var none *Board
-	for name, b := range map[string]*Board{"off": {}, "no board": none} {
-		if got := b.ClaudeEnv(); len(got) != 0 {
-			t.Errorf("%s: env = %v, want none", name, got)
 		}
 	}
 }
