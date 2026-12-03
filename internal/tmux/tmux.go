@@ -176,13 +176,6 @@ func newSessionArgs(name, dir string, argv []string, env map[string]string) []st
 	return append(args, argv...)
 }
 
-// DisableMouse stops tmux from capturing the mouse in the session, so the
-// terminal handles selection and scrolling when you attach.
-func DisableMouse(name string) error {
-	_, err := run("set-option", "-t", "="+name+":", "mouse", "off")
-	return err
-}
-
 // Has reports whether the session is running a process. A session kept after
 // its process died is not running, though it still exists.
 func Has(name string) bool {

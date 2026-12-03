@@ -45,7 +45,6 @@ var Docs string
 var (
 	hasSession    = tmux.Has
 	newSession    = tmux.NewSession
-	disableMouse  = tmux.DisableMouse
 	stopSession   = tmux.Stop
 	hasTranscript = func(root, id string) (bool, error) {
 		_, err := os.Stat(claude.TranscriptPath(id, root))
@@ -250,13 +249,7 @@ func launch(root, exe string, board *config.Board) error {
 	}
 	args := argv(exe, root, id, resume, systemPrompt(exe, root, board), board)
 	name := SessionName(root)
-	if err := newSession(name, root, append([]string{"claude"}, args...), board.ClaudeEnv()); err != nil {
-		return err
-	}
-	if board.DisableMouse {
-		disableMouse(name)
-	}
-	return nil
+	return newSession(name, root, append([]string{"claude"}, args...), nil)
 }
 
 func Restart(root, exe string, board *config.Board) error {

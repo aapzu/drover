@@ -13,7 +13,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1811,8 +1810,6 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch claude.La
 		"DROVER_TASK_NUMBER": fmt.Sprint(t.Number),
 		"DROVER_TASK_TITLE":  t.Title,
 	}
-	maps.Copy(env, e.board.ClaudeEnv())
-	disableMouse := e.board.DisableMouse
 	e.mu.Unlock()
 	launch.SystemPrompt = claude.BoardPrompt(e.exe)
 	if t.Quick {
@@ -1827,9 +1824,6 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch claude.La
 		})
 		e.notify("#%d: starting agent failed: %v", t.Number, err)
 		return err
-	}
-	if disableMouse {
-		tmux.DisableMouse(name)
 	}
 	verb := "Started"
 	if launch.Resume {
