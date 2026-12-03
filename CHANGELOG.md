@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.28.0](https://github.com/aapzu/drover/compare/v0.27.0...v0.28.0) - 2026-12-03
+
+- `drover list` shows each card's Claude session id, and `--json` gives it as `session`
+
 ## [0.27.0](https://github.com/aapzu/drover/compare/v0.26.0...v0.27.0) - 2026-12-03
 
 - Send a message to, start, suspend, update, delete, archive, hide or pin all the selected cards at once
