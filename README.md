@@ -69,8 +69,9 @@ Then bring in the Claude Code work you already have:
 
 Press `?` for every shortcut, or `ctrl+k` to search cards (enter opens one full screen) or run a command.
 
-With the mouse on (`M` toggles it), drag a card onto another column to move it, double-click
-a card to attach, drag a column's right edge, the preview's top border or the review lane's
+With the mouse on (`M` toggles it), drag a card onto another column to move it, ctrl+click
+cards (or shift+click for the range from the selected card in the same column) and drag any of them to move
+them all, double-click a card to attach, drag a column's right edge, the preview's top border or the review lane's
 divider to resize, click the preview to type into the agent, click the assistant
 panel to type into it, and click a row of the quick tasks panel to select it
 (double-click attaches). Dragging over the preview or the assistant panel
@@ -79,13 +80,14 @@ word, triple click a line, and dragging after either extends the selection by
 words or lines. While you type into an agent that reads mouse reports,
 clicks go to it instead. To select text anywhere else with the
 terminal's own selection, hold Option on macOS or Shift elsewhere while
-dragging. Layout is saved in `ui.json` in the project's state
+dragging. Terminals often keep Shift and Ctrl clicks for themselves, so `space` also
+selects the card under the cursor, `shift+↑↓` extends the selection, `H`/`L` and `m` move
+the selected cards, and `esc` clears it. Layout is saved in `ui.json` in the project's state
 directory.
 
 In live mode (`tab` or a click on the preview) every key goes to the agent,
-`ctrl+c` included, except `ctrl+z`, which is ignored so it can't stop the agent.
-`ctrl+q` and `esc` return to the board, and `ctrl+k` opens the command palette.
-Interrupt the agent with `ctrl+c`, or attach with `enter` when it needs `esc`.
+`esc` and `ctrl+c` included, except `ctrl+z`, which is ignored so it can't stop
+the agent. `ctrl+q` returns to the board, and `ctrl+k` opens the command palette.
 `shift+enter` inserts a newline in terminals that report it (iTerm2, xterm);
 elsewhere use `alt+enter`.
 
@@ -154,8 +156,11 @@ Each column takes these fields:
 
 A model or effort change respawns the agent with `--resume`. A permission
 change switches it in place while it is idle, and respawns it when that fails
-or the new mode is left to Claude Code. A card keeps one conversation across
-every column.
+or the new mode is left to Claude Code. A respawn, or a suspend on a move into
+a plain column, waits until the agent's background tasks (subagents, background
+shells) finish, since stopping the agent would kill them. A move to Done or a
+suspend you ask for stops it at once, and the card log notes any background
+tasks that were lost. A card keeps one conversation across every column.
 
 ```json
 {
@@ -241,7 +246,9 @@ When an Executing agent finishes a turn and its reply asks you for a decision or
   anything deletes the card, and its worktree and that unused branch if it has
   any.
 - **Worktree per task.** Entering an agent column without `noWorktree` creates
-  `.drover/worktrees/drover-<N>` on branch `<slug>-<id8>` from the base branch.
+  `.drover/worktrees/drover-<N>` on branch `<slug>-<id8>` from the base branch
+  (the configured `defaultBaseBranch`, else `main`, `master` or the branch
+  checked out in the project root).
   Moving a card never removes it: Done suspends the agent and keeps the
   worktree, and archiving the card removes it, asking first if there are
   uncommitted changes. Branches are never deleted, except the unused one of a
@@ -454,8 +461,10 @@ more in that column), so a pile of merged PRs doesn't fill Done.
   from the first column gets no card at all. Existing split cards stay.
 - `{{prUrl}}`, `{{prNumber}}`, `{{prTitle}}` and `{{prBranch}}` work in
   automations. `{{branchName}}` is the PR's branch when known.
-- A card with a branch and no PR picks up the open PR on that branch (one you
-  opened by hand, say) without moving. It is looked up once a minute.
+- A card with a branch and no PR picks up the open PR on the branch its
+  worktree is on now (one you opened by hand, or after the agent renamed the
+  branch) and moves like one the agent opened. It is looked up once a minute and
+  right after the card's turn ends, and a failed lookup shows a notice.
 - `gh pr view` refreshes every open PR's card once a minute. Cards
   show `✓ approved`, `✗ changes`, `⇉ queued` (in the merge queue), `merged`
   and `released`.
@@ -609,10 +618,10 @@ shows while it holds cards. `R` hides it or shows it again and remembers the
 choice per repo; the header counts the cards in a hidden lane. `h` and `l` walk
 from Done into the lane, and skip it while it is hidden. `H` and `L` move a
 card within its lane only; use `m` to move it between them. Drag the divider
-above the lane to resize it; `0` resets the layout. `X` hides the main columns so
-only the review lane shows, and remembers it per repo too; the header counts the
-hidden cards. `X` brings the main columns back; `R` does too, and hides the
-review lane.
+above the lane or press `[` and `]` to resize it; `0` resets the layout. `X`
+hides the main columns so only the review lane shows, and remembers it per repo
+too; the header counts the hidden cards. `X` brings the main columns back; `R`
+does too, and hides the review lane.
 
 The default lane is Review requested, Reviewing, Triage findings, Waiting on
 author and its own Done (id `review-done`), with a `reviewFlow` that lands
@@ -786,13 +795,13 @@ It takes no agent slot and isn't a card, so `idleTimeoutMinutes` and slot
 evictions never suspend it.
 
 - The panel needs a terminal at least 100 columns wide and 8 rows tall. `:`
-  focuses it, so every key, `ctrl+c` included, goes to Claude except `ctrl+q`
-  and `esc`, which return to the board and hide the panel, and `ctrl+k`, which
+  focuses it, so every key, `esc` and `ctrl+c` included, goes to Claude except
+  `ctrl+q`, which returns to the board and hides the panel, and `ctrl+k`, which
   opens the command palette over it. You can also click the
   panel to focus it, and use the mouse wheel to scroll it.
 - From the board, `Z` (or a click on the panel's top border) makes the panel
-  fill the whole screen. Click the border again or press `ctrl+q` or `esc` to put it
-  back beside the board; `ctrl+q` or `esc` once more hides it. Fullscreen needs only
+  fill the whole screen. Click the border again or press `ctrl+q` to put it
+  back beside the board; `ctrl+q` once more hides it. Fullscreen needs only
   40 columns and the same 8 rows.
 - It is the `claude --model sonnet` TUI in a session on the private tmux server
   (`tmux -L drover ls`), started in the repo. It stops when the board that
@@ -899,7 +908,5 @@ Every pull request merged to `main` publishes a release with binaries. Label
 each PR with exactly one of `patch`, `minor`, `major` or `no-release` (a CI
 check requires it); `no-release` skips the release.
 
-Add a bullet under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) in each PR
-that isn't labelled `no-release`. The release moves it under the new version;
-if Unreleased is empty it lists the merged pull request titles instead, so
-write PR titles for readers.
+Add a file under [changelog.d/](changelog.d/README.md) in each PR that isn't
+labelled `no-release`, so PRs never conflict on [CHANGELOG.md](CHANGELOG.md).

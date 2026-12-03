@@ -69,7 +69,12 @@ turn() {
     *ASKS_ME*) reply='Ready to merge. ASKS_ME: should I?';;
     *) reply='Did the work.\n\nFindings: applied';;
   esac
-  emit "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"$reply\"}"
+  bg=''
+  case "$1" in
+    *BGTASK*) bg=',"background_tasks":[{"id":"bg1","status":"running"}]';;
+    *BGDONE*) bg=',"background_tasks":[]';;
+  esac
+  emit "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"$reply\"$bg}"
 }
 emit "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"$sid\"}"
 [ -n "$prompt" ] && turn "$prompt"
@@ -408,6 +413,56 @@ func startSlowTurn(t *testing.T, root string) (*Engine, *store.Task) {
 		return s != nil && s.Activity == store.ActivityThinking
 	})
 	return e, task
+}
+
+func TestMoveWaitsForBackgroundTasksBeforeRestarting(t *testing.T) {
+	root, log := setupProject(t)
+	writeBoard(root, []byte(`{"defaultPermissionMode":"acceptEdits","columns":[
+	  {"id":"backlog","name":"Backlog"},
+	  {"id":"exec","name":"Executing","autoSpawn":true,"modelOverride":"opus"},
+	  {"id":"review","name":"Review","autoSpawn":true,"modelOverride":"sonnet"},
+	  {"id":"done","name":"Done","role":"done"}]}`))
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runEngine(t, e)
+
+	task := e.CreateTask("BGTASK work", "")
+	if err := e.Move(task.ID, "exec", MoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, "the turn to end with a background task running", func(t *store.Task) bool {
+		s := t.Sessions[store.MainSession]
+		return s != nil && s.Activity == store.ActivityIdle && s.HasBackground()
+	})
+	if err := e.Move(task.ID, "review", MoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	snap := e.Snapshot().Tasks[0]
+	if s := snap.Sessions[store.MainSession]; !s.RespawnPending || s.Status != store.StatusRunning || s.Model != "opus" {
+		t.Fatalf("the restart should wait: pending=%v status=%s model=%s", s.RespawnPending, s.Status, s.Model)
+	}
+	if !hasLog(snap, "when its background tasks finish") {
+		t.Errorf("log %v", snap.Log)
+	}
+	if n := strings.Count(readFile(log), "---"); n != 1 {
+		t.Fatalf("want the agent left running, got %d launches", n)
+	}
+
+	if err := e.Send(task.ID, "BGDONE"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, "the restart once the background task finished", func(t *store.Task) bool {
+		s := t.Sessions[store.MainSession]
+		return s.Model == "sonnet" && !s.RespawnPending && s.Status == store.StatusRunning
+	})
+	waitForAll(t, e, "the respawned agent to start", func([]*store.Task) bool {
+		return strings.Count(readFile(log), "---") >= 2
+	})
+	if l := strings.Split(readFile(log), "---")[1]; !strings.Contains(l, "--resume") || !strings.Contains(l, "--model\nsonnet") {
+		t.Errorf("restart should resume with Review's model:\n%s", l)
+	}
 }
 
 func TestMoveMidTurnStopsWhenTurnEnds(t *testing.T) {

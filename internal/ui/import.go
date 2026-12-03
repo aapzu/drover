@@ -52,6 +52,7 @@ type importState struct {
 	keyInput textinput.Model
 	limit    int
 	more     bool
+	onBoard  int
 }
 
 type sessionsLoadedMsg struct {
@@ -60,10 +61,11 @@ type sessionsLoadedMsg struct {
 	more     bool
 }
 type issuesLoadedMsg struct {
-	gen    int
-	issues []engine.Issue
-	err    error
-	single bool
+	gen     int
+	issues  []engine.Issue
+	onBoard int
+	err     error
+	single  bool
 }
 type reviewsLoadedMsg struct {
 	gen     int
@@ -116,8 +118,8 @@ func (m *Model) openImport(source int) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		issues, err := eng.IssueList(ctx)
-		return issuesLoadedMsg{gen: gen, issues: issues, err: err}
+		issues, onBoard, err := eng.IssueList(ctx)
+		return issuesLoadedMsg{gen: gen, issues: issues, onBoard: onBoard, err: err}
 	}
 }
 
@@ -259,7 +261,7 @@ func (m Model) updateImportLoaded(msg tea.Msg) Model {
 			return m
 		}
 		if !msg.single {
-			m.imp.items, m.imp.cursor = nil, 0
+			m.imp.items, m.imp.cursor, m.imp.onBoard = nil, 0, msg.onBoard
 		}
 		m.imp.loading = false
 		if msg.err != nil {
@@ -538,6 +540,8 @@ func (m Model) renderImport(height int) string {
 		head = append(head, dim.Render("No running agents or `claude agents` sessions for this repository that aren't on the board yet."))
 	case len(imp.items) == 0 && imp.source == sourceReviews:
 		head = append(head, dim.Render("No open PRs to review that aren't on the board yet. Press / to fetch one by URL."))
+	case len(imp.items) == 0 && imp.onBoard > 0:
+		head = append(head, dim.Render(fmt.Sprintf("Your %d open assigned issue(s) are on the board already. Press / to fetch one by key.", imp.onBoard)))
 	case len(imp.items) == 0:
 		head = append(head, dim.Render("No open issues assigned to you. Press / to fetch one by key."))
 	}

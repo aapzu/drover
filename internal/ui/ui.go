@@ -71,6 +71,7 @@ type actionDoneMsg struct {
 	confirmText string
 	confirm     func() tea.Cmd
 	attach      bool
+	batch       *batchMove
 }
 type attachDoneMsg struct {
 	id       string
@@ -123,6 +124,8 @@ type Model struct {
 
 	col         int
 	selected    map[string]string // column id -> selected task id
+	marked      map[string]bool   // cards picked to move together; replaced, never mutated, since Model is copied by value
+	levelQueue  []levelAsk
 	previewFor  string
 	previewTxt  string
 	previewAt   time.Time
@@ -361,6 +364,21 @@ func (m Model) stepColumn(i, dir int) int {
 	return i
 }
 
+// stepFocus is the nearest column from i in direction dir that the board draws
+// and holds cards, or i when there is none.
+func (m Model) stepFocus(i, dir int) int {
+	for j := i; ; {
+		next := m.stepColumn(j, dir)
+		switch {
+		case next == j:
+			return i
+		case len(m.tasksForColumn(next)) > 0:
+			return next
+		}
+		j = next
+	}
+}
+
 // shownColumn is col if the board draws it, else the nearest one before it, or
 // after it when none before it is drawn.
 func (m Model) shownColumn(col int) int {
@@ -431,6 +449,7 @@ func (m Model) offBoardIn(colID string) int {
 type op struct {
 	label, column string
 	at            time.Time
+	batch         *batchMove
 }
 
 // columnOf is the column the card is shown in: the one it is being moved to,
@@ -753,20 +772,25 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			delete(m.busy, msg.id)
 		}
 		m.applySnap(msg.snap)
-		if msg.confirm != nil {
+		if msg.batch != nil {
+			m.flashIfDone(msg.batch.settle(msg.err))
+		}
+		if msg.confirm != nil && m.mode != modeReviewLevel {
 			m.mode = modeConfirm
 			m.confirmText = msg.confirmText
 			m.confirmAction = msg.confirm
 			return m, nil
 		}
 		var ext *engine.ExternalError
-		if errors.As(msg.err, &ext) {
+		if errors.As(msg.err, &ext) && m.mode != modeReviewLevel {
 			m.confirmTakeOver(ext.ID, ext.Number, ext.PID)
 			return m, nil
 		}
-		if msg.err != nil {
+		switch {
+		case msg.batch != nil:
+		case msg.err != nil:
 			m.setFlash("Error: " + msg.err.Error())
-		} else if msg.done != "" {
+		case msg.done != "":
 			m.setFlash(msg.done)
 		}
 		if msg.err == nil && msg.attach && (m.mode == modeBoard || m.mode == modeQuick) {
@@ -789,6 +813,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case externalAttachMsg:
 		if msg.cmd != nil {
 			return m, attachExternal(msg.cmd)
+		}
+		if m.mode == modeReviewLevel {
+			m.setFlash(fmt.Sprintf("#%d runs in another terminal (pid %d); attach again to take it over", msg.number, msg.pid))
+			return m, nil
 		}
 		m.confirmTakeOver(msg.id, msg.number, msg.pid)
 		return m, nil
@@ -934,6 +962,7 @@ func (m *Model) applySnap(snap engine.Snapshot) {
 	if (m.mode == modeMove || m.mode == modeSend || m.mode == modeRename) && m.task(m.modalTask) == nil {
 		m.mode = modeBoard
 	}
+	m.pruneMarks()
 }
 
 // scrollbackFor asks for extra history so the anchored view can grow before the
@@ -1094,13 +1123,13 @@ func (m Model) discardSilent(id string) tea.Cmd {
 // result with the board as it stands afterwards. A card runs one op at a time.
 func runOp(eng snapshotter, busy map[string]op, id string, o op, work func() actionDoneMsg) tea.Cmd {
 	if _, working := busy[id]; working {
-		return func() tea.Msg { return actionDoneMsg{id: id, err: errBusy} }
+		return func() tea.Msg { return actionDoneMsg{id: id, err: errBusy, batch: o.batch} }
 	}
 	o.at = time.Now()
 	busy[id] = o
 	return func() tea.Msg {
 		msg := work()
-		msg.id, msg.at, msg.snap = id, o.at, eng.Snapshot()
+		msg.id, msg.at, msg.snap, msg.batch = id, o.at, eng.Snapshot(), o.batch
 		return msg
 	}
 }
@@ -1152,8 +1181,17 @@ func (m *Model) moveCmd(t *store.Task, target config.Column) tea.Cmd {
 // moveTo shows the card in the target column straight away while the engine
 // works. A move that fails puts the card back.
 func moveTo(eng mover, busy map[string]op, id string, number int, target config.Column) tea.Cmd {
-	return runOp(eng, busy, id, op{label: "moving", column: target.ID}, func() actionDoneMsg {
+	return moveInBatch(eng, busy, id, number, target, nil)
+}
+
+// moveInBatch is moveTo for one card of several moved together, whose result
+// joins the batch's summary.
+func moveInBatch(eng mover, busy map[string]op, id string, number int, target config.Column, b *batchMove) tea.Cmd {
+	return runOp(eng, busy, id, op{label: "moving", column: target.ID, batch: b}, func() actionDoneMsg {
 		err := eng.Move(id, target.ID, engine.MoveOptions{})
+		if err != nil && b != nil {
+			err = fmt.Errorf("#%d: %w", number, err)
+		}
 		msg := actionDoneMsg{err: err}
 		if err == nil {
 			msg.done = fmt.Sprintf("Moved #%d to %s", number, target.Name)
@@ -1254,21 +1292,30 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case liveExitKey:
 		m.assist.open, m.assist.full = false, false
 	case "left", "h":
-		m.col = m.stepColumn(m.col, -1)
+		m.col = m.stepFocus(m.col, -1)
 	case "right", "l":
-		m.col = m.stepColumn(m.col, 1)
-	case "up", "k", "down", "j":
+		m.col = m.stepFocus(m.col, 1)
+	case "up", "k", "down", "j", "shift+up", "shift+down":
 		tasks := m.tasksForColumn(m.col)
 		if len(tasks) == 0 {
 			break
 		}
 		i := m.selectedIndex()
-		if msg.String() == "up" || msg.String() == "k" {
+		from := tasks[i]
+		k := msg.String()
+		if k == "up" || k == "k" || k == "shift+up" {
 			i = max(0, i-1)
 		} else {
 			i = min(len(tasks)-1, i+1)
 		}
+		if strings.HasPrefix(k, "shift+") && tasks[i] != from {
+			m.stepMark(from, tasks[i])
+		}
 		m.selected[cols[m.col].ID] = tasks[i].ID
+	case " ":
+		if t != nil {
+			m.toggleMark(t.ID)
+		}
 	case "g":
 		if tasks := m.tasksForColumn(m.col); len(tasks) > 0 {
 			m.selected[cols[m.col].ID] = tasks[0].ID
@@ -1278,24 +1325,27 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.selected[cols[m.col].ID] = tasks[len(tasks)-1].ID
 		}
 	case "H", "shift+left", "L", "shift+right":
-		if t == nil {
-			break
-		}
-		_, idx, ok := m.snap.Board.Column(m.columnOf(t))
-		if !ok {
-			idx = 0
-		}
 		dir := 1
 		if msg.String() == "H" || msg.String() == "shift+left" {
 			dir = -1
 		}
-		next := m.stepColumn(idx, dir)
-		if next == idx || cols[next].InReviewLane() != cols[idx].InReviewLane() {
-			break
+		var moves []cardMove
+		for _, c := range m.actOn(t) {
+			_, idx, ok := m.snap.Board.Column(m.columnOf(c))
+			if !ok {
+				idx = 0
+			}
+			next := m.stepColumn(idx, dir)
+			if next == idx || cols[next].InReviewLane() != cols[idx].InReviewLane() {
+				continue
+			}
+			moves = append(moves, cardMove{c, cols[next]})
+			if c == t {
+				m.col = next
+				m.selected[cols[next].ID] = t.ID
+			}
 		}
-		m.col = next
-		m.selected[cols[next].ID] = t.ID
-		cmd := m.moveCmd(t, cols[next])
+		cmd := m.moveEach(moves)
 		return m, cmd
 	case "m":
 		if t != nil {
@@ -1410,6 +1460,10 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.filterInput.Focus()
 		return m, textinput.Blink
 	case "esc":
+		if len(m.marked) > 0 {
+			m.clearMarks()
+			break
+		}
 		m.filter = ""
 		m.col = m.shownColumn(m.col)
 	case "c":
@@ -1472,6 +1526,26 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.prefs.ColumnWidths[cols[m.col].ID] = clamp(c.width+step, minResizedWidth, m.columnsWidth())
 			m.savePrefs()
 		}
+	case "[", "]":
+		if !m.hasReviewLane() {
+			m.setFlash(noReviewLane)
+			break
+		}
+		l := m.layout()
+		if l.laneH == 0 {
+			m.setFlash(oneLaneShown)
+			break
+		}
+		lo, hi := laneBounds(l.boardH)
+		if lo > hi {
+			break
+		}
+		step := 2
+		if msg.String() == "[" {
+			step = -2
+		}
+		m.prefs.ReviewLaneHeight = clamp(l.laneH+step, lo, hi)
+		m.savePrefs()
 	case "0":
 		m.prefs.PreviewHeight, m.prefs.AssistantWidth, m.prefs.ColumnWidths, m.prefs.Density = 0, 0, map[string]int{}, densityNormal
 		m.prefs.ReviewLaneHeight = 0
@@ -1795,12 +1869,15 @@ func (m Model) updateMove(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	target := cols[i]
-	if target.ID == m.columnOf(t) {
+	cards := m.actOn(t)
+	if !m.anyOutside(cards, target.ID) {
 		return m, nil
 	}
-	m.col = m.shownColumn(i)
-	m.selected[target.ID] = t.ID
-	cmd := m.moveCmd(t, target)
+	if slices.Contains(cards, t) {
+		m.col = m.shownColumn(i)
+		m.selected[target.ID] = t.ID
+	}
+	cmd := m.moveCards(cards, target)
 	return m, cmd
 }
 

@@ -155,7 +155,7 @@ func TestTabFromTheQuickPanelTypesIntoTheQuickTask(t *testing.T) {
 	if m.mode != modeLive || m.current() == nil || m.current().ID != "q1" {
 		t.Fatalf("mode = %v, current = %v; want live mode on the quick task", m.mode, m.current())
 	}
-	m = pressBoard(t, m, keyPress("esc"))
+	m = pressBoard(t, m, keyPress(liveExitKey))
 	if m.mode != modeQuick {
 		t.Errorf("leaving live mode went to mode %v, want the quick panel", m.mode)
 	}
