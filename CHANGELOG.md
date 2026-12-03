@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.26.0](https://github.com/aapzu/drover/compare/v0.25.0...v0.26.0) - 2026-12-03
+
+- Remove the `disableMouse` setting; agents and the assistant always get the mouse
+
 ## [0.25.0](https://github.com/aapzu/drover/compare/v0.24.1...v0.25.0) - 2026-12-02
 
 - A card's PR opened outside drover is found right after its agent's turn ends, and a failed PR lookup now shows a notice
