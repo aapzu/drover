@@ -18,17 +18,18 @@ type reviewLevelState struct {
 	number int
 	cursor int
 	start  func() tea.Cmd
-	batch  *batchMove
+	batch  *batch
 }
 
 // askReviewLevel opens the level picker when starting t's agent would run
-// /code-review without a level, and reports whether it did.
-func (m *Model) askReviewLevel(t *store.Task, start func() tea.Cmd) bool {
+// /code-review without a level, and reports whether it did. b is the batch t
+// is part of, if any.
+func (m *Model) askReviewLevel(t *store.Task, start func() tea.Cmd, b *batch) bool {
 	if !engine.UnleveledReview(t) {
 		return false
 	}
 	m.mode = modeReviewLevel
-	m.level = reviewLevelState{task: t.ID, number: t.Number, cursor: slices.Index(engine.ReviewLevels, "high"), start: start}
+	m.level = reviewLevelState{task: t.ID, number: t.Number, cursor: slices.Index(engine.ReviewLevels, "high"), start: start, batch: b}
 	return true
 }
 
@@ -54,7 +55,7 @@ func (m Model) updateReviewLevel(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	level := m.level
 	if err := m.eng.SetReviewLevel(level.task, engine.ReviewLevels[level.cursor]); err != nil {
 		if level.batch != nil {
-			m.flashIfDone(level.batch.settle(fmt.Errorf("#%d: %w", level.number, err)))
+			m.flashIfDone(level.batch.settle(fmt.Errorf("#%d: %w", level.number, err), ""))
 		} else {
 			m.setFlash(fmt.Sprintf("#%d: %v", level.number, err))
 		}

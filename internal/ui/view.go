@@ -157,7 +157,15 @@ func (m Model) renderHeader() string {
 
 func (m Model) renderFooter() string {
 	if m.mode == modeSend {
-		return " " + bold.Render("Send ›") + " " + m.sendInput.View()
+		label := "Send"
+		t := m.task(m.modalTask)
+		switch targets := m.sendTargets(t); {
+		case len(targets) > 1:
+			label = fmt.Sprintf("Send to %d agents", len(targets))
+		case len(targets) == 1 && m.sendsElsewhere(t):
+			label = fmt.Sprintf("Send to #%d", targets[0].Number)
+		}
+		return " " + bold.Render(label+" ›") + " " + m.sendInput.View()
 	}
 	if m.mode == modeRename {
 		return " " + bold.Render("Rename ›") + " " + m.renameInput.View()
@@ -833,26 +841,26 @@ var helpKeys = [][2]string{
 	{"↑↓ / j k, g G", "select card"},
 	{"H / L, shift+←→", "move card (or the selected cards) to previous / next column"},
 	{"m", "move card (or the selected cards) to a column (↑↓ and enter, or 1-9)"},
-	{"space", "select or unselect the card to move several together"},
+	{"space", "select or unselect the card, to act on several cards together"},
 	{"shift+↑↓", "extend the selection while moving the cursor"},
 	{"esc", "clear the selection, or the filter"},
 	{"n", "new card with an agent in the first column"},
 	{newReviewKey, "new card with an agent in the review lane"},
 	{"e", "edit title and prompt"},
 	{"E", "rename card; suggests a title unless you type"},
-	{"x / D", "delete task (branch is kept)"},
+	{"x / D", "delete task (branch is kept); acts on all selected cards"},
 	{"enter / a", "attach to the agent's terminal, starting it if needed (Ctrl-q returns)"},
 	{"tab", "type into the agent from the preview (Ctrl-q returns)"},
-	{"s", "send a message to the agent"},
-	{"r", "start or resume the agent in place"},
-	{"S", "suspend the agent (resume later with r)"},
+	{"s", "send a message to the agent, or to the agent of every selected card"},
+	{"r", "start or resume the agent in place; acts on all selected cards"},
+	{"S", "suspend the agent (resume later with r); acts on all selected cards"},
 	{"c", "open a shell in the card's worktree (Ctrl-q returns)"},
 	{quickKey, "show the quick tasks panel and select it; there n starts a quick task, enter attaches, x closes it, w hides the panel"},
 	{":", "open and type into the assistant panel (Ctrl-q returns to the board and hides it)"},
 	{"N", "start a new assistant conversation"},
 	{"Z", "show the assistant panel fullscreen (Ctrl-q or a click on its top border leaves it)"},
 	{"/", "filter cards by number, title, branch, issue, PR link, author or state (esc clears)"},
-	{"u", "update the worktree from its base branch"},
+	{"u", "update the worktree from its base branch; acts on all selected cards"},
 	{"p", "toggle live preview"},
 	{"+ / -", "taller / shorter preview"},
 	{"< / >", "narrower / wider column"},
@@ -866,10 +874,10 @@ var helpKeys = [][2]string{
 	{"$", "usage and cost"},
 	{"T", "timeline of the runs agents have scheduled (/loop, ScheduleWakeup, CronCreate)"},
 	{"I", "import running Claude Code agents, past sessions, Linear or GitHub issues or PRs to review"},
-	{"b", "hide or unhide a card in any column (its worktree and agent are untouched)"},
+	{"b", "hide or unhide a card in any column (its worktree and agent are untouched); acts on all selected cards"},
 	{"B", "show or hide hidden cards"},
-	{"P", "pin or unpin a card to the top of its column"},
-	{"A", "archive or restore a card in Done"},
+	{"P", "pin or unpin a card to the top of its column; acts on all selected cards"},
+	{"A", "archive or restore a card in Done; acts on all selected cards"},
 	{"C", "archive every card in Done"},
 	{"v", "show or hide archived cards"},
 	{"f", "fold or unfold this column to one card per session"},

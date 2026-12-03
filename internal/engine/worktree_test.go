@@ -146,13 +146,13 @@ func TestUpdateFromBase(t *testing.T) {
 		}
 	}
 
-	if done, err := e.UpdateFromBase(task.ID); err != nil || !strings.Contains(done, "up to date with main") {
-		t.Fatalf("UpdateFromBase = %q, %v", done, err)
+	if done, outcome, err := e.UpdateFromBaseOutcome(task.ID); err != nil || outcome != BaseUpToDate || !strings.Contains(done, "up to date with main") {
+		t.Fatalf("UpdateFromBase = %q, %v, %v", done, outcome, err)
 	}
 	commit(e.Root, "upstream one")
 	commit(e.Root, "upstream two")
-	if done, err := e.UpdateFromBase(task.ID); err != nil || !strings.Contains(done, "fast-forwarded 2 commits from main") {
-		t.Fatalf("UpdateFromBase = %q, %v", done, err)
+	if done, outcome, err := e.UpdateFromBaseOutcome(task.ID); err != nil || outcome != BaseFastForwarded || !strings.Contains(done, "fast-forwarded 2 commits from main") {
+		t.Fatalf("UpdateFromBase = %q, %v, %v", done, outcome, err)
 	}
 
 	wt := e.Snapshot().Tasks[0].WorktreePath
@@ -164,8 +164,8 @@ func TestUpdateFromBase(t *testing.T) {
 	os.Remove(filepath.Join(wt, "notes.txt"))
 
 	commit(wt, "mine")
-	if done, err := e.UpdateFromBase(task.ID); err != nil || !strings.Contains(done, "asked the agent to merge main") {
-		t.Fatalf("UpdateFromBase = %q, %v", done, err)
+	if done, outcome, err := e.UpdateFromBaseOutcome(task.ID); err != nil || outcome != BaseMergeAsked || !strings.Contains(done, "asked the agent to merge main") {
+		t.Fatalf("UpdateFromBase = %q, %v, %v", done, outcome, err)
 	}
 }
 

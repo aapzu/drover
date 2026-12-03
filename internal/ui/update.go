@@ -113,7 +113,7 @@ func (m Model) latestReleaseFound(msg latestReleaseMsg) Model {
 func (m *Model) confirmUpdate(tag string) {
 	m.mode = modeConfirm
 	m.confirmText = fmt.Sprintf("Update drover from %s to %s? (y/N)", m.version, tag)
-	m.confirmAction = func() tea.Cmd {
+	m.confirmAction = func(*Model) tea.Cmd {
 		install := func() tea.Msg {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
@@ -135,7 +135,7 @@ func (m Model) updateFinished(msg updateDoneMsg) Model {
 	if m.mode == modeBoard {
 		m.mode = modeConfirm
 		m.confirmText = fmt.Sprintf("Updated drover to %s. Restart the board now? (y/N)", msg.tag)
-		m.confirmAction = func() tea.Cmd { return func() tea.Msg { return restartMsg{} } }
+		m.confirmAction = func(*Model) tea.Cmd { return func() tea.Msg { return restartMsg{} } }
 	}
 	return m
 }

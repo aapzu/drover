@@ -81,9 +81,13 @@ words or lines. While you type into an agent that reads mouse reports,
 clicks go to it instead. To select text anywhere else with the
 terminal's own selection, hold Option on macOS or Shift elsewhere while
 dragging. Terminals often keep Shift and Ctrl clicks for themselves, so `space` also
-selects the card under the cursor, `shift+↑↓` extends the selection, `H`/`L` and `m` move
-the selected cards, and `esc` clears it. Layout is saved in `ui.json` in the project's state
-directory.
+selects the card under the cursor, `shift+↑↓` extends the selection and `esc` clears it.
+`H`/`L`, `m`, `s`, `r`, `S`, `u`, `A`, `b`, `P` and `x` act on every selected card.
+`s`, `r`, `S` and `u` run once per agent when cards share one, and `s` skips cards with
+no running agent. `A`, `b` and `P` undo themselves when every selected card already has
+the flag, and `x`, `A` and `b` leave out selected cards that a filter, a fold or a hidden
+lane keeps off the screen. A quick task always acts alone. Layout is saved in `ui.json`
+in the project's state directory.
 
 In live mode (`tab` or a click on the preview) every key goes to the agent,
 `esc` and `ctrl+c` included, except `ctrl+z`, which is ignored so it can't stop
@@ -214,8 +218,9 @@ When an Executing agent finishes a turn and its reply asks you for a decision or
   board uses `7d`; with the setting missing from a board you wrote nothing is
   archived automatically. Archiving
   removes the card's worktree; a worktree shared by several cards goes once all
-  of them are archived. `A` asks before deleting uncommitted
-  changes, while `C` and the automatic archive keep such a worktree.
+  of them are archived. `A` on one card asks before deleting uncommitted
+  changes; with several selected it doesn't ask, and a card with uncommitted changes
+  fails with "archive it alone to force". `C` and the automatic archive keep such a worktree.
 - **Card order.** A column lists the card that entered it last first. `P` pins
   the selected card above the rest (`⚑`) and unpins it again. The pin stays
   when the card moves.
