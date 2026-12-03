@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/aapzu/drover/internal/engine"
+	"github.com/aapzu/drover/internal/store"
 )
 
 func wheelDown(x, y int) tea.MouseMsg {
@@ -214,9 +216,11 @@ func TestWheelGoesToAgentThatTracksMouse(t *testing.T) {
 }
 
 // mouseModel is three columns of two cards with a temp project root so saving the layout works.
-func mouseModel(t *testing.T) Model {
+func mouseModel(t *testing.T) Model { return mouseModelWith(t, 2) }
+
+func mouseModelWith(t *testing.T, tasksPerColumn int) Model {
 	t.Helper()
-	m := testModel(120, 40, 3, 2)
+	m := testModel(120, 40, 3, tasksPerColumn)
 	m.eng = &engine.Engine{Root: t.TempDir()}
 	return m
 }
@@ -341,6 +345,30 @@ func TestClickingAColumnHeaderSelectsTheColumn(t *testing.T) {
 	m, _ = update(m, mousePress(45, m.layout().bodyY))
 	if m.col != 1 || m.mode != modeBoard {
 		t.Errorf("col %d mode %v", m.col, m.mode)
+	}
+}
+
+func TestClickingAnEmptyColumnKeepsTheFocus(t *testing.T) {
+	m := mouseModel(t)
+	m.snap.Tasks = slices.DeleteFunc(m.snap.Tasks, func(task *store.Task) bool { return task.ColumnID == "c1" })
+	m.col = 2
+	if next, _ := update(m, mousePress(85, m.layout().bodyY)); next.col != 2 {
+		t.Fatalf("clicking a column's header moved the focus to %d, want 2 (it is already there)", next.col)
+	}
+	m.col = 0
+	if next, _ := update(m, mousePress(85, m.layout().bodyY)); next.col != 2 {
+		t.Fatalf("clicking a non-empty column's header left the focus on %d, want 2", next.col)
+	}
+	m.col = 2
+	for _, y := range []int{m.layout().bodyY, firstCardY(m)} {
+		next, _ := update(m, mousePress(45, y))
+		if next.col != 2 {
+			t.Errorf("clicking the empty column at y=%d moved the focus to %d", y, next.col)
+		}
+		next, _ = update(m, wheelDown(45, y))
+		if next.col != 2 {
+			t.Errorf("wheel over the empty column at y=%d moved the focus to %d", y, next.col)
+		}
 	}
 }
 
@@ -491,14 +519,15 @@ func TestDropTarget(t *testing.T) {
 		want int
 	}{
 		{"not dragging", dragState{kind: dragPending, x: 45, y: y}, -1},
-		{"over another column", dragState{kind: dragCard, fromCol: 0, x: 45, y: y}, 1},
-		{"over a column's empty space", dragState{kind: dragCard, fromCol: 0, x: 85, y: l.bodyY + 20}, 2},
-		{"over the source column", dragState{kind: dragCard, fromCol: 0, x: 5, y: y}, -1},
-		{"over the header row", dragState{kind: dragCard, fromCol: 0, x: 45, y: 0}, -1},
-		{"over the preview", dragState{kind: dragCard, fromCol: 0, x: 45, y: l.previewY + 2}, -1},
+		{"over another column", dragState{kind: dragCard, x: 45, y: y}, 1},
+		{"over a column's empty space", dragState{kind: dragCard, x: 85, y: l.bodyY + 20}, 2},
+		{"over the source column", dragState{kind: dragCard, x: 5, y: y}, -1},
+		{"over the header row", dragState{kind: dragCard, x: 45, y: 0}, -1},
+		{"over the preview", dragState{kind: dragCard, x: 45, y: l.previewY + 2}, -1},
 	}
 	for _, tt := range tests {
 		m.drag = tt.drag
+		m.drag.task = m.tasksForColumn(0)[0].ID
 		if got := m.dropTarget(l); got != tt.want {
 			t.Errorf("%s: drop target %d, want %d", tt.name, got, tt.want)
 		}
