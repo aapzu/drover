@@ -13,8 +13,8 @@ import (
 	"github.com/aapzu/drover/internal/store"
 )
 
-// markedBoard is a board of three cards in the first column with the first
-// two marked, and all three cards.
+// markedBoard is a board of three cards in the first column, the first two
+// marked, with the cursor on the first. It returns the model and the cards.
 func markedBoard(t *testing.T) (Model, []*store.Task) {
 	t.Helper()
 	m := realModel(t, "a", "b", "c")
@@ -35,7 +35,7 @@ func TestCardKeysActOnEveryMarkedCard(t *testing.T) {
 	for _, tt := range []struct{ key, label, verb string }{
 		{"S", "suspending", "Suspended"},
 		{"r", "starting agent", "Started"},
-		{"u", "updating from base", "Updated from base:"},
+		{"u", "updating from base", "Updated"},
 		{"A", "archiving", "Archived"},
 		{"b", "hiding", "Hid"},
 		{"P", "pinning", "Pinned"},
@@ -152,10 +152,10 @@ func TestDeletingSeveralCardsWarnsAboutASharedAgent(t *testing.T) {
 	other := m.tasksIn(m.columns()[0].ID)[2]
 	cards[1].GroupID, other.GroupID = cards[0].ID, cards[0].ID
 
-	if text := m.deleteText([]*store.Task{cards[0], cards[1]}); !strings.Contains(text, "shared with other cards") {
+	if text := m.deleteText([]*store.Task{cards[0], cards[1]}, 0); !strings.Contains(text, "shared with other cards") {
 		t.Errorf("text = %q, want the shared agent warning", text)
 	}
-	if text := m.deleteText([]*store.Task{cards[0], cards[1], other}); strings.Contains(text, "shared") {
+	if text := m.deleteText([]*store.Task{cards[0], cards[1], other}, 0); strings.Contains(text, "shared") {
 		t.Errorf("text = %q, want no warning when the whole group goes", text)
 	}
 }
@@ -193,7 +193,7 @@ func TestSendingToSeveralCards(t *testing.T) {
 func TestSendingNeedsOneRunningAgentAmongTheMarkedCards(t *testing.T) {
 	m, _ := markedBoard(t)
 	m, _ = boardPress(t, m, "s")
-	if m.mode != modeBoard || m.flash != "No running agent for these cards" {
+	if m.mode != modeBoard || m.flash != "No running agent for the selected cards" {
 		t.Errorf("mode %v, flash %q", m.mode, m.flash)
 	}
 }
@@ -303,11 +303,11 @@ func TestTheDeletePromptForOneCardKeepsItsVariants(t *testing.T) {
 	m, cards := markedBoard(t)
 	card := cards[0]
 	card.Quick = true
-	if text := m.deleteText([]*store.Task{card}); !strings.HasPrefix(text, "Delete quick task #") {
+	if text := m.deleteText([]*store.Task{card}, 0); !strings.HasPrefix(text, "Delete quick task #") {
 		t.Errorf("quick task: %q", text)
 	}
 	cards[1].GroupID = card.ID
-	if text := m.deleteText([]*store.Task{card}); !strings.Contains(text, "Only this card goes") {
+	if text := m.deleteText([]*store.Task{card}, 0); !strings.Contains(text, "Only this card goes") {
 		t.Errorf("a card sharing an agent: %q", text)
 	}
 }
@@ -320,5 +320,162 @@ func TestASecondTakeOverDoesNotReplaceAnOpenPrompt(t *testing.T) {
 	m, _ = update(m, actionDoneMsg{id: cards[0].ID, batch: b, snap: m.snap, err: fmt.Errorf("#%d: %w", cards[0].Number, ext)})
 	if m.confirmText != "Delete 2 cards? (y/N)" {
 		t.Errorf("confirmText = %q, want the open prompt kept", m.confirmText)
+	}
+}
+
+// cursorOffMarks is markedBoard with the cursor moved to the unmarked card.
+func cursorOffMarks(t *testing.T) (Model, []*store.Task) {
+	t.Helper()
+	m, cards := markedBoard(t)
+	m.selected[m.columns()[0].ID] = cards[2].ID
+	if m.current().ID != cards[2].ID {
+		t.Fatal("the cursor did not move to the unmarked card")
+	}
+	return m, cards
+}
+
+func TestDestructiveKeysWithTheCursorOffTheMarksActOnTheMarkedCardsOnly(t *testing.T) {
+	for _, tt := range []struct{ key, label string }{
+		{"A", "archiving"},
+		{"b", "hiding"},
+		{"S", "suspending"},
+	} {
+		t.Run(tt.key, func(t *testing.T) {
+			m, cards := cursorOffMarks(t)
+			m, _ = boardPress(t, m, tt.key)
+			if m.busy[cards[0].ID].label != tt.label || m.busy[cards[1].ID].label != tt.label {
+				t.Errorf("busy = %+v, want both marked cards %s", m.busy, tt.label)
+			}
+			if _, busy := m.busy[cards[2].ID]; busy {
+				t.Error("the card under the cursor was acted on")
+			}
+		})
+	}
+
+	m, cards := cursorOffMarks(t)
+	m, _ = boardPress(t, m, "x")
+	if !strings.Contains(m.confirmText, "Delete 2 cards?") {
+		t.Fatalf("text = %q", m.confirmText)
+	}
+	m, _ = update(m, key("y"))
+	if m.busy[cards[0].ID].label != "deleting" || m.busy[cards[1].ID].label != "deleting" {
+		t.Errorf("busy = %+v, want both marked cards deleting", m.busy)
+	}
+	if _, busy := m.busy[cards[2].ID]; busy {
+		t.Error("the card under the cursor was deleted")
+	}
+}
+
+func TestSendingFromACursorOffTheMarksSaysWhereItGoes(t *testing.T) {
+	m, cards := cursorOffMarks(t)
+	m.snap.Live = map[string]string{cards[0].ID: "s0", cards[2].ID: "s2"}
+	m, _ = boardPress(t, m, "s")
+	want := fmt.Sprintf("Send to #%d ›", cards[0].Number)
+	if footer := ansi.Strip(m.renderFooter()); !strings.Contains(footer, want) {
+		t.Errorf("footer = %q, want %q", footer, want)
+	}
+
+	m, _ = boardPress(t, realModelWithLive(t), "s")
+	if footer := ansi.Strip(m.renderFooter()); strings.Contains(footer, "Send to") {
+		t.Errorf("footer = %q, want plain Send when it goes to the cursor card", footer)
+	}
+}
+
+func realModelWithLive(t *testing.T) Model {
+	t.Helper()
+	return liveCard(t, "a", "b")
+}
+
+func TestSendingWithNoLiveMarkedCardNamesTheSelection(t *testing.T) {
+	m, cards := cursorOffMarks(t)
+	m.snap.Live = map[string]string{cards[2].ID: "s2"}
+	m, _ = boardPress(t, m, "s")
+	if m.mode != modeBoard || m.flash != "No running agent for the selected cards" {
+		t.Errorf("mode %v, flash %q", m.mode, m.flash)
+	}
+}
+
+func hiddenBoard(t *testing.T) (Model, []*store.Task) {
+	t.Helper()
+	m := realModel(t, "a", "b", "c")
+	cards := m.tasksIn(m.columns()[0].ID)
+	for _, c := range cards {
+		m.setMarked(c.ID, true)
+	}
+	m.filter = fmt.Sprintf("#%d", cards[0].Number)
+	m.selected[m.columns()[0].ID] = cards[0].ID
+	return m, cards
+}
+
+func TestDeletingLeavesOutMarkedCardsTheFilterHides(t *testing.T) {
+	m, cards := hiddenBoard(t)
+	m, _ = boardPress(t, m, "x")
+	if !strings.Contains(m.confirmText, "Delete #") || !strings.Contains(m.confirmText, "2 cards selected that are hidden stay") {
+		t.Fatalf("text = %q", m.confirmText)
+	}
+	m, _ = update(m, key("y"))
+	if m.busy[cards[0].ID].label != "deleting" || len(m.busy) != 1 {
+		t.Errorf("busy = %+v, want only the card the filter shows", m.busy)
+	}
+}
+
+func TestArchivingAndHidingLeaveOutMarkedCardsTheFilterHides(t *testing.T) {
+	for _, k := range []string{"A", "b"} {
+		m, cards := hiddenBoard(t)
+		m, _ = boardPress(t, m, k)
+		if _, busy := m.busy[cards[0].ID]; !busy || len(m.busy) != 1 {
+			t.Errorf("%s: busy = %+v, want only the card the filter shows", k, m.busy)
+		}
+	}
+}
+
+func TestDestructiveKeysSayWhenEveryMarkedCardIsHidden(t *testing.T) {
+	for _, k := range []string{"x", "A", "b"} {
+		m, cards := hiddenBoard(t)
+		m.setMarked(cards[0].ID, false)
+		m, started := boardPress(t, m, k)
+		if started || m.mode != modeBoard || len(m.busy) != 0 || !strings.Contains(m.flash, "hidden by the filter or a fold") {
+			t.Errorf("%s: mode %v, busy %+v, flash %q", k, m.mode, m.busy, m.flash)
+		}
+	}
+}
+
+func TestSuspendingCountsCardsWithoutARunningAgentSeparately(t *testing.T) {
+	m, cards := markedBoard(t)
+	cards[0].Sessions = map[string]*store.Session{store.MainSession: {Status: store.StatusRunning}}
+	m, cmd := update(m, key("S"))
+	for _, msg := range runCmds(cmd) {
+		m, _ = update(m, msg)
+	}
+	if want := "Suspended 1 card; 1 had no running agent"; m.flash != want {
+		t.Errorf("flash = %q, want %q", m.flash, want)
+	}
+}
+
+func TestABatchSummaryCountsCardsThatNeededNothingApart(t *testing.T) {
+	b := &batch{verb: "Updated", pending: 4}
+	b.settle(nil, "up to date")
+	b.settle(nil, "up to date")
+	b.settle(nil, "asked to merge")
+	msg, _ := b.settle(nil, "")
+	if want := "Updated 1 card; 1 asked to merge; 2 up to date"; msg != want {
+		t.Errorf("summary = %q, want %q", msg, want)
+	}
+}
+
+func TestADirtyArchiveConfirmDoesNotReplaceAnOpenPrompt(t *testing.T) {
+	m, cards := markedBoard(t)
+	m, _ = boardPress(t, m, "x")
+	text := m.confirmText
+	m, _ = update(m, actionDoneMsg{
+		id: cards[2].ID, snap: m.snap, err: engine.ErrDirty,
+		confirmText: "#3's worktree has uncommitted changes. Archive and delete the worktree anyway? (y/N)",
+		confirm:     func() tea.Cmd { t.Error("the archive prompt ran"); return nil },
+	})
+	if m.mode != modeConfirm || m.confirmText != text {
+		t.Errorf("mode %v, text %q, want the delete prompt kept", m.mode, m.confirmText)
+	}
+	if !strings.Contains(m.flash, "uncommitted changes") {
+		t.Errorf("flash = %q, want the dirty error", m.flash)
 	}
 }

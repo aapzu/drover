@@ -158,8 +158,12 @@ func (m Model) renderHeader() string {
 func (m Model) renderFooter() string {
 	if m.mode == modeSend {
 		label := "Send"
-		if n := len(m.sendTargets(m.task(m.modalTask))); n > 1 {
-			label = fmt.Sprintf("Send to %d agents", n)
+		t := m.task(m.modalTask)
+		switch targets := m.sendTargets(t); {
+		case len(targets) > 1:
+			label = fmt.Sprintf("Send to %d agents", len(targets))
+		case len(targets) == 1 && m.sendsElsewhere(t):
+			label = fmt.Sprintf("Send to #%d", targets[0].Number)
 		}
 		return " " + bold.Render(label+" ›") + " " + m.sendInput.View()
 	}
@@ -847,7 +851,7 @@ var helpKeys = [][2]string{
 	{"x / D", "delete task (branch is kept); acts on all selected cards"},
 	{"enter / a", "attach to the agent's terminal, starting it if needed (Ctrl-q returns)"},
 	{"tab", "type into the agent from the preview (Ctrl-q returns)"},
-	{"s", "send a message to the agent; reaches the selected cards' agents too"},
+	{"s", "send a message to the agent, or to the agent of every selected card"},
 	{"r", "start or resume the agent in place; acts on all selected cards"},
 	{"S", "suspend the agent (resume later with r); acts on all selected cards"},
 	{"c", "open a shell in the card's worktree (Ctrl-q returns)"},

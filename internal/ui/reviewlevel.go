@@ -54,7 +54,7 @@ func (m Model) updateReviewLevel(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	level := m.level
 	if err := m.eng.SetReviewLevel(level.task, engine.ReviewLevels[level.cursor]); err != nil {
 		if level.batch != nil {
-			m.flashIfDone(level.batch.settle(fmt.Errorf("#%d: %w", level.number, err)))
+			m.flashIfDone(level.batch.settle(fmt.Errorf("#%d: %w", level.number, err), ""))
 		} else {
 			m.setFlash(fmt.Sprintf("#%d: %v", level.number, err))
 		}

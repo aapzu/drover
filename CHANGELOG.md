@@ -6,8 +6,6 @@ Release notes are generated from the files in `changelog.d/`; see its README.
 
 - A card's PR opened outside drover is found right after its agent's turn ends, and a failed PR lookup now shows a notice
 
-- Send a message to, start, suspend, update, delete, archive, hide or pin all the selected cards at once
-
 ## [0.24.1](https://github.com/aapzu/drover/compare/v0.24.0...v0.24.1) - 2026-12-02
 
 - Link the PR numbers in card titles to their pull requests ([#204](https://github.com/aapzu/drover/pull/204))

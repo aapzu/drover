@@ -299,17 +299,17 @@ func TestABatchFlashesOnceWhenItsLastCardSettles(t *testing.T) {
 
 func TestSettlingABatch(t *testing.T) {
 	b := &batch{verb: "Moved", target: "Done", pending: 3, skipped: 1}
-	if msg, done := b.settle(nil); done || msg != "" {
+	if msg, done := b.settle(nil, ""); done || msg != "" {
 		t.Fatalf("first card: %q %v", msg, done)
 	}
-	b.settle(errors.New("boom"))
-	msg, done := b.settle(nil)
+	b.settle(errors.New("boom"), "")
+	msg, done := b.settle(nil, "")
 	if !done || msg != "Moved 2 cards to Done; 1 failed: boom; 1 busy, skipped" {
 		t.Errorf("summary = %q, done %v", msg, done)
 	}
 
 	one := &batch{verb: "Moved", pending: 1}
-	if msg, _ := one.settle(nil); msg != "Moved 1 card" {
+	if msg, _ := one.settle(nil, ""); msg != "Moved 1 card" {
 		t.Errorf("mixed targets: %q", msg)
 	}
 }
@@ -558,8 +558,8 @@ func TestQueuedCardsThatNeedNoLevelAnymoreStartAtOnce(t *testing.T) {
 
 func TestCancelledCardsAreCountedInTheSummary(t *testing.T) {
 	b := &batch{verb: "Moved", target: "Done", pending: 2, done: 1}
-	b.settle(errCancelled)
-	msg, done := b.settle(errCancelled)
+	b.settle(errCancelled, "")
+	msg, done := b.settle(errCancelled, "")
 	if !done || msg != "Moved 1 card to Done; 2 cancelled" {
 		t.Errorf("summary = %q, done %v", msg, done)
 	}

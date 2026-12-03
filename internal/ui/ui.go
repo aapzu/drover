@@ -67,6 +67,7 @@ type actionDoneMsg struct {
 	at          time.Time
 	err         error
 	done        string
+	aside       string
 	snap        engine.Snapshot
 	confirmText string
 	confirm     func() tea.Cmd
@@ -124,7 +125,7 @@ type Model struct {
 
 	col         int
 	selected    map[string]string // column id -> selected task id
-	marked      map[string]bool   // cards picked to move together; replaced, never mutated, since Model is copied by value
+	marked      map[string]bool   // cards picked to act on together; replaced, never mutated, since Model is copied by value
 	levelQueue  []levelAsk
 	previewFor  string
 	previewTxt  string
@@ -774,9 +775,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.applySnap(msg.snap)
 		if msg.batch != nil {
-			m.flashIfDone(msg.batch.settle(msg.err))
+			m.flashIfDone(msg.batch.settle(msg.err, msg.aside))
 		}
-		if msg.confirm != nil && m.mode != modeReviewLevel {
+		if msg.confirm != nil && m.mode != modeReviewLevel && m.mode != modeConfirm {
 			m.mode = modeConfirm
 			m.confirmText = msg.confirmText
 			confirm := msg.confirm
@@ -1381,12 +1382,12 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.openRename(t)
 		}
 	case "x", "D", "delete":
-		cards := m.actOn(t)
+		cards, hidden := m.shownTargets(t)
 		if len(cards) == 0 {
 			break
 		}
 		m.mode = modeConfirm
-		m.confirmText = m.deleteText(cards)
+		m.confirmText = m.deleteText(cards, hidden)
 		m.confirmAction = func(m *Model) tea.Cmd {
 			return m.runEach("Deleted", cards, nil, func(eng *engine.Engine, busy map[string]op, c *store.Task, b *batch) tea.Cmd {
 				return taskOp(eng, busy, c, "deleting", b, func() error { return eng.DeleteTask(c.ID) })
@@ -1423,8 +1424,8 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		if len(m.sendTargets(t)) == 0 {
 			what := "this task"
-			if len(m.actOn(t)) > 1 {
-				what = "these cards"
+			if m.sendsElsewhere(t) {
+				what = "the selected cards"
 			}
 			m.setFlash("No running agent for " + what)
 			break
@@ -1466,16 +1467,35 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			})
 		}
 	case "u":
-		cmd := m.runEach("Updated from base:", m.byAgent(m.actOn(t)), nil, func(eng *engine.Engine, busy map[string]op, c *store.Task, b *batch) tea.Cmd {
+		cmd := m.runEach("Updated", m.byAgent(m.actOn(t)), nil, func(eng *engine.Engine, busy map[string]op, c *store.Task, b *batch) tea.Cmd {
 			return runOp(eng, busy, c.ID, op{label: "updating from base", number: c.Number, batch: b}, func() actionDoneMsg {
-				done, err := eng.UpdateFromBase(c.ID)
-				return actionDoneMsg{err: err, done: done}
+				done, outcome, err := eng.UpdateFromBaseOutcome(c.ID)
+				msg := actionDoneMsg{err: err, done: done}
+				switch outcome {
+				case engine.BaseUpToDate:
+					msg.aside = "up to date"
+				case engine.BaseMergeAsked:
+					msg.aside = "asked to merge"
+				}
+				return msg
 			})
 		})
 		return m, cmd
 	case "S":
-		cmd := m.runEach("Suspended", m.byAgent(m.actOn(t)), nil, func(eng *engine.Engine, busy map[string]op, c *store.Task, b *batch) tea.Cmd {
-			return taskOp(eng, busy, c, "suspending", b, func() error { eng.Suspend(c.ID); return nil })
+		cards := m.byAgent(m.actOn(t))
+		running := map[string]bool{}
+		for _, c := range m.runningAgents(cards) {
+			running[c.ID] = true
+		}
+		cmd := m.runEach("Suspended", cards, nil, func(eng *engine.Engine, busy map[string]op, c *store.Task, b *batch) tea.Cmd {
+			return runOp(eng, busy, c.ID, op{label: "suspending", number: c.Number, batch: b}, func() actionDoneMsg {
+				eng.Suspend(c.ID)
+				msg := actionDoneMsg{}
+				if !running[c.ID] {
+					msg.aside = "had no running agent"
+				}
+				return msg
+			})
 		})
 		return m, cmd
 	case "p":
@@ -1564,7 +1584,8 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		cmd := m.openImport(sourceClaude)
 		return m, cmd
 	case "A":
-		cmd := m.toggleEach("Archived", "Restored", m.actOn(t), func(c *store.Task) bool { return c.Archived }, func(eng *engine.Engine, busy map[string]op, c *store.Task, on bool, b *batch) tea.Cmd {
+		cards, _ := m.shownTargets(t)
+		cmd := m.toggleEach("Archived", "Restored", cards, func(c *store.Task) bool { return c.Archived }, func(eng *engine.Engine, busy map[string]op, c *store.Task, on bool, b *batch) tea.Cmd {
 			return archiveCard(eng, busy, c.ID, c.Number, on, false, b)
 		})
 		return m, cmd
@@ -1593,7 +1614,8 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case "b":
-		cmd := m.toggleEach("Hid", "Unhid", m.actOn(t), func(c *store.Task) bool { return c.Hidden }, func(eng *engine.Engine, busy map[string]op, c *store.Task, on bool, b *batch) tea.Cmd {
+		cards, _ := m.shownTargets(t)
+		cmd := m.toggleEach("Hid", "Unhid", cards, func(c *store.Task) bool { return c.Hidden }, func(eng *engine.Engine, busy map[string]op, c *store.Task, on bool, b *batch) tea.Cmd {
 			return hideCard(eng, busy, c.ID, c.Number, on, b)
 		})
 		return m, cmd

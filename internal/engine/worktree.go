@@ -46,10 +46,28 @@ func (e *Engine) Shell(id string) (string, error) {
 // commits of its own, a running agent is asked to merge instead. It returns
 // what happened.
 func (e *Engine) UpdateFromBase(id string) (string, error) {
+	done, _, err := e.UpdateFromBaseOutcome(id)
+	return done, err
+}
+
+// BaseUpdate is what UpdateFromBase did for a card that didn't fail.
+type BaseUpdate int
+
+const (
+	// BaseFastForwarded: the branch was fast-forwarded to its base.
+	BaseFastForwarded BaseUpdate = iota
+	// BaseUpToDate: the branch already had its base.
+	BaseUpToDate
+	// BaseMergeAsked: the branch had commits of its own, so the agent was asked to merge.
+	BaseMergeAsked
+)
+
+// UpdateFromBaseOutcome is UpdateFromBase that also says what it did.
+func (e *Engine) UpdateFromBaseOutcome(id string) (string, BaseUpdate, error) {
 	card, owner, unlock := e.lockGroup(id)
 	defer unlock()
 	if card == nil {
-		return "", errors.New("task not found")
+		return "", 0, errors.New("task not found")
 	}
 	e.mu.Lock()
 	path, base, fallback := owner.WorktreePath, owner.BaseBranch, e.board.DefaultBaseBranch
@@ -58,17 +76,17 @@ func (e *Engine) UpdateFromBase(id string) (string, error) {
 	working := running && s.Activity != store.ActivityIdle
 	e.mu.Unlock()
 	if path == "" || !e.isRepo {
-		return "", errors.New("this card has no worktree yet")
+		return "", 0, errors.New("this card has no worktree yet")
 	}
 	if working {
-		return "", errors.New("the agent is working; update once it's idle")
+		return "", 0, errors.New("the agent is working; update once it's idle")
 	}
 	if gitx.Dirty(path, e.Root) {
-		return "", errors.New("the worktree has uncommitted changes")
+		return "", 0, errors.New("the worktree has uncommitted changes")
 	}
 	base, err := gitx.ResolveBase(e.Root, base, fallback)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	ref, name := base, base
 	if gitx.HasOrigin(e.Root) {
@@ -83,14 +101,14 @@ func (e *Engine) UpdateFromBase(id string) (string, error) {
 	case errors.Is(err, gitx.ErrDiverged) && running:
 		e.sendMessage(owner, store.MainSession, fmt.Sprintf("Merge %s into this branch, resolve any conflicts, and run the tests.", name))
 		e.logf(card, "Asked the agent to merge %s", name)
-		return fmt.Sprintf("#%d has commits of its own; asked the agent to merge %s", card.Number, name), nil
+		return fmt.Sprintf("#%d has commits of its own; asked the agent to merge %s", card.Number, name), BaseMergeAsked, nil
 	case errors.Is(err, gitx.ErrDiverged):
-		return "", fmt.Errorf("the branch has commits of its own; start the agent with r and press u again to have it merge %s", name)
+		return "", 0, fmt.Errorf("the branch has commits of its own; start the agent with r and press u again to have it merge %s", name)
 	case err != nil:
-		return "", err
+		return "", 0, err
 	case n == 0:
-		return fmt.Sprintf("#%d is up to date with %s", card.Number, name), nil
+		return fmt.Sprintf("#%d is up to date with %s", card.Number, name), BaseUpToDate, nil
 	}
 	e.logf(card, "Fast-forwarded %d commits from %s", n, name)
-	return fmt.Sprintf("#%d fast-forwarded %d commits from %s", card.Number, n, name), nil
+	return fmt.Sprintf("#%d fast-forwarded %d commits from %s", card.Number, n, name), BaseFastForwarded, nil
 }

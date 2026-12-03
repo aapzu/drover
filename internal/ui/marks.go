@@ -113,6 +113,28 @@ func (m Model) actOn(t *store.Task) []*store.Task {
 	return []*store.Task{t}
 }
 
+// shownTargets is actOn for the commands that destroy or hide cards: it leaves
+// out marked cards a filter or fold hides, and says how many it left out. When
+// every marked card is hidden it flashes that and returns none.
+func (m *Model) shownTargets(t *store.Task) ([]*store.Task, int) {
+	all := m.actOn(t)
+	if len(m.marked) == 0 || (t != nil && t.Quick) {
+		return all, 0
+	}
+	shown := map[string]bool{}
+	for i := range m.columns() {
+		for _, c := range m.tasksForColumn(i) {
+			shown[c.ID] = true
+		}
+	}
+	cards := slices.DeleteFunc(slices.Clone(all), func(c *store.Task) bool { return !shown[c.ID] })
+	hidden := len(all) - len(cards)
+	if len(cards) == 0 && hidden > 0 {
+		m.setFlash(fmt.Sprintf("The %s selected are hidden by the filter or a fold; esc clears the selection", countCards(hidden)))
+	}
+	return cards, hidden
+}
+
 // carried are the cards a drag that started on card id carries, in no
 // particular order: every marked card when id is marked, else id alone.
 func (m Model) carried(id string) []*store.Task {
@@ -178,25 +200,32 @@ type batch struct {
 	done      int
 	skipped   int
 	cancelled int
+	aside     map[string]int
 	errs      []string
 }
 
 var errCancelled = errors.New("cancelled")
 
-// settle records one card's outcome: done when err is nil, else failed. A
+// settle records one card's outcome: done when err is nil, else failed. A card
+// that succeeded without doing the verb counts under aside ("up to date"). A
 // card that turned busy meanwhile counts as skipped, one whose review level
 // prompt was dismissed as cancelled. It returns the summary to flash once no
 // card is pending.
-func (b *batch) settle(err error) (string, bool) {
+func (b *batch) settle(err error, aside string) (string, bool) {
 	b.pending--
 	switch {
+	case err == nil && aside != "":
+		if b.aside == nil {
+			b.aside = map[string]int{}
+		}
+		b.aside[aside]++
 	case err == nil:
 		b.done++
 	case errors.Is(err, errBusy):
 		b.skipped++
 	case errors.Is(err, errCancelled):
 		b.cancelled++
-	case err != nil:
+	default:
 		b.errs = append(b.errs, err.Error())
 	}
 	if b.pending > 0 {
@@ -216,6 +245,9 @@ func (b *batch) summary() string {
 	msg := b.verb + " " + countCards(b.done)
 	if b.target != "" {
 		msg += " to " + b.target
+	}
+	for _, label := range slices.Sorted(maps.Keys(b.aside)) {
+		msg += fmt.Sprintf("; %d %s", b.aside[label], label)
 	}
 	if n := len(b.errs); n > 0 {
 		msg += fmt.Sprintf("; %d failed: %s", n, b.errs[0])
@@ -279,8 +311,9 @@ type cardJob struct {
 }
 
 // cardRun does a command's work on card t, as one of the cards of batch b or,
-// when b is nil, alone. It gets the engine and busy map to capture, as a job
-// can outlive the Model it was made from.
+// when b is nil, alone. It must return a Cmd that yields exactly one
+// actionDoneMsg carrying b. It gets the engine and busy map to capture, as a
+// job can outlive the Model it was made from.
 type cardRun func(eng *engine.Engine, busy map[string]op, t *store.Task, b *batch) tea.Cmd
 
 // runJobs runs each job. One card runs on its own and reports as usual; several
@@ -309,7 +342,7 @@ func (m *Model) runJobs(verb, target string, jobs []cardJob) tea.Cmd {
 		b.pending++
 		run := func() tea.Cmd { return job.run(b) }
 		if job.level && engine.UnleveledReview(job.task) {
-			m.levelQueue = append(m.levelQueue, levelAsk{job.task.ID, job.task.Number, run, b})
+			m.levelQueue = append(m.levelQueue, levelAsk{id: job.task.ID, number: job.task.Number, start: run, batch: b})
 			continue
 		}
 		cmds = append(cmds, run())
@@ -365,39 +398,69 @@ func (m Model) liveAgents(cards []*store.Task) []*store.Task {
 	return m.byAgent(slices.DeleteFunc(slices.Clone(cards), func(t *store.Task) bool { return !m.hasLiveSession(t.ID) }))
 }
 
+// runningAgents are the cards whose agent runs or waits for a slot, one per
+// agent: the ones suspending does something to.
+func (m Model) runningAgents(cards []*store.Task) []*store.Task {
+	return m.byAgent(slices.DeleteFunc(slices.Clone(cards), func(t *store.Task) bool {
+		for _, s := range store.Owner(m.snap.Tasks, t).Sessions {
+			if s.Status == store.StatusRunning || s.Status == store.StatusQueued {
+				return false
+			}
+		}
+		return true
+	}))
+}
+
 // sendTargets are the cards with a running agent that a message goes to: the
 // marked cards, else t. Cards sharing an agent count once.
 func (m Model) sendTargets(t *store.Task) []*store.Task {
 	return m.liveAgents(m.actOn(t))
 }
 
+// sendsElsewhere is whether a message from t's card goes to anything but t's
+// own agent, so the prompt must say where.
+func (m Model) sendsElsewhere(t *store.Task) bool {
+	if t == nil {
+		return false
+	}
+	cards := m.actOn(t)
+	return len(cards) != 1 || cards[0].ID != t.ID
+}
+
 // deleteText is the confirm prompt for deleting cards: what is stopped,
-// removed and kept.
-func (m Model) deleteText(cards []*store.Task) string {
+// removed and kept. hidden counts the marked cards a filter or fold hides,
+// which stay.
+func (m Model) deleteText(cards []*store.Task, hidden int) string {
+	var text string
 	if len(cards) == 1 {
 		t := cards[0]
 		what := fmt.Sprintf("#%d %q", t.Number, taskTitle(t))
 		switch {
 		case len(store.Members(m.snap.Tasks, store.Owner(m.snap.Tasks, t))) > 1:
-			return fmt.Sprintf("Delete %s? Only this card goes; its agent keeps working for the other cards. (y/N)", what)
+			text = fmt.Sprintf("Delete %s? Only this card goes; its agent keeps working for the other cards.", what)
 		case t.Quick && m.snap.Board.QuickDir() == config.QuickRoot:
-			return fmt.Sprintf("Delete quick task %s? Its agent is stopped; the main checkout is left as it is. (y/N)", what)
+			text = fmt.Sprintf("Delete quick task %s? Its agent is stopped; the main checkout is left as it is.", what)
 		case t.Quick:
-			return fmt.Sprintf("Delete quick task %s? Its agent is stopped and its worktree removed with any uncommitted changes; the branch is kept. (y/N)", what)
+			text = fmt.Sprintf("Delete quick task %s? Its agent is stopped and its worktree removed with any uncommitted changes; the branch is kept.", what)
+		default:
+			text = fmt.Sprintf("Delete %s? Its agent is stopped and worktree removed; the branch is kept.", what)
 		}
-		return fmt.Sprintf("Delete %s? Its agent is stopped and worktree removed; the branch is kept. (y/N)", what)
+	} else {
+		text = fmt.Sprintf("Delete %s? Their agents are stopped and worktrees removed; the branches are kept.", countCards(len(cards)))
+		picked := map[string]bool{}
+		for _, t := range cards {
+			picked[t.ID] = true
+		}
+		shared := slices.ContainsFunc(cards, func(t *store.Task) bool {
+			members := store.Members(m.snap.Tasks, store.Owner(m.snap.Tasks, t))
+			return slices.ContainsFunc(members, func(member *store.Task) bool { return !picked[member.ID] })
+		})
+		if shared {
+			text += " An agent shared with other cards keeps working for them."
+		}
 	}
-	text := fmt.Sprintf("Delete %s? Their agents are stopped and worktrees removed; the branches are kept.", countCards(len(cards)))
-	picked := map[string]bool{}
-	for _, t := range cards {
-		picked[t.ID] = true
-	}
-	shared := slices.ContainsFunc(cards, func(t *store.Task) bool {
-		members := store.Members(m.snap.Tasks, store.Owner(m.snap.Tasks, t))
-		return slices.ContainsFunc(members, func(member *store.Task) bool { return !picked[member.ID] })
-	})
-	if shared {
-		text += " An agent shared with other cards keeps working for them."
+	if hidden > 0 {
+		text += fmt.Sprintf(" The %s selected that are hidden stay.", countCards(hidden))
 	}
 	return text + " (y/N)"
 }
@@ -424,7 +487,7 @@ func (m *Model) cancelLevels() {
 	m.levelQueue = nil
 	cancel := func(b *batch) {
 		if b != nil {
-			m.flashIfDone(b.settle(errCancelled))
+			m.flashIfDone(b.settle(errCancelled, ""))
 		}
 	}
 	cancel(m.level.batch)
