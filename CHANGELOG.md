@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.30.0](https://github.com/aapzu/drover/compare/v0.29.0...v0.30.0) - 2026-12-03
+
+- Merge a card's PR with `Y`, or turn auto merge on or off; the footer shows which, and cards show `⇢ auto-merge` while it is on
+
 ## [0.29.0](https://github.com/aapzu/drover/compare/v0.28.0...v0.29.0) - 2026-12-03
 
 - Cards whose PRs are stacked on each other are joined by a rail: solid green while every PR up to that card is approved or queued, dotted otherwise, with a hint to where the stack continues in another column
