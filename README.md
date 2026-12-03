@@ -772,8 +772,9 @@ drover ask "which cards are waiting on review?"
   state, so it shows applied changes only.
 - `list`, `add`, `move`, `edit`, `rm` and `ask` are commands, so a directory
   with one of those names needs `./`.
-- `list` shows each card's Claude session id before its issue and PR, blank
-  when it has none.
+- `list` shows each card's Claude session id before its issue and PR. It is
+  blank until the agent has recorded a conversation, because `claude --resume`
+  can't open the id before then.
 - `list --json` also gives each card's `branch`, `worktree`, `agent` state
   (`not started`, `working`, `idle`, `needs you`, `starting`, `queued`,
   `suspended`, `exited`) and Claude `session` id, left out when empty. Cards

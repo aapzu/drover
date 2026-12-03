@@ -251,7 +251,7 @@ func buildCards(board *config.Board, tasks []*store.Task) []card {
 		}
 		owner := store.Owner(tasks, t)
 		c := card{Number: t.Number, Title: t.Title, Prompt: t.Prompt, Column: col.Name, ColumnID: col.ID, Branch: owner.Branch, Worktree: owner.WorktreePath, Agent: agentState(owner, col), order: idx}
-		if s := owner.AgentSession(); s != nil {
+		if s := owner.AgentSession(); s != nil && s.Started {
 			c.Session = s.AgentSessionID
 		}
 		if t.Issue != nil {
