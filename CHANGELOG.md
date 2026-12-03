@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.27.0](https://github.com/aapzu/drover/compare/v0.26.0...v0.27.0) - 2026-12-03
+
+- Send a message to, start, suspend, update, delete, archive, hide or pin all the selected cards at once
+
 ## [0.26.0](https://github.com/aapzu/drover/compare/v0.25.0...v0.26.0) - 2026-12-03
 
 - Remove the `disableMouse` setting; agents and the assistant always get the mouse
