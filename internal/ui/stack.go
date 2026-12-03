@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -121,11 +122,36 @@ func orderStacks(tasks []*store.Task, links map[string]stackLink) []*store.Task 
 			continue
 		}
 		g := group{l.root, t.Pinned}
-		slices.SortStableFunc(members[g], func(a, b *store.Task) int { return links[b.ID].depth - links[a.ID].depth })
+		chainOrder(members[g], links)
 		out = append(out, members[g]...)
 		delete(members, g)
 	}
 	return out
+}
+
+// chainOrder sorts one stack's cards in place into chains, each from its tip
+// down toward the base, one after another in the order their tips appear. A
+// card on several chains goes with the last, so a fork's branches stay whole.
+func chainOrder(members []*store.Task, links map[string]stackLink) {
+	hasChild := map[*store.Task]bool{}
+	for _, t := range members {
+		if p := links[t.ID].parent; p != nil {
+			hasChild[p] = true
+		}
+	}
+	chain, n := map[*store.Task]int{}, 0
+	for _, t := range members {
+		if hasChild[t] {
+			continue
+		}
+		for p := t; p != nil; p = links[p.ID].parent {
+			chain[p] = n
+		}
+		n++
+	}
+	slices.SortStableFunc(members, func(a, b *store.Task) int {
+		return cmp.Or(chain[a]-chain[b], links[b.ID].depth-links[a.ID].depth)
+	})
 }
 
 // hasStack is whether any of tasks is in a stack.

@@ -376,3 +376,16 @@ func TestStackRailOfAForkDoesNotJoinSiblings(t *testing.T) {
 		t.Errorf("only the tip not next to its base shows a hint:\n%s", got)
 	}
 }
+
+func TestOrderStacksKeepsEachBranchOfAForkWhole(t *testing.T) {
+	tasks := []*store.Task{
+		prTask("a", 1, "c0", "a", "main", "APPROVED"),
+		prTask("b", 2, "c0", "b", "a", ""),
+		prTask("c", 3, "c0", "c", "b", ""),
+		prTask("d", 4, "c0", "d", "a", ""),
+		prTask("e", 5, "c0", "e", "d", ""),
+	}
+	if got, want := ids(orderStacks(tasks, linksOf(tasks))), "c b e d a"; got != want {
+		t.Errorf("order %s, want %s", got, want)
+	}
+}
