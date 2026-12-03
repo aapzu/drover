@@ -268,3 +268,55 @@ func TestClickingAStackedCardOrItsRailFindsTheCardDrawn(t *testing.T) {
 		}
 	}
 }
+
+func TestNonDefaultBaseWithoutAConfiguredDefault(t *testing.T) {
+	m := stackBoard(nil)
+	m.snap.Board.DefaultBaseBranch = ""
+	for base, want := range map[string]string{"main": "", "master": "", "origin/main": "", "develop": "develop"} {
+		if got := m.nonDefaultBase(prTask("a", 1, "c0", "a", base, "")); got != want {
+			t.Errorf("base %q: got %q, want %q", base, got, want)
+		}
+	}
+}
+
+func TestStackHintPointsAtAParentTheFilterHides(t *testing.T) {
+	m := stackBoard([]*store.Task{
+		prTask("a", 1, "c0", "a", "main", "APPROVED"),
+		prTask("b", 2, "c0", "b", "a", ""),
+		prTask("c", 3, "c0", "c", "b", ""),
+	})
+	m.filter = "task c"
+	got := renderedColumn(m, 0)
+	if !strings.Contains(got, "▶ #2") || strings.Contains(got, "┗") {
+		t.Errorf("filtered tip:\n%s", got)
+	}
+}
+
+func TestScrolledStackColumnContinuesTheRailPastTheTop(t *testing.T) {
+	m := stackBoard([]*store.Task{
+		prTask("a", 1, "c0", "a", "main", "APPROVED"),
+		prTask("b", 2, "c0", "b", "a", ""),
+		prTask("c", 3, "c0", "c", "b", ""),
+	})
+	box := colBox{index: 0, width: 34, height: 30, first: 1, slots: 1}
+	got := ansi.Strip(m.renderColumn(box, 30, false))
+	if strings.Contains(got, "╷") || !strings.Contains(got, "┆╭") {
+		t.Errorf("a card whose child is scrolled off gets a cap:\n%s", got)
+	}
+	if strings.Contains(got, "▶") {
+		t.Errorf("the card above its parent shows a hint:\n%s", got)
+	}
+}
+
+func TestArchivedCardInAStackColumnGetsABlankGutter(t *testing.T) {
+	loose := &store.Task{ID: "x", Number: 9, Title: "loose", ColumnID: "c0", Archived: true}
+	m := stackBoard([]*store.Task{
+		prTask("a", 1, "c0", "a", "main", "APPROVED"),
+		prTask("b", 2, "c0", "b", "a", ""),
+		loose,
+	})
+	got := renderedColumn(m, 0)
+	if !strings.Contains(got, "\n │ #9 loose") {
+		t.Errorf("archived card is not aligned:\n%s", got)
+	}
+}
