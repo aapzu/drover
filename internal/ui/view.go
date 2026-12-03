@@ -354,7 +354,7 @@ func (m Model) renderColumn(box colBox, height int, dropping bool) string {
 	if selected {
 		sel = m.selectedIndex()
 	}
-	links := stackLinks(m.snap.Tasks)
+	links := m.stackLinks()
 	railed := hasStack(tasks, links)
 	cardW := inner
 	if railed {

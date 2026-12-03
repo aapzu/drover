@@ -11,6 +11,9 @@ import (
 	"github.com/aapzu/drover/internal/store"
 )
 
+// linksOf is the stacks among tasks on a board whose default branch is main.
+func linksOf(tasks []*store.Task) map[string]stackLink { return stackBoard(tasks).stackLinks() }
+
 func prTask(id string, number int, col, branch, base, decision string) *store.Task {
 	return &store.Task{ID: id, Number: number, Title: "task " + id, ColumnID: col,
 		PR: &store.PR{Number: number, State: "OPEN", Branch: branch, Base: base, ReviewDecision: decision}}
@@ -31,7 +34,7 @@ func fakeStack() []*store.Task {
 }
 
 func TestStackLinks(t *testing.T) {
-	links := stackLinks(fakeStack())
+	links := linksOf(fakeStack())
 	if _, ok := links["p412"]; ok {
 		t.Error("a merged PR is in a stack")
 	}
@@ -53,12 +56,12 @@ func TestStackLinksReadyUpTheStack(t *testing.T) {
 		prTask("b", 2, "c0", "b", "a", "APPROVED"),
 		prTask("c", 3, "c0", "c", "b", ""),
 	}
-	links := stackLinks(tasks)
+	links := linksOf(tasks)
 	if !links["a"].ready || !links["b"].ready || links["c"].ready {
 		t.Errorf("ready: a %v b %v c %v", links["a"].ready, links["b"].ready, links["c"].ready)
 	}
 	tasks[0].PR.ReviewDecision = ""
-	links = stackLinks(tasks)
+	links = linksOf(tasks)
 	if links["a"].ready || links["b"].ready {
 		t.Error("a PR is ready on top of one that isn't")
 	}
@@ -71,16 +74,16 @@ func TestStackLinksDropCyclesAndWhatStandsOnThem(t *testing.T) {
 		prTask("c", 3, "c0", "c", "a", "APPROVED"),
 		prTask("self", 4, "c0", "self", "self", "APPROVED"),
 	}
-	if links := stackLinks(tasks); len(links) != 0 {
-		t.Errorf("cards with no base are stacked: %+v", links)
+	if links := linksOf(tasks); len(links) != 0 {
+		t.Errorf("cards in a cycle are stacked: %+v", links)
 	}
-	if got := orderStacks(tasks, stackLinks(tasks)); !slices.Equal(got, tasks) {
+	if got := orderStacks(tasks, linksOf(tasks)); !slices.Equal(got, tasks) {
 		t.Error("cards in a cycle were reordered")
 	}
 }
 
 func TestStackLinksOfAForkShareTheirBase(t *testing.T) {
-	links := stackLinks([]*store.Task{
+	links := linksOf([]*store.Task{
 		prTask("a", 1, "c0", "a", "main", "APPROVED"),
 		prTask("b1", 2, "c0", "b1", "a", ""),
 		prTask("b2", 3, "c0", "b2", "a", ""),
@@ -98,7 +101,7 @@ func TestStackLinksOfAForkShareTheirBase(t *testing.T) {
 func TestStackLinksIgnoreAPRStackedOnAMergedOne(t *testing.T) {
 	tasks := fakeStack()
 	tasks = append(tasks, prTask("late", 416, "c0", "late", "auth-middleware", ""))
-	if _, ok := stackLinks(tasks)["late"]; ok {
+	if _, ok := linksOf(tasks)["late"]; ok {
 		t.Error("a PR on a merged PR's branch is stacked")
 	}
 }
@@ -111,7 +114,7 @@ func TestStackLinksIgnoreReviewsAndHiddenCards(t *testing.T) {
 	} {
 		top := prTask("b", 2, "c0", "b", "a", "")
 		hide(top)
-		if links := stackLinks([]*store.Task{prTask("a", 1, "c0", "a", "main", "APPROVED"), top}); len(links) != 0 {
+		if links := linksOf([]*store.Task{prTask("a", 1, "c0", "a", "main", "APPROVED"), top}); len(links) != 0 {
 			t.Errorf("%s card is stacked: %+v", name, links)
 		}
 	}
@@ -120,7 +123,7 @@ func TestStackLinksIgnoreReviewsAndHiddenCards(t *testing.T) {
 func TestOrderStacksPutsTheTipOnTop(t *testing.T) {
 	tasks := fakeStack()
 	loose := &store.Task{ID: "x", ColumnID: "c2"}
-	got := orderStacks([]*store.Task{tasks[2], loose, tasks[1], tasks[0]}, stackLinks(tasks))
+	got := orderStacks([]*store.Task{tasks[2], loose, tasks[1], tasks[0]}, linksOf(tasks))
 	if want := "p415 p414 p413 x"; ids(got) != want {
 		t.Errorf("order %s, want %s", ids(got), want)
 	}
@@ -132,7 +135,7 @@ func TestOrderStacksKeepsPinnedCardsOnTop(t *testing.T) {
 	pinned := &store.Task{ID: "p", ColumnID: "c0", Pinned: true}
 	loose := &store.Task{ID: "x", ColumnID: "c0"}
 	base.Pinned = true
-	got := orderStacks([]*store.Task{base, pinned, loose, tip}, stackLinks([]*store.Task{base, tip}))
+	got := orderStacks([]*store.Task{base, pinned, loose, tip}, linksOf([]*store.Task{base, tip}))
 	if want := "a p x b"; ids(got) != want {
 		t.Errorf("order %s, want %s", ids(got), want)
 	}
@@ -145,7 +148,7 @@ func TestOrderStacksOfAForkGathersTheTipsAboveTheBase(t *testing.T) {
 		prTask("c1", 3, "c0", "c1", "b1", ""),
 		prTask("b2", 4, "c0", "b2", "a", ""),
 	}
-	if got, want := ids(orderStacks(tasks, stackLinks(tasks))), "c1 b1 b2 a"; got != want {
+	if got, want := ids(orderStacks(tasks, linksOf(tasks))), "c1 b1 b2 a"; got != want {
 		t.Errorf("order %s, want %s", got, want)
 	}
 }
@@ -170,7 +173,7 @@ func TestStackRailAcrossColumns(t *testing.T) {
 	m.snap.Board.Columns[0].Name, m.snap.Board.Columns[1].Name = "In progress", "In review"
 
 	tip := renderedColumn(m, 0)
-	for _, want := range []string{"╷╭", "┆│", "┆╰", "▶ #414 · In review"} {
+	for _, want := range []string{"╷╭", "┆│", "╵╰", "▶ #414 · In review"} {
 		if !strings.Contains(tip, want) {
 			t.Errorf("tip column lacks %q:\n%s", want, tip)
 		}
@@ -220,7 +223,7 @@ func TestStackShowsANonDefaultBase(t *testing.T) {
 
 func TestStackedColumnKeepsCardHeightAndAlignment(t *testing.T) {
 	m := stackBoard(append(fakeStack(), &store.Task{ID: "x", Number: 9, Title: "loose", ColumnID: "c0"}))
-	links := stackLinks(m.snap.Tasks)
+	links := m.stackLinks()
 	states := []struct{ active, dragged bool }{{false, false}, {true, false}, {false, true}}
 	for _, d := range []density{densityCompact, densityNormal, densityTall} {
 		m.prefs.Density = d
@@ -318,5 +321,58 @@ func TestArchivedCardInAStackColumnGetsABlankGutter(t *testing.T) {
 	got := renderedColumn(m, 0)
 	if !strings.Contains(got, "\n │ #9 loose") {
 		t.Errorf("archived card is not aligned:\n%s", got)
+	}
+}
+
+func TestAPRFromTheDefaultBranchIsNoParent(t *testing.T) {
+	promo := prTask("promo", 1, "c0", "main", "production", "APPROVED")
+	tasks := []*store.Task{promo, prTask("a", 2, "c0", "a", "main", "APPROVED"), prTask("b", 3, "c0", "b", "main", "")}
+	if links := linksOf(tasks); len(links) != 0 {
+		t.Errorf("PRs on the default branch are stacked: %+v", links)
+	}
+	m := stackBoard(tasks)
+	m.snap.Board.DefaultBaseBranch = "origin/main"
+	if links := m.stackLinks(); len(links) != 0 {
+		t.Errorf("with a configured default: %+v", links)
+	}
+}
+
+func TestStackLinksIgnoreStalePRs(t *testing.T) {
+	tasks := fakeStack()
+	m := stackBoard(tasks)
+	m.snap.Board.Columns[2].Role = "done"
+	links := m.stackLinks()
+	if _, ok := links["p413"]; ok {
+		t.Error("a PR in a Done column is stacked")
+	}
+	if l := links["p414"]; l.parent != nil {
+		t.Errorf("#414 is stacked on a PR in a Done column: %+v", l)
+	}
+	m = stackBoard(fakeStack())
+	m.snap.Tasks[2].PR.Error = "gh failed"
+	if _, ok := m.stackLinks()["p413"]; ok {
+		t.Error("a PR whose refresh failed is stacked")
+	}
+}
+
+func TestStackRailOfAForkDoesNotJoinSiblings(t *testing.T) {
+	m := stackBoard([]*store.Task{
+		prTask("b1", 2, "c0", "b1", "a", ""),
+		prTask("b2", 3, "c0", "b2", "a", ""),
+		prTask("a", 1, "c0", "a", "main", "APPROVED"),
+	})
+	var gutter []rune
+	for _, line := range strings.Split(renderedColumn(m, 0), "\n") {
+		if r := []rune(line); len(r) > 0 && strings.ContainsRune("╷┆╵┃╻┗└╹", r[0]) {
+			gutter = append(gutter, r[0])
+		}
+	}
+	// b1 ends in a cap, b2 runs into the base below it, and the base is ready.
+	if got, want := string(gutter), "╷┆┆┆┆╵"+"╷┆┆┆┆┆"+"┃┃┃┃┃┗"; got != want {
+		t.Errorf("gutter %s, want %s:\n%s", got, want, renderedColumn(m, 0))
+	}
+	got := renderedColumn(m, 0)
+	if strings.Count(got, "▶ #1") != 1 {
+		t.Errorf("only the tip not next to its base shows a hint:\n%s", got)
 	}
 }

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -324,5 +325,15 @@ func TestPRIsReview(t *testing.T) {
 		if got := tc.pr.IsReview(); got != tc.want {
 			t.Errorf("%+v IsReview = %v, want %v", tc.pr, got, tc.want)
 		}
+	}
+}
+
+func TestPRWithoutABaseLoads(t *testing.T) {
+	var pr PR
+	if err := json.Unmarshal([]byte(`{"url":"u","number":7,"branch":"feature","state":"OPEN"}`), &pr); err != nil {
+		t.Fatal(err)
+	}
+	if pr.Base != "" || pr.Branch != "feature" {
+		t.Errorf("pr = %+v", pr)
 	}
 }

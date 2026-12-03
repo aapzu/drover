@@ -22,24 +22,31 @@ type stackLink struct {
 }
 
 // stackable is whether t is an open PR on the board that you didn't ask the
-// agent to review.
-func stackable(t *store.Task) bool {
-	return t.PR != nil && t.PR.State == "OPEN" && !t.PR.IsReview() && !t.Archived && !t.Hidden
+// agent to review. A PR in a Done column isn't polled, so it may be stale.
+func (m Model) stackable(t *store.Task) bool {
+	if t.PR == nil || t.PR.State != "OPEN" || t.PR.Error != "" || t.PR.IsReview() || t.Archived || t.Hidden {
+		return false
+	}
+	col, _, ok := m.snap.Board.Column(m.columnOf(t))
+	return !ok || !col.IsDone()
 }
 
-// stackLinks finds the stacks among tasks: a PR whose base is another open
-// PR's head branch sits on top of it. Only cards in a stack get a link.
-func stackLinks(tasks []*store.Task) map[string]stackLink {
+// stackLinks finds the stacks among the board's tasks: a PR whose base is
+// another open PR's head branch sits on top of it. Only cards in a stack get a
+// link. A PR from the default branch is never a parent, or it would take every
+// PR that targets that branch.
+func (m Model) stackLinks() map[string]stackLink {
+	tasks, def := m.snap.Tasks, m.snap.Board.DefaultBaseBranch
 	byBranch := map[string]*store.Task{}
 	for _, t := range tasks {
-		if stackable(t) && t.PR.Branch != "" && byBranch[t.PR.Branch] == nil {
+		if m.stackable(t) && t.PR.Branch != "" && !isDefaultBranch(t.PR.Branch, def) && byBranch[t.PR.Branch] == nil {
 			byBranch[t.PR.Branch] = t
 		}
 	}
 	parent := map[string]*store.Task{}
 	hasChild := map[string]bool{}
 	for _, t := range tasks {
-		if !stackable(t) || t.PR.Base == "" {
+		if !m.stackable(t) || t.PR.Base == "" {
 			continue
 		}
 		if p := byBranch[t.PR.Base]; p != nil && p != t {
@@ -150,9 +157,9 @@ func (m Model) railed(card string, tasks []*store.Task, j int, links map[string]
 			end := 2 + ansi.StringWidth(label)
 			rows[last] = ansi.Cut(rows[last], 0, 2) + dim.Render(label) + ansi.Cut(rows[last], end, w)
 		}
-		style, rail, top, base := dim, "┆", "╷", "└"
+		style, rail, top, base, end := dim, "┆", "╷", "└", "╵"
 		if l.ready {
-			style, rail, top, base = idle, "┃", "╻", "┗"
+			style, rail, top, base, end = idle, "┃", "╻", "┗", "╹"
 		}
 		startsHere := above == nil || links[above.ID].parent != tasks[j]
 		gutter = func(i int) string {
@@ -161,6 +168,8 @@ func (m Model) railed(card string, tasks []*store.Task, j int, links map[string]
 				return style.Render(top)
 			case i == last && l.parent == nil:
 				return style.Render(base)
+			case i == last && below != l.parent:
+				return style.Render(end)
 			}
 			return style.Render(rail)
 		}
@@ -194,12 +203,17 @@ func (m Model) stackHint(t *store.Task, l stackLink, below *store.Task) string {
 }
 
 // nonDefaultBase is the branch t's PR targets, or "" when that is the
-// board's default base branch. With none set, main and master count as default.
+// board's default base branch.
 func (m Model) nonDefaultBase(t *store.Task) string {
-	base := strings.TrimPrefix(t.PR.Base, "origin/")
-	def := strings.TrimPrefix(m.snap.Board.DefaultBaseBranch, "origin/")
-	if base == "" || base == def || def == "" && (base == "main" || base == "master") {
+	if t.PR.Base == "" || isDefaultBranch(t.PR.Base, m.snap.Board.DefaultBaseBranch) {
 		return ""
 	}
 	return t.PR.Base
+}
+
+// isDefaultBranch is whether branch is def, the board's default base branch.
+// With none set, main and master count as default.
+func isDefaultBranch(branch, def string) bool {
+	branch, def = strings.TrimPrefix(branch, "origin/"), strings.TrimPrefix(def, "origin/")
+	return branch == def || def == "" && (branch == "main" || branch == "master")
 }
