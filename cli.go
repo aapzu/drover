@@ -193,6 +193,7 @@ type card struct {
 	Branch   string  `json:"branch,omitempty"`
 	Worktree string  `json:"worktree,omitempty"`
 	Agent    string  `json:"agent,omitempty"`
+	Session  string  `json:"session,omitempty"`
 	order    int
 }
 
@@ -230,14 +231,14 @@ func cmdList(root string, args []string) error {
 		if title == "" {
 			title = "(untitled)"
 		}
-		fmt.Fprintf(w, "#%d\t%s\t%s\t%s\n", c.Number, c.Column, title, c.ref())
+		fmt.Fprintf(w, "#%d\t%s\t%s\t%s\t%s\n", c.Number, c.Column, title, c.Session, c.ref())
 	}
 	return w.Flush()
 }
 
 // buildCards lists the cards in board order, leaving out quick tasks, which the
 // assistant must not see. A card split off a session that opened several PRs
-// reports the branch, worktree and agent of the card that owns them.
+// reports the branch, worktree, agent and session of the card that owns them.
 func buildCards(board *config.Board, tasks []*store.Task) []card {
 	cards := make([]card, 0, len(tasks))
 	for _, t := range tasks {
@@ -250,6 +251,9 @@ func buildCards(board *config.Board, tasks []*store.Task) []card {
 		}
 		owner := store.Owner(tasks, t)
 		c := card{Number: t.Number, Title: t.Title, Prompt: t.Prompt, Column: col.Name, ColumnID: col.ID, Branch: owner.Branch, Worktree: owner.WorktreePath, Agent: agentState(owner, col), order: idx}
+		if s := owner.AgentSession(); s != nil {
+			c.Session = s.AgentSessionID
+		}
 		if t.Issue != nil {
 			c.Issue = t.Issue.Key
 		}

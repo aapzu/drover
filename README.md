@@ -763,9 +763,12 @@ drover ask "which cards are waiting on review?"
   state, so it shows applied changes only.
 - `list`, `add`, `move`, `edit`, `rm` and `ask` are commands, so a directory
   with one of those names needs `./`.
-- `list --json` also gives each card's `branch`, `worktree` and `agent` state
+- `list` shows each card's Claude session id before its issue and PR, blank
+  when it has none.
+- `list --json` also gives each card's `branch`, `worktree`, `agent` state
   (`not started`, `working`, `idle`, `needs you`, `starting`, `queued`,
-  `suspended`, `exited`), left out when empty. Cards that share one agent report the same three.
+  `suspended`, `exited`) and Claude `session` id, left out when empty. Cards
+  that share one agent report the same four.
 - `list --json` gives a card's pull request as `pr`: its `url`, `number`,
   `state` (`open`, `merged`, `closed`, or `unknown` until gh has answered),
   `reviewDecision` (`approved` or `changes requested`), `inMergeQueue`,
