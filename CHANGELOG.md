@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.29.0](https://github.com/aapzu/drover/compare/v0.28.0...v0.29.0) - 2026-12-03
+
+- Cards whose PRs are stacked on each other are joined by a rail: solid green while every PR up to that card is approved or queued, dotted otherwise, with a hint to where the stack continues in another column
+
 ## [0.28.0](https://github.com/aapzu/drover/compare/v0.27.0...v0.28.0) - 2026-12-03
 
 - `drover list` shows each card's Claude session id, and `--json` gives it as `session`
