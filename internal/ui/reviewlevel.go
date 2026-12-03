@@ -22,13 +22,14 @@ type reviewLevelState struct {
 }
 
 // askReviewLevel opens the level picker when starting t's agent would run
-// /code-review without a level, and reports whether it did.
-func (m *Model) askReviewLevel(t *store.Task, start func() tea.Cmd) bool {
+// /code-review without a level, and reports whether it did. b is the batch t
+// is part of, if any.
+func (m *Model) askReviewLevel(t *store.Task, start func() tea.Cmd, b *batch) bool {
 	if !engine.UnleveledReview(t) {
 		return false
 	}
 	m.mode = modeReviewLevel
-	m.level = reviewLevelState{task: t.ID, number: t.Number, cursor: slices.Index(engine.ReviewLevels, "high"), start: start}
+	m.level = reviewLevelState{task: t.ID, number: t.Number, cursor: slices.Index(engine.ReviewLevels, "high"), start: start, batch: b}
 	return true
 }
 

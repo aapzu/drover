@@ -1412,7 +1412,7 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					return actionDoneMsg{err: eng.Start(id), attach: true}
 				})
 			}
-			if m.startsAgent(t) && m.askReviewLevel(t, start) {
+			if m.startsAgent(t) && m.askReviewLevel(t, start, nil) {
 				return m, nil
 			}
 			return m, start()

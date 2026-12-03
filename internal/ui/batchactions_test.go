@@ -250,7 +250,7 @@ func TestArchivingADirtyWorktreeInABatchFailsWithoutAsking(t *testing.T) {
 			t.Fatal("a card of a batch opened the confirm")
 		}
 	}
-	want := "Archived 0 cards; 2 failed: #1: worktree has uncommitted changes; archive it alone to force (+1 more)"
+	want := "Archived 0 cards; 2 failed: #1: worktree has uncommitted changes; archive it alone to force (also #2)"
 	if m.flash != want {
 		t.Errorf("flash = %q, want %q", m.flash, want)
 	}

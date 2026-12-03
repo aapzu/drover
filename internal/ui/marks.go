@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -252,7 +253,12 @@ func (b *batch) summary() string {
 	if n := len(b.errs); n > 0 {
 		msg += fmt.Sprintf("; %d failed: %s", n, b.errs[0])
 		if n > 1 {
-			msg += fmt.Sprintf(" (+%d more)", n-1)
+			others := make([]string, 0, n-1)
+			for _, e := range b.errs[1:] {
+				number, _, _ := strings.Cut(e, ":")
+				others = append(others, number)
+			}
+			msg += " (also " + strings.Join(others, ", ") + ")"
 		}
 	}
 	if b.skipped > 0 {
@@ -327,7 +333,7 @@ func (m *Model) runJobs(verb, target string, jobs []cardJob) tea.Cmd {
 	case 1:
 		job := jobs[0]
 		run := func() tea.Cmd { return job.run(nil) }
-		if job.level && m.askReviewLevel(job.task, run) {
+		if job.level && m.askReviewLevel(job.task, run, nil) {
 			return nil
 		}
 		return run()
@@ -472,8 +478,7 @@ func (m *Model) nextLevel() tea.Cmd {
 	for len(m.levelQueue) > 0 {
 		a := m.levelQueue[0]
 		m.levelQueue = m.levelQueue[1:]
-		if t := m.task(a.id); t != nil && m.askReviewLevel(t, a.start) {
-			m.level.batch = a.batch
+		if t := m.task(a.id); t != nil && m.askReviewLevel(t, a.start, a.batch) {
 			break
 		}
 		cmds = append(cmds, a.start())
