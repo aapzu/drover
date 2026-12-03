@@ -159,6 +159,7 @@ type PR struct {
 	Number           int       `json:"number"`
 	Title            string    `json:"title,omitempty"`
 	Branch           string    `json:"branch,omitempty"`
+	Base             string    `json:"base,omitempty"`
 	State            string    `json:"state,omitempty"`
 	ReviewDecision   string    `json:"reviewDecision,omitempty"`
 	InMergeQueue     bool      `json:"inMergeQueue,omitempty"`

@@ -69,7 +69,7 @@ func TestMigrateSharedFileOnly(t *testing.T) {
 
 func TestMigrateLocalFileOnlyOverridesTheDefaultBoard(t *testing.T) {
 	root := testRoot(t)
-	writeRepoFile(t, root, legacyLocalFile, `{"disableMouse":true,"columns":[{"id":"executing","modelOverride":"opus"}]}`)
+	writeRepoFile(t, root, legacyLocalFile, `{"autoName":false,"columns":[{"id":"executing","modelOverride":"opus"}]}`)
 	if _, err := MigrateRepoFiles(root); err != nil {
 		t.Fatal(err)
 	}
@@ -77,8 +77,8 @@ func TestMigrateLocalFileOnlyOverridesTheDefaultBoard(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("found=%v err=%v", found, err)
 	}
-	if c, _, _ := board.Column("executing"); c.ModelOverride != "opus" || !board.DisableMouse || len(board.Columns) != len(Default().Columns) {
-		t.Errorf("executing=%+v mouse=%v columns=%d", c, board.DisableMouse, len(board.Columns))
+	if c, _, _ := board.Column("executing"); c.ModelOverride != "opus" || board.AutoName || len(board.Columns) != len(Default().Columns) {
+		t.Errorf("executing=%+v autoName=%v columns=%d", c, board.AutoName, len(board.Columns))
 	}
 }
 

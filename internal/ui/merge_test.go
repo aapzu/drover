@@ -217,7 +217,7 @@ func TestAnotherPromptStillTakesACapitalY(t *testing.T) {
 	m, _ = archived(t, m, mergeCard(eng, m.busy, "c0-t0"))
 	m, _ = update(m, key("n"))
 	m.mode, m.confirmText = modeConfirm, "Delete? (y/N)"
-	m.confirmAction = func() tea.Cmd { return func() tea.Msg { return nil } }
+	m.confirmAction = func(*Model) tea.Cmd { return func() tea.Msg { return nil } }
 	if _, cmd := update(m, key("Y")); cmd == nil {
 		t.Error("a capital Y no longer answers other prompts")
 	}

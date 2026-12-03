@@ -26,7 +26,6 @@ if [ "$1" = "-p" ]; then
 fi
 settings=""; sid=""; prompt=""
 for a in "$@"; do printf '%s\n' "$a"; done >> "$FAKE_LOG"
-echo "mouse=$CLAUDE_CODE_DISABLE_MOUSE" >> "$FAKE_LOG"
 echo "---" >> "$FAKE_LOG"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -70,7 +69,12 @@ turn() {
     *ASKS_ME*) reply='Ready to merge. ASKS_ME: should I?';;
     *) reply='Did the work.\n\nFindings: applied';;
   esac
-  emit "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"$reply\"}"
+  bg=''
+  case "$1" in
+    *BGTASK*) bg=',"background_tasks":[{"id":"bg1","status":"running"}]';;
+    *BGDONE*) bg=',"background_tasks":[]';;
+  esac
+  emit "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"$reply\"$bg}"
 }
 emit "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"$sid\"}"
 [ -n "$prompt" ] && turn "$prompt"
@@ -341,44 +345,6 @@ func TestPipelineRunsOnAutomations(t *testing.T) {
 	}
 }
 
-func TestDisableMouseSetsTheAgentEnv(t *testing.T) {
-	for _, on := range []bool{true, false} {
-		t.Run(fmt.Sprint(on), func(t *testing.T) {
-			t.Setenv("CLAUDE_CODE_DISABLE_MOUSE", "")
-			root, log := setupProject(t)
-			writeBoard(root, []byte(fmt.Sprintf(`{"disableMouse":%t,"columns":[
-			  {"id":"backlog","name":"Backlog"},
-			  {"id":"exec","name":"Executing","autoSpawn":true},
-			  {"id":"done","name":"Done","role":"done"}]}`, on)))
-			e, err := New(root)
-			if err != nil {
-				t.Fatal(err)
-			}
-			runEngine(t, e)
-
-			task := e.CreateTask("Fix it", "")
-			if err := e.Move(task.ID, "exec", MoveOptions{}); err != nil {
-				t.Fatal(err)
-			}
-			want := "mouse=\n"
-			if on {
-				want = "mouse=1\n"
-			}
-			waitForAll(t, e, "the agent to log its env", func([]*store.Task) bool {
-				return strings.Contains(readFile(log), "mouse=")
-			})
-			if got := readFile(log); !strings.Contains(got, want) {
-				t.Errorf("launch env missing %q:\n%s", want, got)
-			}
-			name, _ := e.LiveSession(task.ID)
-			out, err := exec.Command("tmux", "-L", tmux.Socket, "show-options", "-Av", "-t", name, "mouse").Output()
-			if wantMouse := map[bool]string{true: "off", false: "on"}[on]; err != nil || strings.TrimSpace(string(out)) != wantMouse {
-				t.Errorf("tmux mouse = %q (err %v), want %q", out, err, wantMouse)
-			}
-		})
-	}
-}
-
 func TestMoveMidTurnRespawnsWithNewModeWhenTurnEnds(t *testing.T) {
 	root, log := setupProject(t)
 	writeBoard(root, []byte(`{"defaultPermissionMode":"acceptEdits","columns":[
@@ -447,6 +413,56 @@ func startSlowTurn(t *testing.T, root string) (*Engine, *store.Task) {
 		return s != nil && s.Activity == store.ActivityThinking
 	})
 	return e, task
+}
+
+func TestMoveWaitsForBackgroundTasksBeforeRestarting(t *testing.T) {
+	root, log := setupProject(t)
+	writeBoard(root, []byte(`{"defaultPermissionMode":"acceptEdits","columns":[
+	  {"id":"backlog","name":"Backlog"},
+	  {"id":"exec","name":"Executing","autoSpawn":true,"modelOverride":"opus"},
+	  {"id":"review","name":"Review","autoSpawn":true,"modelOverride":"sonnet"},
+	  {"id":"done","name":"Done","role":"done"}]}`))
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runEngine(t, e)
+
+	task := e.CreateTask("BGTASK work", "")
+	if err := e.Move(task.ID, "exec", MoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, "the turn to end with a background task running", func(t *store.Task) bool {
+		s := t.Sessions[store.MainSession]
+		return s != nil && s.Activity == store.ActivityIdle && s.HasBackground()
+	})
+	if err := e.Move(task.ID, "review", MoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	snap := e.Snapshot().Tasks[0]
+	if s := snap.Sessions[store.MainSession]; !s.RespawnPending || s.Status != store.StatusRunning || s.Model != "opus" {
+		t.Fatalf("the restart should wait: pending=%v status=%s model=%s", s.RespawnPending, s.Status, s.Model)
+	}
+	if !hasLog(snap, "when its background tasks finish") {
+		t.Errorf("log %v", snap.Log)
+	}
+	if n := strings.Count(readFile(log), "---"); n != 1 {
+		t.Fatalf("want the agent left running, got %d launches", n)
+	}
+
+	if err := e.Send(task.ID, "BGDONE"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, "the restart once the background task finished", func(t *store.Task) bool {
+		s := t.Sessions[store.MainSession]
+		return s.Model == "sonnet" && !s.RespawnPending && s.Status == store.StatusRunning
+	})
+	waitForAll(t, e, "the respawned agent to start", func([]*store.Task) bool {
+		return strings.Count(readFile(log), "---") >= 2
+	})
+	if l := strings.Split(readFile(log), "---")[1]; !strings.Contains(l, "--resume") || !strings.Contains(l, "--model\nsonnet") {
+		t.Errorf("restart should resume with Review's model:\n%s", l)
+	}
 }
 
 func TestMoveMidTurnStopsWhenTurnEnds(t *testing.T) {
@@ -1455,7 +1471,7 @@ func TestPRCardShowsTheMergeQueue(t *testing.T) {
 	t.Setenv("FAKE_GH", ghFile)
 	t.Setenv("FAKE_QUEUE", queueFile)
 	pr := func(title, state string) {
-		os.WriteFile(ghFile, []byte(fmt.Sprintf(`{"title":%q,"headRefName":"one","state":%q,"headRefOid":"aaa","reviewDecision":"","latestReviews":[],"mergeCommit":null}`, title, state)), 0o644)
+		os.WriteFile(ghFile, []byte(fmt.Sprintf(`{"title":%q,"headRefName":"one","baseRefName":"main","state":%q,"headRefOid":"aaa","reviewDecision":"","latestReviews":[],"mergeCommit":null}`, title, state)), 0o644)
 	}
 	pr("PR one", "OPEN")
 	os.WriteFile(queueFile, []byte("false\n"), 0o644)
@@ -1472,7 +1488,7 @@ func TestPRCardShowsTheMergeQueue(t *testing.T) {
 	}
 	queued := func(want bool) func([]*store.Task) bool {
 		return func(tasks []*store.Task) bool {
-			return len(tasks) == 1 && tasks[0].PR != nil && tasks[0].PR.Title == "PR one" && tasks[0].PR.InMergeQueue == want
+			return len(tasks) == 1 && tasks[0].PR != nil && tasks[0].PR.Title == "PR one" && tasks[0].PR.Base == "main" && tasks[0].PR.InMergeQueue == want
 		}
 	}
 	waitForAll(t, e, "the PR is polled and not queued", queued(false))

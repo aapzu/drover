@@ -3,7 +3,9 @@ package ui
 import (
 	"cmp"
 	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -60,7 +62,12 @@ func (m Model) View() string {
 			if t := m.task(m.drag.task); t != nil {
 				w := min(36, m.width)
 				ghost := m.renderCard(t, w, true, false, 0)
-				body = overlay(body, ghost, clamp(m.drag.x-w/2, 0, m.width-w), clamp(m.drag.y-l.bodyY-1, 0, max(0, l.bodyH-1)))
+				x, y := clamp(m.drag.x-w/2, 0, m.width-w), clamp(m.drag.y-l.bodyY-1, 0, max(0, l.bodyH-1))
+				body = overlay(body, ghost, x, y)
+				if n := len(m.marked); n > 1 && m.marked[m.drag.task] {
+					badge := lipgloss.NewStyle().Foreground(accent).Bold(true).Render(fmt.Sprintf(" +%d ", n-1))
+					body = overlay(body, badge, x+w-lipgloss.Width(badge)-2, y)
+				}
 			}
 		}
 		switch m.mode {
@@ -150,7 +157,15 @@ func (m Model) renderHeader() string {
 
 func (m Model) renderFooter() string {
 	if m.mode == modeSend {
-		return " " + bold.Render("Send ›") + " " + m.sendInput.View()
+		label := "Send"
+		t := m.task(m.modalTask)
+		switch targets := m.sendTargets(t); {
+		case len(targets) > 1:
+			label = fmt.Sprintf("Send to %d agents", len(targets))
+		case len(targets) == 1 && m.sendsElsewhere(t):
+			label = fmt.Sprintf("Send to #%d", targets[0].Number)
+		}
+		return " " + bold.Render(label+" ›") + " " + m.sendInput.View()
 	}
 	if m.mode == modeRename {
 		return " " + bold.Render("Rename ›") + " " + m.renameInput.View()
@@ -169,8 +184,8 @@ func (m Model) renderFooter() string {
 	}
 	hints := map[mode]string{
 		modePalette:     "↑↓ select  enter run  esc cancel",
-		modeLive:        "LIVE: ctrl+q or esc back to board  ctrl+k commands",
-		modeAssistant:   "ASSISTANT: ctrl+q or esc hide panel  ctrl+k commands",
+		modeLive:        "LIVE: ctrl+q back to board  ctrl+k commands",
+		modeAssistant:   "ASSISTANT: ctrl+q hide panel  ctrl+k commands",
 		modeQuick:       "QUICK TASKS: ↑↓ select  enter attach  n new  x close  w hide panel  esc back to board",
 		modeForm:        "tab switch field  ctrl+s save  esc cancel",
 		modeMove:        "↑↓ select  enter move  1-9 jump  any other key cancels",
@@ -187,7 +202,7 @@ func (m Model) renderFooter() string {
 	}
 	hints[modeColumns] = m.columnsHint()
 	if m.assist.full {
-		hints[modeAssistant] = "ASSISTANT: ctrl+q or esc exit fullscreen  ctrl+k commands"
+		hints[modeAssistant] = "ASSISTANT: ctrl+q exit fullscreen  ctrl+k commands"
 	}
 	return " " + dim.Render(ansi.Truncate(hints[m.mode], m.width-2, "…"))
 }
@@ -198,6 +213,9 @@ func (m Model) boardFooter() string {
 	t := m.current()
 	right := m.footerRight(t)
 	var parts []string
+	if n := len(m.marked); n > 0 {
+		parts = append(parts, lipgloss.NewStyle().Foreground(accent).Bold(true).Render(fmt.Sprintf("%d selected", n)))
+	}
 	if t != nil {
 		parts = append(parts, bold.Render(fmt.Sprintf("#%d", t.Number)))
 		if s := m.sessionFor(t); s != nil {
@@ -367,9 +385,19 @@ func (m Model) renderColumn(box colBox, height int, dropping bool) string {
 	if selected {
 		sel = m.selectedIndex()
 	}
+	links := m.stackLinks()
+	railed := hasStack(tasks, links)
+	cardW := inner
+	if railed {
+		cardW--
+	}
 	for j := box.first; j < len(tasks) && j < box.first+box.slots; j++ {
-		dragged := m.drag.kind == dragCard && tasks[j].ID == m.drag.task
-		lines = append(lines, m.renderCard(tasks[j], inner, selected && j == sel, dragged, folded[tasks[j].ID]))
+		dragged := m.isDragged(tasks[j].ID)
+		card := m.renderCard(tasks[j], cardW, selected && j == sel, dragged, folded[tasks[j].ID])
+		if railed {
+			card = m.railed(card, tasks, j, links)
+		}
+		lines = append(lines, card)
 	}
 	if hidden := len(tasks) - (box.first + box.slots); hidden > 0 {
 		lines = append(lines, dim.Render(fmt.Sprintf("  +%d more", hidden)))
@@ -460,9 +488,10 @@ func stuckStarting(s *store.Session) bool {
 // siblings the card stands for.
 func (m Model) renderCard(t *store.Task, width int, active, dragged bool, folded int) string {
 	content := width - 4
-	title := fmt.Sprintf("#%d %s", t.Number, taskTitle(t))
+	name := linkPRs(taskTitle(t), m.snap.RepoURL, t.PR)
+	title := fmt.Sprintf("#%d %s", t.Number, name)
 	if t.Issue != nil {
-		title = fmt.Sprintf("#%d %s %s", t.Number, t.Issue.Key, taskTitle(t))
+		title = fmt.Sprintf("#%d %s %s", t.Number, t.Issue.Key, name)
 	}
 	g := m.groupOf(t)
 	sibling := m.isSibling(g, t)
@@ -474,6 +503,9 @@ func (m Model) renderCard(t *store.Task, width int, active, dragged bool, folded
 		style = style.Border(lipgloss.ThickBorder()).BorderForeground(g.color)
 	case g != nil:
 		style = style.BorderForeground(g.color)
+	}
+	if m.marked[t.ID] {
+		style = style.BorderForeground(accent)
 	}
 	if dragged {
 		style = style.Faint(true).BorderForeground(lipgloss.Color("#1f2937"))
@@ -586,6 +618,30 @@ func (m Model) isSibling(g *cardGroup, t *store.Task) bool {
 	return cur != nil && cur != t && slices.Contains(g.members, cur)
 }
 
+var titlePR = regexp.MustCompile(`(?i)\bPR[ -]?(#?(\d+))\b`)
+
+// linkPRs links the PR numbers a title mentions, like "PR 21" or "PR #21", to
+// the pull request in the repo at repoURL, or to pr when it has that number.
+func linkPRs(title, repoURL string, pr *store.PR) string {
+	var b strings.Builder
+	end := 0
+	for _, loc := range titlePR.FindAllStringSubmatchIndex(title, -1) {
+		number := title[loc[4]:loc[5]]
+		url := ""
+		switch {
+		case pr != nil && pr.URL != "" && strconv.Itoa(pr.Number) == number:
+			url = pr.URL
+		case repoURL != "":
+			url = repoURL + "/pull/" + number
+		default:
+			continue
+		}
+		b.WriteString(title[end:loc[2]] + ansi.SetHyperlink(url) + title[loc[2]:loc[3]] + ansi.ResetHyperlink())
+		end = loc[3]
+	}
+	return b.String() + title[end:]
+}
+
 // cardRef is the card's PR, or the branch its agent works on.
 func (m Model) cardRef(t *store.Task) string {
 	if t.PR != nil {
@@ -694,7 +750,7 @@ func (m Model) renderPreview(height int) string {
 	style := panelStyle
 	if m.mode == modeLive {
 		style = style.BorderForeground(accent)
-		title = lipgloss.NewStyle().Foreground(accent).Bold(true).Render(" ● LIVE") + title + dim.Render("· ctrl+q or esc back to board ")
+		title = lipgloss.NewStyle().Foreground(accent).Bold(true).Render(" ● LIVE") + title + dim.Render("· ctrl+q back to board ")
 	} else if m.drag.kind == dragPreview {
 		style = style.BorderForeground(accent)
 	}
@@ -803,8 +859,11 @@ func (m Model) renderMovePicker() string {
 	if t == nil {
 		return ""
 	}
-	lines := []string{bold.Render(fmt.Sprintf("Move #%d to…", t.Number)), ""}
-	cur := m.columnOf(t)
+	title, cur := fmt.Sprintf("Move #%d to…", t.Number), m.columnOf(t)
+	if len(m.marked) > 0 {
+		title, cur = fmt.Sprintf("Move %s to…", countCards(len(m.markedTasks()))), ""
+	}
+	lines := []string{bold.Render(title), ""}
 	for i, c := range m.moveColumns() {
 		marker := "  "
 		if i == m.moveSel {
@@ -823,29 +882,33 @@ var helpKeys = [][2]string{
 	{"ctrl+k", "search cards and run a command"},
 	{"←→ / h l", "select column"},
 	{"↑↓ / j k, g G", "select card"},
-	{"H / L, shift+←→", "move card to previous / next column"},
-	{"m", "move card to a column (↑↓ and enter, or 1-9)"},
+	{"H / L, shift+←→", "move card (or the selected cards) to previous / next column"},
+	{"m", "move card (or the selected cards) to a column (↑↓ and enter, or 1-9)"},
+	{"space", "select or unselect the card, to act on several cards together"},
+	{"shift+↑↓", "extend the selection while moving the cursor"},
+	{"esc", "clear the selection, or the filter"},
 	{"n", "new card with an agent in the first column"},
 	{newReviewKey, "new card with an agent in the review lane"},
 	{"e", "edit title and prompt"},
 	{"E", "rename card; suggests a title unless you type"},
-	{"x / D", "delete task (branch is kept)"},
+	{"x / D", "delete task (branch is kept); acts on all selected cards"},
 	{"enter / a", "attach to the agent's terminal, starting it if needed (Ctrl-q returns)"},
-	{"tab", "type into the agent from the preview (Ctrl-q or esc returns)"},
-	{"s", "send a message to the agent"},
-	{"r", "start or resume the agent in place"},
-	{"S", "suspend the agent (resume later with r)"},
+	{"tab", "type into the agent from the preview (Ctrl-q returns)"},
+	{"s", "send a message to the agent, or to the agent of every selected card"},
+	{"r", "start or resume the agent in place; acts on all selected cards"},
+	{"S", "suspend the agent (resume later with r); acts on all selected cards"},
 	{"c", "open a shell in the card's worktree (Ctrl-q returns)"},
 	{quickKey, "show the quick tasks panel and select it; there n starts a quick task, enter attaches, x closes it, w hides the panel"},
-	{":", "open and type into the assistant panel (Ctrl-q or esc returns to the board and hides it)"},
+	{":", "open and type into the assistant panel (Ctrl-q returns to the board and hides it)"},
 	{"N", "start a new assistant conversation"},
-	{"Z", "show the assistant panel fullscreen (Ctrl-q, esc or a click on its top border leaves it)"},
+	{"Z", "show the assistant panel fullscreen (Ctrl-q or a click on its top border leaves it)"},
 	{"/", "filter cards by number, title, branch, issue, PR link, author or state (esc clears)"},
-	{"u", "update the worktree from its base branch"},
+	{"u", "update the worktree from its base branch; acts on all selected cards"},
 	{mergeKey, "merge the card's PR, enable auto merge when it can't merge yet, or cancel auto merge (asks first; the footer says which)"},
 	{"p", "toggle live preview"},
 	{"+ / -", "taller / shorter preview"},
 	{"< / >", "narrower / wider column"},
+	{"[ / ]", "shorter / taller review lane"},
 	{"z", "card size: normal, compact, tall with last reply"},
 	{"0", "reset layout"},
 	{"drag", "select text in the preview or assistant and copy it (double click a word, triple click a line)"},
@@ -855,10 +918,10 @@ var helpKeys = [][2]string{
 	{"$", "usage and cost"},
 	{"T", "timeline of the runs agents have scheduled (/loop, ScheduleWakeup, CronCreate)"},
 	{"I", "import running Claude Code agents, past sessions, Linear or GitHub issues or PRs to review"},
-	{"b", "hide or unhide a card in any column (its worktree and agent are untouched)"},
+	{"b", "hide or unhide a card in any column (its worktree and agent are untouched); acts on all selected cards"},
 	{"B", "show or hide hidden cards"},
-	{"P", "pin or unpin a card to the top of its column"},
-	{"A", "archive or restore a card in Done"},
+	{"P", "pin or unpin a card to the top of its column; acts on all selected cards"},
+	{"A", "archive or restore a card in Done; acts on all selected cards"},
 	{"C", "archive every card in Done"},
 	{"v", "show or hide archived cards"},
 	{"f", "fold or unfold this column to one card per session"},
@@ -876,6 +939,8 @@ var helpKeys = [][2]string{
 
 var helpMouse = [][2]string{
 	{"drag a card", "move it to another column"},
+	{"ctrl+click", "select cards to drag together"},
+	{"shift+click", "select a range of cards"},
 	{"double-click", "attach"},
 	{"drag column edge", "resize the column"},
 	{"drag preview top", "resize the preview"},
@@ -886,7 +951,7 @@ var helpMouse = [][2]string{
 }
 
 var helpLive = [][2]string{
-	{"ctrl+q, esc", "back to board"},
+	{"ctrl+q", "back to board"},
 	{"ctrl+k", "search and run a command"},
 	{"mouse wheel", "scroll the agent's history, or page it"},
 	{"click", "goes to agents that track the mouse"},

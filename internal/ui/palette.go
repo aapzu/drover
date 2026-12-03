@@ -64,6 +64,8 @@ var paletteCommands = []paletteCommand{
 	{"Shorter preview", "-"},
 	{"Wider column", ">"},
 	{"Narrower column", "<"},
+	{"Taller review lane", "]"},
+	{"Shorter review lane", "["},
 	{"Cycle card size", "z"},
 	{"Reset layout", "0"},
 	{"Toggle mouse", "M"},
