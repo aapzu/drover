@@ -4,6 +4,8 @@ Add a bullet under Unreleased in every pull request that isn't labelled no-relea
 
 ## Unreleased
 
+- Cards whose PRs are stacked on each other are joined by a rail: solid green while every PR up to that card is approved or queued, dotted otherwise, with a hint to where the stack continues in another column
+
 ## [0.22.0](https://github.com/aapzu/drover/compare/v0.21.1...v0.22.0) - 2026-11-27
 
 - Cards pick up a PR that is already open on their branch, so you can search for it by number

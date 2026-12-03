@@ -91,6 +91,7 @@ func TestSaveThenLoadRoundTrips(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	want := &State{NextNumber: 3, Tasks: []*Task{{
 		ID: "a", Number: 2, Title: "one", ColumnID: "todo",
+		PR:       &PR{Number: 7, Branch: "feature", Base: "parent-feature"},
 		Sessions: map[string]*Session{MainSession: {Key: MainSession, Status: StatusRunning}},
 	}}}
 	if err := want.Save("/x/repo"); err != nil {

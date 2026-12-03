@@ -345,7 +345,7 @@ func (e *Engine) refreshPR(id string) {
 		}
 		prev, prevHead := pr.State, pr.HeadSHA
 		pr.Error = ""
-		pr.Title, pr.Branch, pr.State = info.Title, info.Branch, info.State
+		pr.Title, pr.Branch, pr.Base, pr.State = info.Title, info.Branch, info.Base, info.State
 		pr.ReviewDecision, pr.MergeCommit, pr.HeadSHA = info.ReviewDecision, info.MergeOID(), info.HeadSHA
 		pr.InMergeQueue = queued
 		pr.Author = info.Author.Login

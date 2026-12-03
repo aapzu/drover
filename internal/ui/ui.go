@@ -388,7 +388,7 @@ func (m Model) tasksIn(colID string) []*store.Task {
 		}
 		return m.updatedAt(out[i]).After(m.updatedAt(out[j]))
 	})
-	return out
+	return orderStacks(out, stackLinks(m.snap.Tasks))
 }
 
 func pluralCards(n int) string {

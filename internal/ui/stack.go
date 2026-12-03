@@ -1,0 +1,205 @@
+package ui
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/aapzu/drover/internal/store"
+)
+
+// stackLink is where a card's PR sits in a stack of PRs, each targeting the
+// branch of the one below it. parent is nil for the base; ready is whether this
+// PR and every one below it is approved or queued; depth counts the PRs below,
+// and root is the base's ID.
+type stackLink struct {
+	parent *store.Task
+	ready  bool
+	depth  int
+	root   string
+}
+
+// stackable is whether t is an open PR on the board that you didn't ask the
+// agent to review.
+func stackable(t *store.Task) bool {
+	return t.PR != nil && t.PR.State == "OPEN" && !t.PR.IsReview() && !t.Archived && !t.Hidden
+}
+
+// stackLinks finds the stacks among tasks: a PR whose base is another open
+// PR's head branch sits on top of it. Only cards in a stack get a link.
+func stackLinks(tasks []*store.Task) map[string]stackLink {
+	byBranch := map[string]*store.Task{}
+	for _, t := range tasks {
+		if stackable(t) && t.PR.Branch != "" && byBranch[t.PR.Branch] == nil {
+			byBranch[t.PR.Branch] = t
+		}
+	}
+	parent := map[string]*store.Task{}
+	hasChild := map[string]bool{}
+	for _, t := range tasks {
+		if !stackable(t) || t.PR.Base == "" {
+			continue
+		}
+		if p := byBranch[t.PR.Base]; p != nil && p != t {
+			parent[t.ID] = p
+			hasChild[p.ID] = true
+		}
+	}
+	if len(parent) == 0 {
+		return nil
+	}
+	links := map[string]stackLink{}
+	for _, t := range tasks {
+		if parent[t.ID] == nil && !hasChild[t.ID] {
+			continue
+		}
+		l := stackLink{parent: parent[t.ID], ready: true}
+		seen := map[string]bool{}
+		cyclic := false
+		for p := t; ; {
+			seen[p.ID] = true
+			l.ready = l.ready && readyToMerge(p)
+			l.root = p.ID
+			next := parent[p.ID]
+			if next == nil {
+				break
+			}
+			if seen[next.ID] {
+				cyclic = true
+				break
+			}
+			l.depth++
+			p = next
+		}
+		// PRs targeting each other's branches have no base to stack on, so they
+		// and any PR stacked on them are drawn as plain cards.
+		if cyclic {
+			continue
+		}
+		links[t.ID] = l
+	}
+	return links
+}
+
+func readyToMerge(t *store.Task) bool {
+	return t.PR.InMergeQueue || t.PR.ReviewDecision == "APPROVED"
+}
+
+// orderStacks gathers the cards of one stack in tasks at the place the first
+// of them holds, the tip on top and its base at the bottom, so the rail can
+// join them. Pinned and unpinned members are gathered separately, so pinned
+// cards stay above the rest. Other cards keep their order.
+func orderStacks(tasks []*store.Task, links map[string]stackLink) []*store.Task {
+	if !hasStack(tasks, links) {
+		return tasks
+	}
+	type group struct {
+		root   string
+		pinned bool
+	}
+	members := map[group][]*store.Task{}
+	for _, t := range tasks {
+		if l, ok := links[t.ID]; ok {
+			g := group{l.root, t.Pinned}
+			members[g] = append(members[g], t)
+		}
+	}
+	out := make([]*store.Task, 0, len(tasks))
+	for _, t := range tasks {
+		l, ok := links[t.ID]
+		if !ok {
+			out = append(out, t)
+			continue
+		}
+		g := group{l.root, t.Pinned}
+		slices.SortStableFunc(members[g], func(a, b *store.Task) int { return links[b.ID].depth - links[a.ID].depth })
+		out = append(out, members[g]...)
+		delete(members, g)
+	}
+	return out
+}
+
+// hasStack is whether any of tasks is in a stack.
+func hasStack(tasks []*store.Task, links map[string]stackLink) bool {
+	return slices.ContainsFunc(tasks, func(t *store.Task) bool { _, ok := links[t.ID]; return ok })
+}
+
+// railed adds the stack rail to the left of tasks[j]'s card, which is the
+// card already drawn one cell narrower than the column. Cards in no stack get
+// a blank gutter so the column stays aligned.
+func (m Model) railed(card string, tasks []*store.Task, j int, links map[string]stackLink) string {
+	rows := strings.Split(card, "\n")
+	gutter := func(int) string { return " " }
+	if l, ok := links[tasks[j].ID]; ok {
+		var above, below *store.Task
+		if j > 0 {
+			above = tasks[j-1]
+		}
+		if j+1 < len(tasks) {
+			below = tasks[j+1]
+		}
+		last := len(rows) - 1
+		w := ansi.StringWidth(rows[last])
+		// The hint goes in the bottom border, not a row of its own: mouse
+		// hit-testing assumes every card is cardHeight rows. Cards too narrow
+		// to keep the far corner and an ellipsis go without.
+		if hint := m.stackHint(tasks[j], l, below); hint != "" && w >= 8 {
+			label := " " + ansi.Truncate(hint, w-6, "…") + " "
+			end := 2 + ansi.StringWidth(label)
+			rows[last] = ansi.Cut(rows[last], 0, 2) + dim.Render(label) + ansi.Cut(rows[last], end, w)
+		}
+		style, rail, top, base := dim, "┆", "╷", "└"
+		if l.ready {
+			style, rail, top, base = idle, "┃", "╻", "┗"
+		}
+		startsHere := above == nil || links[above.ID].parent != tasks[j]
+		gutter = func(i int) string {
+			switch {
+			case i == 0 && startsHere:
+				return style.Render(top)
+			case i == last && l.parent == nil:
+				return style.Render(base)
+			}
+			return style.Render(rail)
+		}
+	}
+	for i := range rows {
+		rows[i] = gutter(i) + rows[i]
+	}
+	return strings.Join(rows, "\n")
+}
+
+// stackHint is what the bottom border of a stacked card says: where the stack
+// carries on when the PR below isn't the next card, or the branch the base of
+// the stack targets when that isn't the default.
+func (m Model) stackHint(t *store.Task, l stackLink, below *store.Task) string {
+	if l.parent != nil {
+		if l.parent == below {
+			return ""
+		}
+		hint := fmt.Sprintf("▶ #%d", l.parent.PR.Number)
+		if parentCol := m.columnOf(l.parent); parentCol != m.columnOf(t) {
+			if col, _, ok := m.snap.Board.Column(parentCol); ok {
+				hint += " · " + col.Name
+			}
+		}
+		return hint
+	}
+	if base := m.nonDefaultBase(t); base != "" {
+		return "▶ " + base
+	}
+	return ""
+}
+
+// nonDefaultBase is the branch t's PR targets, or "" when that is the
+// board's default base branch. With none set, main and master count as default.
+func (m Model) nonDefaultBase(t *store.Task) string {
+	base := strings.TrimPrefix(t.PR.Base, "origin/")
+	def := strings.TrimPrefix(m.snap.Board.DefaultBaseBranch, "origin/")
+	if base == "" || base == def || def == "" && (base == "main" || base == "master") {
+		return ""
+	}
+	return t.PR.Base
+}
