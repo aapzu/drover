@@ -1189,6 +1189,18 @@ func moveTo(eng mover, busy map[string]op, id string, number int, target config.
 	})
 }
 
+// startCard starts c's agent. Starting one that already runs does nothing, so
+// a card in a batch that was running counts as such, not as started.
+func startCard(eng snapshotter, start func(id string) error, busy map[string]op, c *store.Task, running bool, b *batch) tea.Cmd {
+	return runOp(eng, busy, c.ID, op{label: "starting agent", number: c.Number, batch: b}, func() actionDoneMsg {
+		msg := actionDoneMsg{err: start(c.ID)}
+		if msg.err == nil && running {
+			msg.aside = "already running"
+		}
+		return msg
+	})
+}
+
 type archiver interface {
 	snapshotter
 	ArchiveTask(id string, archived, force bool) error
@@ -1436,8 +1448,13 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.sendInput.Focus()
 		return m, textinput.Blink
 	case "r":
-		cmd := m.runEach("Started", m.byAgent(m.actOn(t)), m.startsAgent, func(eng *engine.Engine, busy map[string]op, c *store.Task, b *batch) tea.Cmd {
-			return taskOp(eng, busy, c, "starting agent", b, func() error { return eng.Start(c.ID) })
+		cards := m.byAgent(m.actOn(t))
+		running := map[string]bool{}
+		for _, c := range m.runningAgents(cards) {
+			running[c.ID] = true
+		}
+		cmd := m.runEach("Started", cards, m.startsAgent, func(eng *engine.Engine, busy map[string]op, c *store.Task, b *batch) tea.Cmd {
+			return startCard(eng, eng.Start, busy, c, running[c.ID], b)
 		})
 		return m, cmd
 	case "/":

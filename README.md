@@ -85,8 +85,9 @@ selects the card under the cursor, `shift+↑↓` extends the selection and `esc
 `H`/`L`, `m`, `s`, `r`, `S`, `u`, `A`, `b`, `P` and `x` act on every selected card.
 `s`, `r`, `S` and `u` run once per agent when cards share one, and `s` skips cards with
 no running agent. `A`, `b` and `P` undo themselves when every selected card already has
-the flag, and `x`, `A` and `b` leave out selected cards a filter or fold hides. A quick
-task always acts alone. Layout is saved in `ui.json` in the project's state directory.
+the flag, and `x`, `A` and `b` leave out selected cards that a filter, a fold or a hidden
+lane keeps off the screen. A quick task always acts alone. Layout is saved in `ui.json`
+in the project's state directory.
 
 In live mode (`tab` or a click on the preview) every key goes to the agent,
 `esc` and `ctrl+c` included, except `ctrl+z`, which is ignored so it can't stop

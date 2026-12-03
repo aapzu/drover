@@ -115,7 +115,8 @@ func (m Model) actOn(t *store.Task) []*store.Task {
 }
 
 // shownTargets is actOn for the commands that destroy or hide cards: it leaves
-// out marked cards a filter or fold hides, and says how many it left out. When
+// out marked cards a filter, fold or hidden lane keeps off the screen, and says
+// how many it left out. When
 // every marked card is hidden it flashes that and returns none.
 func (m *Model) shownTargets(t *store.Task) ([]*store.Task, int) {
 	all := m.actOn(t)
@@ -124,6 +125,9 @@ func (m *Model) shownTargets(t *store.Task) ([]*store.Task, int) {
 	}
 	shown := map[string]bool{}
 	for i := range m.columns() {
+		if !m.visibleColumn(i) {
+			continue
+		}
 		for _, c := range m.tasksForColumn(i) {
 			shown[c.ID] = true
 		}
@@ -131,7 +135,7 @@ func (m *Model) shownTargets(t *store.Task) ([]*store.Task, int) {
 	cards := slices.DeleteFunc(slices.Clone(all), func(c *store.Task) bool { return !shown[c.ID] })
 	hidden := len(all) - len(cards)
 	if len(cards) == 0 && hidden > 0 {
-		m.setFlash(fmt.Sprintf("The %s selected are hidden by the filter or a fold; esc clears the selection", countCards(hidden)))
+		m.setFlash(fmt.Sprintf("The %s selected are hidden; esc clears the selection", countCards(hidden)))
 	}
 	return cards, hidden
 }

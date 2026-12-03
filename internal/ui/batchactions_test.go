@@ -434,7 +434,7 @@ func TestDestructiveKeysSayWhenEveryMarkedCardIsHidden(t *testing.T) {
 		m, cards := hiddenBoard(t)
 		m.setMarked(cards[0].ID, false)
 		m, started := boardPress(t, m, k)
-		if started || m.mode != modeBoard || len(m.busy) != 0 || !strings.Contains(m.flash, "hidden by the filter or a fold") {
+		if started || m.mode != modeBoard || len(m.busy) != 0 || !strings.Contains(m.flash, "are hidden") {
 			t.Errorf("%s: mode %v, busy %+v, flash %q", k, m.mode, m.busy, m.flash)
 		}
 	}
@@ -477,5 +477,56 @@ func TestADirtyArchiveConfirmDoesNotReplaceAnOpenPrompt(t *testing.T) {
 	}
 	if !strings.Contains(m.flash, "uncommitted changes") {
 		t.Errorf("flash = %q, want the dirty error", m.flash)
+	}
+}
+
+func TestDestructiveKeysLeaveOutMarkedCardsInAHiddenLane(t *testing.T) {
+	for _, hide := range []string{"R", "X"} {
+		for _, k := range []string{"x", "A", "b"} {
+			m := laneModel(t)
+			m.setMarked("main", true)
+			m.setMarked("rev", true)
+			m, _ = update(m, key(hide))
+			shown, offscreen := "main", "rev"
+			if hide == "X" {
+				shown, offscreen = "rev", "main"
+			}
+			if got := m.current(); got == nil || got.ID != shown {
+				t.Fatalf("%s: cursor on %v, want %s", hide, got, shown)
+			}
+			m, _ = boardPress(t, m, k)
+			if k == "x" {
+				if !strings.Contains(m.confirmText, "Delete #") || !strings.Contains(m.confirmText, "1 card selected that are hidden stay") {
+					t.Fatalf("%s x: text %q", hide, m.confirmText)
+				}
+				m, _ = update(m, key("y"))
+			}
+			if _, busy := m.busy[offscreen]; busy || len(m.busy) != 1 {
+				t.Errorf("%s %s: busy = %+v, want only %s", hide, k, m.busy, shown)
+			}
+		}
+	}
+}
+
+func TestDestructiveKeysSayWhenTheMarkedCardsAreInAHiddenLane(t *testing.T) {
+	m := laneModel(t)
+	m.setMarked("rev", true)
+	m, _ = update(m, key("R"))
+	m, _ = boardPress(t, m, "x")
+	if m.mode != modeBoard || len(m.busy) != 0 || !strings.Contains(m.flash, "are hidden") {
+		t.Errorf("mode %v, busy %+v, flash %q", m.mode, m.busy, m.flash)
+	}
+}
+
+func TestStartingCountsAgentsThatAlreadyRunApart(t *testing.T) {
+	m, cards := markedBoard(t)
+	b := &batch{verb: "Started", pending: 2}
+	start := func(string) error { return nil }
+	for i, c := range cards[:2] {
+		msg := startCard(m.eng, start, m.busy, c, i == 0, b)().(actionDoneMsg)
+		m, _ = update(m, msg)
+	}
+	if want := "Started 1 card; 1 already running"; m.flash != want {
+		t.Errorf("flash = %q, want %q", m.flash, want)
 	}
 }
