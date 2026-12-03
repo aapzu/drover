@@ -470,7 +470,8 @@ more in that column), so a pile of merged PRs doesn't fill Done.
   automations. `{{branchName}}` is the PR's branch when known.
 - A card with a branch and no PR picks up the open PR on the branch its
   worktree is on now (one you opened by hand, or after the agent renamed the
-  branch) and moves like one the agent opened. It is looked up once a minute.
+  branch) and moves like one the agent opened. It is looked up once a minute and
+  right after the card's turn ends, and a failed lookup shows a notice.
 - `gh pr view` refreshes every open PR's card once a minute. Cards
   show `✓ approved`, `✗ changes`, `⇉ queued` (in the merge queue), `merged`
   and `released`.
@@ -914,7 +915,5 @@ Every pull request merged to `main` publishes a release with binaries. Label
 each PR with exactly one of `patch`, `minor`, `major` or `no-release` (a CI
 check requires it); `no-release` skips the release.
 
-Add a bullet under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) in each PR
-that isn't labelled `no-release`. The release moves it under the new version;
-if Unreleased is empty it lists the merged pull request titles instead, so
-write PR titles for readers.
+Add a file under [changelog.d/](changelog.d/README.md) in each PR that isn't
+labelled `no-release`, so PRs never conflict on [CHANGELOG.md](CHANGELOG.md).

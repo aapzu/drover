@@ -1,8 +1,10 @@
 # Changelog
 
-Add a bullet under Unreleased in every pull request that isn't labelled no-release. The release moves it under the new version, or lists the merged pull request titles if Unreleased is empty.
+Release notes are generated from the files in `changelog.d/`; see its README.
 
-## Unreleased
+## [0.25.0](https://github.com/aapzu/drover/compare/v0.24.1...v0.25.0) - 2026-12-02
+
+- A card's PR opened outside drover is found right after its agent's turn ends, and a failed PR lookup now shows a notice
 
 - Send a message to, start, suspend, update, delete, archive, hide or pin all the selected cards at once
 
