@@ -106,6 +106,8 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			}
 			m.drag = dragState{kind: dragPending, task: h.task.ID, fromCol: h.col,
 				startX: msg.X, startY: msg.Y, x: msg.X, y: msg.Y, clickAt: time.Now(), clickFor: h.task.ID}
+		case hitMergeChip:
+			return m.updateBoard(keyPress(mergeKey))
 		case hitColumn:
 			m.mode = modeBoard
 			m.col = h.col

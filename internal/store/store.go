@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/aapzu/drover/internal/claude"
+	"github.com/aapzu/drover/internal/gh"
 )
 
 type SessionStatus string
@@ -178,8 +179,10 @@ type PR struct {
 	// Mergeable is the last MERGEABLE or CONFLICTING gh reported; empty until seen.
 	Mergeable string `json:"mergeable,omitempty"`
 	// ReviewRequested is whether your review was requested at the last check.
-	ReviewRequested bool   `json:"reviewRequested,omitempty"`
-	Error           string `json:"error,omitempty"`
+	ReviewRequested bool           `json:"reviewRequested,omitempty"`
+	Error           string         `json:"error,omitempty"`
+	AutoMerge       bool           `json:"autoMerge,omitempty"`
+	MergeAction     gh.MergeAction `json:"mergeAction,omitempty"`
 }
 
 // IsReview reports whether p is a PR you review, and is safe on nil.

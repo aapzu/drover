@@ -192,17 +192,13 @@ func (m Model) renderFooter() string {
 	return " " + dim.Render(ansi.Truncate(hints[m.mode], m.width-2, "…"))
 }
 
-// boardFooter describes the selected card and its agent's settings, with the
-// two keys that lead to every other command.
+// boardFooter describes the selected card and its agent's settings, with what
+// the merge key would do and the two keys that lead to every other command.
 func (m Model) boardFooter() string {
-	right := dim.Render("ctrl+k search · ? help") + " "
-	if m.updating {
-		right = bold.Render("updating drover…") + dim.Render(" · ") + right
-	} else if m.updateTag != "" {
-		right = bold.Render(m.updateTag+" available: U") + dim.Render(" · ") + right
-	}
+	t := m.current()
+	right := m.footerRight(t)
 	var parts []string
-	if t := m.current(); t != nil {
+	if t != nil {
 		parts = append(parts, bold.Render(fmt.Sprintf("#%d", t.Number)))
 		if s := m.sessionFor(t); s != nil {
 			perm := s.PermissionMode
@@ -224,6 +220,41 @@ func (m Model) boardFooter() string {
 	left = ansi.Truncate(left, room, "…")
 	gap := max(1, m.width-lipgloss.Width(left)-lipgloss.Width(right))
 	return left + strings.Repeat(" ", gap) + right
+}
+
+// mergeChip is the hint for the merge key on t, or "" when it does nothing.
+func mergeChip(t *store.Task) string {
+	if t == nil || t.PR == nil || t.PR.MergeAction.Label() == "" {
+		return ""
+	}
+	return bold.Render(mergeKey) + " " + muted.Render(t.PR.MergeAction.Label())
+}
+
+// footerRight is the right end of the board footer for the selected card t.
+func (m Model) footerRight(t *store.Task) string {
+	right := dim.Render("ctrl+k search · ? help") + " "
+	if m.updating {
+		right = bold.Render("updating drover…") + dim.Render(" · ") + right
+	} else if m.updateTag != "" {
+		right = bold.Render(m.updateTag+" available: U") + dim.Render(" · ") + right
+	}
+	if chip := mergeChip(t); chip != "" {
+		right = chip + dim.Render(" · ") + right
+	}
+	return right
+}
+
+// mergeChipSpan is the footer columns, from x up to but not including end,
+// that the merge chip fills. ok is false when the chip isn't shown, which
+// includes a flash covering the footer and any mode but the board.
+func (m Model) mergeChipSpan() (x, end int, ok bool) {
+	t := m.current()
+	chip := mergeChip(t)
+	if chip == "" || m.mode != modeBoard || m.flash != "" {
+		return 0, 0, false
+	}
+	x = m.width - lipgloss.Width(m.footerRight(t))
+	return x, x + lipgloss.Width(chip), x >= 0
 }
 
 func (m Model) renderMain(l layout) string {
@@ -586,6 +617,8 @@ func (m Model) cardRef(t *store.Task) string {
 			badge = reviewBadge(t.PR)
 		case t.PR.InMergeQueue:
 			badge = thinking.Render("⇉ queued") + " "
+		case t.PR.AutoMerge:
+			badge = thinking.Render("⇢ auto-merge") + " "
 		case t.PR.ReviewDecision == "APPROVED":
 			badge = idle.Render("✓ approved") + " "
 		case t.PR.ReviewDecision == "CHANGES_REQUESTED":
@@ -809,6 +842,7 @@ var helpKeys = [][2]string{
 	{"Z", "show the assistant panel fullscreen (Ctrl-q, esc or a click on its top border leaves it)"},
 	{"/", "filter cards by number, title, branch, issue, PR link, author or state (esc clears)"},
 	{"u", "update the worktree from its base branch"},
+	{mergeKey, "merge the card's PR, enable auto merge when it can't merge yet, or cancel auto merge (asks first; the footer says which)"},
 	{"p", "toggle live preview"},
 	{"+ / -", "taller / shorter preview"},
 	{"< / >", "narrower / wider column"},
@@ -923,6 +957,9 @@ func (m Model) renderDetail(t *store.Task) string {
 		field("PR", strings.TrimSpace(fmt.Sprintf("#%d  %s  %s  %s", t.PR.Number, t.PR.State, t.PR.Branch, t.PR.URL)))
 		if t.PR.Review && t.PR.Author != "" {
 			field("Reviewing", "@"+t.PR.Author)
+		}
+		if t.PR.AutoMerge {
+			field("Auto merge", "on")
 		}
 	}
 	owner := store.Owner(m.snap.Tasks, t)

@@ -14,13 +14,16 @@ import (
 )
 
 type PR struct {
-	Title          string `json:"title"`
-	Branch         string `json:"headRefName"`
-	State          string `json:"state"`
-	ReviewDecision string `json:"reviewDecision"`
-	HeadSHA        string `json:"headRefOid"`
-	Mergeable      string `json:"mergeable"`
-	MergeCommit    *struct {
+	Title            string    `json:"title"`
+	Branch           string    `json:"headRefName"`
+	State            string    `json:"state"`
+	ReviewDecision   string    `json:"reviewDecision"`
+	HeadSHA          string    `json:"headRefOid"`
+	Mergeable        string    `json:"mergeable"`
+	IsDraft          bool      `json:"isDraft"`
+	MergeStateStatus string    `json:"mergeStateStatus"`
+	AutoMergeRequest *struct{} `json:"autoMergeRequest"`
+	MergeCommit      *struct {
 		OID string `json:"oid"`
 	} `json:"mergeCommit"`
 	Author         Author   `json:"author"`
@@ -101,9 +104,9 @@ func run(dir, what string, args ...string) ([]byte, error) {
 	return out, nil
 }
 
-// View fetches a pull request's title, branches, state and reviews.
+// View fetches a pull request's title, branches, state, reviews and what merging it would do.
 func View(dir, url string) (PR, error) {
-	out, err := run(dir, "gh pr view", "pr", "view", url, "--json", "title,headRefName,state,reviewDecision,headRefOid,mergeable,mergeCommit,latestReviews,reviewRequests,author")
+	out, err := run(dir, "gh pr view", "pr", "view", url, "--json", "title,headRefName,state,reviewDecision,headRefOid,mergeable,mergeCommit,latestReviews,reviewRequests,author,isDraft,mergeStateStatus,autoMergeRequest")
 	if err != nil {
 		return PR{}, err
 	}
@@ -200,16 +203,22 @@ var prURL = regexp.MustCompile(`^https?://([^/]+)/([^/]+)/([^/]+)/pull/\d+$`)
 
 const mergeQueueQuery = `query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){isInMergeQueue}}}`
 
+// repoGraphQL runs a GraphQL query against the repository of the pull request
+// at url and returns what the jq filter selects. The query takes $o (owner) and
+// $r (repository); extra are more gh api flags, such as -F n=… for a $n.
+func repoGraphQL(dir, url, query, jq string, extra ...string) ([]byte, error) {
+	m := prURL.FindStringSubmatch(url)
+	if m == nil {
+		return nil, fmt.Errorf("gh api graphql: %q is not a pull request URL", url)
+	}
+	args := append([]string{"api", "graphql", "--hostname", m[1], "-f", "query=" + query, "-f", "o=" + m[2], "-f", "r=" + m[3]}, extra...)
+	return run(dir, "gh api graphql", append(args, "--jq", jq)...)
+}
+
 // InMergeQueue reports whether the pull request at url waits in its
 // repository's merge queue.
 func InMergeQueue(dir, url string) (bool, error) {
-	m := prURL.FindStringSubmatch(url)
-	if m == nil {
-		return false, fmt.Errorf("gh api graphql: %q is not a pull request URL", url)
-	}
-	out, err := run(dir, "gh api graphql", "api", "graphql", "--hostname", m[1],
-		"-f", "query="+mergeQueueQuery, "-f", "o="+m[2], "-f", "r="+m[3], "-F", "n="+strconv.Itoa(Number(url)),
-		"--jq", ".data.repository.pullRequest.isInMergeQueue")
+	out, err := repoGraphQL(dir, url, mergeQueueQuery, ".data.repository.pullRequest.isInMergeQueue", "-F", "n="+strconv.Itoa(Number(url)))
 	if err != nil {
 		return false, err
 	}
@@ -219,6 +228,16 @@ func InMergeQueue(dir, url string) (bool, error) {
 	default:
 		return false, fmt.Errorf("gh api graphql: unexpected isInMergeQueue %q", got)
 	}
+}
+
+// RepoOf names the repository of the pull request at url as host/owner/name,
+// and is false if url is not a pull request URL.
+func RepoOf(url string) (string, bool) {
+	m := prURL.FindStringSubmatch(url)
+	if m == nil {
+		return "", false
+	}
+	return m[1] + "/" + m[2] + "/" + m[3], true
 }
 
 // IsURL reports whether url is a pull request URL.
