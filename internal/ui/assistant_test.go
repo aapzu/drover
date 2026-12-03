@@ -144,15 +144,12 @@ func TestTypingInThePanelReachesClaudeNotTheBoard(t *testing.T) {
 	}
 }
 
-func TestEscHidesThePanelAndCtrlKOpensThePaletteOverIt(t *testing.T) {
+func TestEscReachesClaudeAndCtrlKOpensThePaletteOverIt(t *testing.T) {
 	fakePanel(t)
 	m := open(t, assistantModel(t))
 	m, _ = update(m, tea.KeyMsg{Type: tea.KeyEsc})
-	if m.mode != modeBoard || m.assist.open {
-		t.Fatalf("esc: mode %v, open %v", m.mode, m.assist.open)
-	}
-	if _, ok := sentJob(m); ok {
-		t.Error("esc was sent to claude")
+	if job, _ := sentJob(m); job.key != "Escape" || m.mode != modeAssistant || !m.assist.open {
+		t.Errorf("esc should go to claude: %+v, mode %v, open %v", job, m.mode, m.assist.open)
 	}
 
 	m = open(t, assistantModel(t))
@@ -616,7 +613,7 @@ func TestDroppingACardOnThePanelDoesNothing(t *testing.T) {
 	m := open(t, assistantModel(t))
 	m.mode = modeBoard
 	l := m.layout()
-	m.drag = dragState{kind: dragCard, task: m.snap.Tasks[0].ID, fromCol: 0, x: l.boardW + 2, y: l.bodyY + 2}
+	m.drag = dragState{kind: dragCard, task: m.snap.Tasks[0].ID, x: l.boardW + 2, y: l.bodyY + 2}
 	_, cmd := update(m, tea.MouseMsg{X: l.boardW + 2, Y: l.bodyY + 2, Action: tea.MouseActionRelease})
 	if cmd != nil {
 		t.Error("dropping a card on the assistant moved it")
@@ -1032,7 +1029,7 @@ func TestDroppingACardOnAColumnStillMovesItBesideThePanel(t *testing.T) {
 		}
 		l := m.layout()
 		x, y := l.cols[1].x+2, l.bodyY+columnHeaderHeight+1
-		m.drag = dragState{kind: dragCard, task: m.snap.Tasks[0].ID, fromCol: 0, x: x, y: y}
+		m.drag = dragState{kind: dragCard, task: m.snap.Tasks[0].ID, x: x, y: y}
 		m, cmd := update(m, tea.MouseMsg{X: x, Y: y, Action: tea.MouseActionRelease})
 		if cmd == nil || m.col != 1 || m.drag.kind != dragNone {
 			t.Errorf("panel %v: drop on a column: cmd nil %v, col %d, drag %v", panel, cmd == nil, m.col, m.drag.kind)
@@ -1242,7 +1239,7 @@ func TestFullscreenHintsNameTheWayOut(t *testing.T) {
 	}
 	m.mode = modeBoard
 	m, _ = update(m, key(zoomKey))
-	if view := m.View(); strings.Count(view, "ctrl+q or esc exit fullscreen") != 2 {
+	if view := m.View(); strings.Count(view, "ctrl+q exit fullscreen") != 2 {
 		t.Errorf("title and footer should both name ctrl+q:\n%s", view)
 	}
 }

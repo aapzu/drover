@@ -37,7 +37,7 @@ func key(s string) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []r
 func TestMoveShowsCardInTargetColumnAtOnce(t *testing.T) {
 	m := testModel(120, 40, 3, 1)
 	card := m.snap.Tasks[0]
-	m.moveCmd(card, m.columns()[2])
+	m.moveEach([]cardMove{{card, m.columns()[2]}})
 
 	if got := m.tasksIn("c0"); len(got) != 0 {
 		t.Errorf("source column still lists %d cards", len(got))
@@ -53,7 +53,7 @@ func TestMoveShowsCardInTargetColumnAtOnce(t *testing.T) {
 func TestMoveResultCarriesWhatTheHandlerNeeds(t *testing.T) {
 	m := testModel(120, 40, 3, 1)
 	eng := fakeFor(m, nil)
-	cmd := moveTo(eng, m.busy, "c0-t0", 1, m.columns()[2])
+	cmd := moveTo(eng, m.busy, "c0-t0", 1, m.columns()[2], nil)
 
 	msg := cmd().(actionDoneMsg)
 	if msg.id != "c0-t0" || !msg.at.Equal(m.busy["c0-t0"].at) {
@@ -76,7 +76,7 @@ func TestMoveResultCarriesWhatTheHandlerNeeds(t *testing.T) {
 func TestFailedMoveReturnsCard(t *testing.T) {
 	m := testModel(120, 40, 3, 1)
 	card := m.snap.Tasks[0]
-	cmd := moveTo(fakeFor(m, errors.New("boom")), m.busy, card.ID, card.Number, m.columns()[2])
+	cmd := moveTo(fakeFor(m, errors.New("boom")), m.busy, card.ID, card.Number, m.columns()[2], nil)
 
 	next, _ := m.Update(cmd())
 	m = next.(Model)
@@ -96,10 +96,10 @@ func TestCardRunsOneOpAtATime(t *testing.T) {
 	m := testModel(120, 40, 3, 1)
 	card := m.snap.Tasks[0]
 	eng := fakeFor(m, nil)
-	moveTo(eng, m.busy, card.ID, card.Number, m.columns()[2])
+	moveTo(eng, m.busy, card.ID, card.Number, m.columns()[2], nil)
 	first := m.busy[card.ID]
 
-	cmd := moveTo(eng, m.busy, card.ID, card.Number, m.columns()[1])
+	cmd := moveTo(eng, m.busy, card.ID, card.Number, m.columns()[1], nil)
 	if m.busy[card.ID] != first {
 		t.Errorf("a second op replaced the first: %v", m.busy[card.ID])
 	}
@@ -116,7 +116,7 @@ func TestCardRunsOneOpAtATime(t *testing.T) {
 func TestSlowActionDoesNotClearNewerOne(t *testing.T) {
 	m := testModel(120, 40, 3, 1)
 	card := m.snap.Tasks[0]
-	m.moveCmd(card, m.columns()[2])
+	m.moveEach([]cardMove{{card, m.columns()[2]}})
 	first := m.busy[card.ID].at
 	m.busy[card.ID] = op{label: "deleting", at: first.Add(time.Second)}
 
@@ -176,7 +176,7 @@ func TestOrphanCardMovesOutOfFirstColumn(t *testing.T) {
 		t.Fatalf("orphan should show once in the first column, got %d", count(0))
 	}
 
-	moveTo(fakeFor(m, nil), m.busy, orphan.ID, orphan.Number, m.columns()[2])
+	moveTo(fakeFor(m, nil), m.busy, orphan.ID, orphan.Number, m.columns()[2], nil)
 	if count(0) != 0 || count(2) != 1 {
 		t.Errorf("a moving orphan should leave column 0 and show once in column 2, got %d and %d", count(0), count(2))
 	}
@@ -245,7 +245,7 @@ func TestCursorAfterACardMovesElsewhere(t *testing.T) {
 				eng := fakeFor(m, nil)
 				eng.snap.Tasks = slices.Clone(eng.snap.Tasks)
 				eng.snap.Tasks[tt.moved] = &moved
-				next, _ := m.Update(moveTo(eng, m.busy, other.ID, other.Number, m.columns()[2])())
+				next, _ := m.Update(moveTo(eng, m.busy, other.ID, other.Number, m.columns()[2], nil)())
 				m = next.(Model)
 			} else {
 				snap := m.snap
