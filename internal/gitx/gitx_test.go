@@ -460,8 +460,12 @@ func TestResolveBase(t *testing.T) {
 		t.Errorf("master fallback: %q, %v", got, err)
 	}
 	git(t, root, "branch", "-m", "master", "trunk")
+	if got, err := ResolveBase(root, "", "nope"); got != "trunk" || err != nil {
+		t.Errorf("checked-out branch fallback: %q, %v", got, err)
+	}
+	git(t, root, "checkout", "-q", "--detach")
 	if _, err := ResolveBase(root, "", "nope"); err == nil {
-		t.Error("no main, master or default is not an error")
+		t.Error("no main, master, default or checked-out branch is not an error")
 	}
 }
 
@@ -505,6 +509,29 @@ func TestHasOrigin(t *testing.T) {
 	git(t, root, "remote", "add", "origin", filepath.Join(filepath.Dir(root), "origin.git"))
 	if !HasOrigin(root) {
 		t.Error("HasOrigin is false with an origin")
+	}
+}
+
+func TestWebURL(t *testing.T) {
+	for remote, want := range map[string]string{
+		"git@github.com:acme/app.git":           "https://github.com/acme/app",
+		"https://github.com/acme/app.git":       "https://github.com/acme/app",
+		"https://github.com/acme/app/":          "https://github.com/acme/app",
+		"ssh://git@ghe.example.com:22/acme/app": "https://ghe.example.com/acme/app",
+		"/srv/git/origin.git":                   "",
+		"file:///srv/git/origin.git":            "",
+	} {
+		if got := webURL(remote); got != want {
+			t.Errorf("webURL(%q) = %q, want %q", remote, got, want)
+		}
+	}
+	root := newRepo(t)
+	if got := WebURL(root); got != "" {
+		t.Errorf("WebURL without a remote = %q", got)
+	}
+	git(t, root, "remote", "add", "origin", "git@github.com:acme/app.git")
+	if got := WebURL(root); got != "https://github.com/acme/app" {
+		t.Errorf("WebURL = %q", got)
 	}
 }
 

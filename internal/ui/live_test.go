@@ -53,6 +53,7 @@ func TestLiveModeSendsNamedKeys(t *testing.T) {
 		msg tea.KeyMsg
 		key string
 	}{
+		{tea.KeyMsg{Type: tea.KeyEsc}, "Escape"},
 		{tea.KeyMsg{Type: tea.KeyEnter}, "Enter"},
 		{tea.KeyMsg{Type: tea.KeyCtrlC}, "C-c"},
 	} {
@@ -104,19 +105,6 @@ func TestCtrlQLeavesLiveModeAndDiscardsAnUntouchedCard(t *testing.T) {
 	empty, cmd = update(empty, tea.KeyMsg{Type: tea.KeyCtrlQ})
 	if empty.mode != modeBoard || cmd != nil {
 		t.Errorf("no card: mode %v cmd nil %v", empty.mode, cmd == nil)
-	}
-}
-
-func TestEscLeavesLiveModeLikeCtrlQ(t *testing.T) {
-	m := liveCard(t, "")
-	m.mode = modeLive
-	m.keys = &keySender{jobs: make(chan keyJob, 4)}
-	m, cmd := update(m, tea.KeyMsg{Type: tea.KeyEsc})
-	if m.mode != modeBoard || cmd == nil || m.busy[m.current().ID].label != "discarding" {
-		t.Errorf("mode %v cmd nil %v busy %v", m.mode, cmd == nil, m.busy)
-	}
-	if _, ok := sentJob(m); ok {
-		t.Error("esc was sent to the agent")
 	}
 }
 

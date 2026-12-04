@@ -76,23 +76,34 @@ func (c *Client) get(ctx context.Context, url string) (*http.Response, error) {
 	return resp, nil
 }
 
-// Latest returns the tag of the newest release.
+// Latest returns the tag of the highest released version.
 func (c *Client) Latest(ctx context.Context) (string, error) {
-	resp, err := c.get(ctx, c.api()+"/releases/latest")
+	resp, err := c.get(ctx, c.api()+"/releases?per_page=100")
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
-	var rel struct {
-		Tag string `json:"tag_name"`
+	var releases []struct {
+		Tag        string `json:"tag_name"`
+		Draft      bool   `json:"draft"`
+		Prerelease bool   `json:"prerelease"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&rel); err != nil {
-		return "", err
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&releases); err != nil {
+		return "", fmt.Errorf("reading the release list: %w", err)
 	}
-	if _, ok := parse(rel.Tag); !ok {
-		return "", fmt.Errorf("unexpected release tag %q", rel.Tag)
+	var best string
+	for _, rel := range releases {
+		if rel.Draft || rel.Prerelease || !Releasable(rel.Tag) {
+			continue
+		}
+		if best == "" || Newer(best, rel.Tag) {
+			best = rel.Tag
+		}
 	}
-	return rel.Tag, nil
+	if best == "" {
+		return "", errors.New("no releases found")
+	}
+	return best, nil
 }
 
 var versionRE = regexp.MustCompile(`^v(\d+)\.(\d+)\.(\d+)$`)
@@ -104,7 +115,11 @@ func parse(v string) ([3]int, bool) {
 	}
 	var out [3]int
 	for i := range out {
-		out[i], _ = strconv.Atoi(m[i+1])
+		n, err := strconv.Atoi(m[i+1])
+		if err != nil {
+			return [3]int{}, false
+		}
+		out[i] = n
 	}
 	return out, true
 }

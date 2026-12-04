@@ -26,7 +26,6 @@ const (
 type dragState struct {
 	kind     dragKind
 	task     string
-	fromCol  int
 	col      int
 	colX     int
 	x, y     int
@@ -34,6 +33,7 @@ type dragState struct {
 	startY   int
 	clickAt  time.Time
 	clickFor string
+	collapse bool // a plain press on a marked card: releasing without a drag clears the marks
 	target   mouseTarget
 	sel      selTarget
 }
@@ -78,7 +78,7 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			}
 			return m.scrollPreview(-3)
 		}
-		if m.mode == modeLive || m.mode == modeAssistant || (h.kind != hitCard && h.kind != hitColumn) {
+		if m.mode == modeLive || m.mode == modeAssistant || (h.kind != hitCard && h.kind != hitColumn) || len(m.tasksForColumn(h.col)) == 0 {
 			return m, nil
 		}
 		m.col = h.col
@@ -97,18 +97,42 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		m.sel, m.assist.sel = selection{}, selection{}
 		switch h.kind {
 		case hitCard:
+			prev, prevCol := m.boardCurrent(), m.col
 			m.mode = modeBoard
 			m.col = h.col
 			m.selected[m.columns()[h.col].ID] = h.task.ID
-			if m.isDoubleClick(h.task.ID) {
-				m.drag = dragState{}
-				return m.updateBoard(tea.KeyMsg{Type: tea.KeyEnter})
+			id := h.task.ID
+			collapse := false
+			clickFor := id
+			switch {
+			case msg.Ctrl:
+				m.toggleMark(id)
+				if !m.marked[id] {
+					return m, nil
+				}
+				clickFor = ""
+			case msg.Shift:
+				m.markRange(l, prevCol, prev, h.col, id)
+				clickFor = ""
+			default:
+				if m.isDoubleClick(id) {
+					m.drag = dragState{}
+					return m.updateBoard(tea.KeyMsg{Type: tea.KeyEnter})
+				}
+				collapse = m.marked[id]
+				if !collapse {
+					m.clearMarks()
+				}
 			}
-			m.drag = dragState{kind: dragPending, task: h.task.ID, fromCol: h.col,
-				startX: msg.X, startY: msg.Y, x: msg.X, y: msg.Y, clickAt: time.Now(), clickFor: h.task.ID}
+			m.drag = dragState{kind: dragPending, task: id, collapse: collapse,
+				startX: msg.X, startY: msg.Y, x: msg.X, y: msg.Y, clickAt: time.Now(), clickFor: clickFor}
+		case hitMergeChip:
+			return m.updateBoard(keyPress(mergeKey))
 		case hitColumn:
 			m.mode = modeBoard
-			m.col = h.col
+			if len(m.tasksForColumn(h.col)) > 0 {
+				m.col = h.col
+			}
 		case hitQuick:
 			m.mode = modeQuick
 			if h.task == nil {
@@ -174,17 +198,20 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		d := m.drag
 		m.drag = dragState{clickAt: d.clickAt, clickFor: d.clickFor}
 		switch d.kind {
+		case dragPending:
+			if d.collapse {
+				m.clearMarks()
+			}
 		case dragCard:
 			m.drag = dragState{}
-			h := l.hitTest(m, d.x, d.y)
-			t := m.task(d.task)
-			if t == nil || (h.kind != hitCard && h.kind != hitColumn && h.kind != hitColumnEdge) || h.col == d.fromCol {
+			col := m.dropColumn(l, d)
+			if col < 0 {
 				return m, nil
 			}
-			target := m.columns()[h.col]
-			m.col = h.col
-			m.selected[target.ID] = t.ID
-			cmd := m.moveCmd(t, target)
+			target := m.columns()[col]
+			m.col = col
+			m.selected[target.ID] = d.task
+			cmd := m.moveCards(m.dragTasksFor(d.task), target)
 			return m, cmd
 		case dragColumn, dragPreview, dragLane, dragAssistant:
 			m.savePrefs()
@@ -292,16 +319,28 @@ func edgeScroll(p selPane, y int) int {
 	return 0
 }
 
-// dropTarget is the column a dragged card would land in, or -1.
-func (m Model) dropTarget(l layout) int {
+// isDragged is whether card id is being carried by the drag in progress.
+func (m Model) isDragged(id string) bool {
 	if m.drag.kind != dragCard {
+		return false
+	}
+	return id == m.drag.task || m.marked[m.drag.task] && m.marked[id]
+}
+
+// dropTarget is the column a dragged card would land in, or -1.
+func (m Model) dropTarget(l layout) int { return m.dropColumn(l, m.drag) }
+
+// dropColumn is dropTarget for the drag d: the column under the drag, or -1
+// when it isn't over a column or every carried card is already there.
+func (m Model) dropColumn(l layout, d dragState) int {
+	if d.kind != dragCard {
 		return -1
 	}
-	h := l.hitTest(m, m.drag.x, m.drag.y)
+	h := l.hitTest(m, d.x, d.y)
 	if h.kind != hitCard && h.kind != hitColumn && h.kind != hitColumnEdge {
 		return -1
 	}
-	if h.col == m.drag.fromCol {
+	if !m.anyOutside(m.carried(d.task), m.columns()[h.col].ID) {
 		return -1
 	}
 	return h.col

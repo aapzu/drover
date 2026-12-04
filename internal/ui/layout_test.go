@@ -16,6 +16,7 @@ import (
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/engine"
 	"github.com/aapzu/drover/internal/store"
+	"github.com/aapzu/drover/internal/tmux"
 )
 
 func testModel(width, height, columns int, tasksPerColumn int) Model {
@@ -573,6 +574,48 @@ func TestFilterModeKeepsCardsNavigable(t *testing.T) {
 	}
 }
 
+func TestCardLinksPRsInItsTitle(t *testing.T) {
+	m := testModel(120, 40, 1, 0)
+	m.snap.RepoURL = "https://github.com/acme/app"
+	other := "https://github.com/acme/infra/pull/7"
+	link := func(url, text string) string { return ansi.SetHyperlink(url) + text + ansi.ResetHyperlink() }
+	for _, tc := range []struct {
+		title string
+		pr    *store.PR
+		want  []string
+	}{
+		{"Review PR 21 ADR", nil, []string{link(m.snap.RepoURL+"/pull/21", "21")}},
+		{"Rebase pr #21 and PR-22", nil, []string{link(m.snap.RepoURL+"/pull/21", "#21"), link(m.snap.RepoURL+"/pull/22", "22")}},
+		{"Review PR 7", &store.PR{Number: 7, URL: other}, []string{link(other, "7")}},
+		{"Ship it by APR 21, see #21", nil, nil},
+	} {
+		card := &store.Task{ID: "t", Number: 3, Title: tc.title, ColumnID: "c0"}
+		plain := m.renderCard(card, 60, false, false, 0)
+		card.PR = tc.pr
+		for _, density := range []density{densityNormal, densityCompact} {
+			m.prefs.Density = density
+			got := m.renderCard(card, 60, true, false, 0)
+			for _, want := range tc.want {
+				if !strings.Contains(got, want) {
+					t.Errorf("%q, density %v: missing %q in:\n%q", tc.title, density, want, got)
+				}
+			}
+			if links := strings.Count(strings.SplitN(got, "\n", 3)[1], "\x1b]8;;h"); links != len(tc.want) {
+				t.Errorf("%q, density %v: %d title links, want %d:\n%q", tc.title, density, links, len(tc.want), got)
+			}
+		}
+		m.prefs.Density = densityNormal
+		if tc.pr == nil && ansi.Strip(m.renderCard(card, 60, false, false, 0)) != ansi.Strip(plain) {
+			t.Errorf("%q: the links change the visible card", tc.title)
+		}
+	}
+	m.snap.RepoURL = ""
+	card := &store.Task{ID: "t", Number: 3, Title: "Review PR 21", ColumnID: "c0"}
+	if got := m.renderCard(card, 60, false, false, 0); strings.Contains(got, "\x1b]8") {
+		t.Errorf("card links a PR without a repo URL:\n%q", got)
+	}
+}
+
 func TestCardLinksItsPR(t *testing.T) {
 	m := testModel(120, 40, 1, 0)
 	url := "https://github.com/acme/app/pull/21"
@@ -673,4 +716,60 @@ func TestColumnsThatDoNotFitStayWithinTheBoard(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLiveViewShowsTheAgentCursorOnlyWhileLive(t *testing.T) {
+	forceColor(t)
+	m := testModel(120, 40, 1, 1)
+	id := m.snap.Tasks[0].ID
+	m.snap.Live = map[string]string{id: "sess"}
+	frame := func(cur tmux.Cursor) {
+		next, _ := m.Update(previewMsg{taskID: id, content: "❯ hi\n", cursor: cur, at: time.Now().Add(time.Second)})
+		m = next.(Model)
+	}
+	painted := selStyle.Render("h")
+
+	frame(tmux.Cursor{X: 2, Line: 0, Visible: true})
+	m.mode = modeLive
+	if !strings.Contains(m.renderPreview(m.layout().previewH), painted) {
+		t.Error("live view has no cursor on the 'h'")
+	}
+	m.mode = modeBoard
+	if strings.Contains(m.renderPreview(m.layout().previewH), painted) {
+		t.Error("the board preview shows a cursor")
+	}
+	frame(tmux.Cursor{X: 2, Line: 0})
+	m.mode = modeLive
+	if strings.Contains(m.renderPreview(m.layout().previewH), painted) {
+		t.Error("a hidden cursor is painted")
+	}
+
+	// Each of these must render exactly as it does with the cursor hidden.
+	unpainted := func(what string) {
+		t.Helper()
+		with := m.renderPreview(m.layout().previewH)
+		m.previewCursor = tmux.Cursor{}
+		if without := m.renderPreview(m.layout().previewH); with != without {
+			t.Errorf("%s: the cursor changed the preview:\n%s\nwant\n%s", what, with, without)
+		}
+	}
+
+	frame(tmux.Cursor{X: 2, Line: 0, Visible: true})
+	m.snap.Live = nil
+	unpainted("a card without a running agent")
+
+	m.snap.Live = map[string]string{id: "sess"}
+	frame(tmux.Cursor{X: 2, Line: 0, Visible: true})
+	m.snap.Tasks[0].Sessions = map[string]*store.Session{store.MainSession: {Status: store.StatusExternal, PID: 4242, LastReply: "hello"}}
+	unpainted("an external session's note")
+
+	m.snap.Tasks[0].Sessions = nil
+	var lines []string
+	for i := range 100 {
+		lines = append(lines, fmt.Sprintf("l%02d", i))
+	}
+	next, _ := m.Update(previewMsg{taskID: id, content: strings.Join(lines, "\n"), history: 200, cursor: tmux.Cursor{X: 0, Line: 99, Visible: true}, at: time.Now().Add(2 * time.Second)})
+	m = next.(Model)
+	m.previewScroll = 50
+	unpainted("a cursor scrolled out of the window")
 }

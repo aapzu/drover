@@ -289,30 +289,31 @@ func (e *Engine) TrackerReady() bool {
 }
 
 // IssueList lists your open issues in the board's tracker that are not on the
-// board.
-func (e *Engine) IssueList(ctx context.Context) ([]Issue, error) {
+// board, and how many more are already there.
+func (e *Engine) IssueList(ctx context.Context) ([]Issue, int, error) {
 	var issues []Issue
 	if e.Tracker() == config.TrackerGitHub {
 		found, err := gh.Issues(e.Root)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		for _, i := range found {
 			issues = append(issues, fromGitHub(i))
 		}
 	} else {
 		if e.linear == nil {
-			return nil, errNoLinear
+			return nil, 0, errNoLinear
 		}
 		found, err := e.linear.MyIssues(ctx)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		for _, i := range found {
 			issues = append(issues, fromLinear(i))
 		}
 	}
-	return e.withoutImported(issues), nil
+	fresh := e.withoutImported(issues)
+	return fresh, len(issues) - len(fresh), nil
 }
 
 // IssueByRef fetches one issue of the board's tracker by key, number or URL.
