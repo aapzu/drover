@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.31.1](https://github.com/aapzu/drover/compare/v0.31.0...v0.31.1) - 2026-12-04
+
+- The live view shows the agent's cursor
+
 ## [0.31.0](https://github.com/aapzu/drover/compare/v0.30.0...v0.31.0) - 2026-12-04
 
 - Shift+click now selects the block of cards between the selected card and the clicked one, across columns
