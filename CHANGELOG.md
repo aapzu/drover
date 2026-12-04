@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.31.0](https://github.com/aapzu/drover/compare/v0.30.0...v0.31.0) - 2026-12-04
+
+- Shift+click now selects the block of cards between the selected card and the clicked one, across columns
+
 ## [0.30.0](https://github.com/aapzu/drover/compare/v0.29.0...v0.30.0) - 2026-12-03
 
 - Merge a card's PR with `Y`, or turn auto merge on or off; the footer shows which, and cards show `⇢ auto-merge` while it is on
