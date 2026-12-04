@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.31.5](https://github.com/aapzu/drover/compare/v0.31.4...v0.31.5) - 2026-12-04
+
+- Stop mouse-scroll reports leaking into agent input ([#216](https://github.com/aapzu/drover/pull/216))
+
 ## [0.31.4](https://github.com/aapzu/drover/compare/v0.31.3...v0.31.4) - 2026-12-04
 
 - Find already-existing polls from the agent's transcript ([#215](https://github.com/aapzu/drover/pull/215))
