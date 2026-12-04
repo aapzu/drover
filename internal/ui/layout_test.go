@@ -701,4 +701,10 @@ func TestLiveViewShowsTheAgentCursorOnlyWhileLive(t *testing.T) {
 	if strings.Contains(m.renderPreview(m.layout().previewH), painted) {
 		t.Error("a hidden cursor is painted")
 	}
+
+	frame(tmux.Cursor{X: 2, Line: 0, Visible: true})
+	m.previewFor = "other"
+	if strings.Contains(m.renderPreview(m.layout().previewH), painted) {
+		t.Error("the cursor of another card's capture is painted")
+	}
 }
