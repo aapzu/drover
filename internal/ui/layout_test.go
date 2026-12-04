@@ -16,6 +16,7 @@ import (
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/engine"
 	"github.com/aapzu/drover/internal/store"
+	"github.com/aapzu/drover/internal/tmux"
 )
 
 func testModel(width, height, columns int, tasksPerColumn int) Model {
@@ -715,4 +716,60 @@ func TestColumnsThatDoNotFitStayWithinTheBoard(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLiveViewShowsTheAgentCursorOnlyWhileLive(t *testing.T) {
+	forceColor(t)
+	m := testModel(120, 40, 1, 1)
+	id := m.snap.Tasks[0].ID
+	m.snap.Live = map[string]string{id: "sess"}
+	frame := func(cur tmux.Cursor) {
+		next, _ := m.Update(previewMsg{taskID: id, content: "❯ hi\n", cursor: cur, at: time.Now().Add(time.Second)})
+		m = next.(Model)
+	}
+	painted := selStyle.Render("h")
+
+	frame(tmux.Cursor{X: 2, Line: 0, Visible: true})
+	m.mode = modeLive
+	if !strings.Contains(m.renderPreview(m.layout().previewH), painted) {
+		t.Error("live view has no cursor on the 'h'")
+	}
+	m.mode = modeBoard
+	if strings.Contains(m.renderPreview(m.layout().previewH), painted) {
+		t.Error("the board preview shows a cursor")
+	}
+	frame(tmux.Cursor{X: 2, Line: 0})
+	m.mode = modeLive
+	if strings.Contains(m.renderPreview(m.layout().previewH), painted) {
+		t.Error("a hidden cursor is painted")
+	}
+
+	// Each of these must render exactly as it does with the cursor hidden.
+	unpainted := func(what string) {
+		t.Helper()
+		with := m.renderPreview(m.layout().previewH)
+		m.previewCursor = tmux.Cursor{}
+		if without := m.renderPreview(m.layout().previewH); with != without {
+			t.Errorf("%s: the cursor changed the preview:\n%s\nwant\n%s", what, with, without)
+		}
+	}
+
+	frame(tmux.Cursor{X: 2, Line: 0, Visible: true})
+	m.snap.Live = nil
+	unpainted("a card without a running agent")
+
+	m.snap.Live = map[string]string{id: "sess"}
+	frame(tmux.Cursor{X: 2, Line: 0, Visible: true})
+	m.snap.Tasks[0].Sessions = map[string]*store.Session{store.MainSession: {Status: store.StatusExternal, PID: 4242, LastReply: "hello"}}
+	unpainted("an external session's note")
+
+	m.snap.Tasks[0].Sessions = nil
+	var lines []string
+	for i := range 100 {
+		lines = append(lines, fmt.Sprintf("l%02d", i))
+	}
+	next, _ := m.Update(previewMsg{taskID: id, content: strings.Join(lines, "\n"), history: 200, cursor: tmux.Cursor{X: 0, Line: 99, Visible: true}, at: time.Now().Add(2 * time.Second)})
+	m = next.(Model)
+	m.previewScroll = 50
+	unpainted("a cursor scrolled out of the window")
 }
