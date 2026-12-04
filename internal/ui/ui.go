@@ -5,6 +5,7 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"slices"
 	"sort"
@@ -15,6 +16,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/term"
 
 	"github.com/aapzu/drover/internal/assistant"
 	"github.com/aapzu/drover/internal/config"
@@ -1196,7 +1198,7 @@ func (m *Model) attach(id string) (tea.Cmd, bool) {
 	}
 	m.attached = id
 	m.syncFocus()
-	return tea.ExecProcess(tmux.AttachCommand(name, m.filter), func(err error) tea.Msg {
+	return execProcess(tmux.AttachCommand(name, m.filter), func(err error) tea.Msg {
 		tmux.Detached(name)
 		return attachDoneMsg{id: id, agent: true, paneGone: !tmux.Has(name), err: err}
 	}), true
@@ -1218,7 +1220,20 @@ func (m *Model) confirmTakeOver(id string, number, pid int) {
 
 // attachExternal opens an agent that runs outside the board.
 func attachExternal(cmd *exec.Cmd) tea.Cmd {
-	return tea.ExecProcess(cmd, func(err error) tea.Msg { return attachDoneMsg{err: err} })
+	return execProcess(cmd, func(err error) tea.Msg { return attachDoneMsg{err: err} })
+}
+
+// execProcess runs cmd on the terminal. Bubble Tea would otherwise hand the
+// child the mouse-safe input reader, which is a pipe for the child, not the tty.
+func execProcess(cmd *exec.Cmd, fn tea.ExecCallback) tea.Cmd {
+	useTerminalStdin(cmd, os.Stdin)
+	return tea.ExecProcess(cmd, fn)
+}
+
+func useTerminalStdin(cmd *exec.Cmd, in *os.File) {
+	if cmd.Stdin == nil && term.IsTerminal(in.Fd()) {
+		cmd.Stdin = in
+	}
 }
 
 // moveTo shows the card in the target column straight away while the engine
@@ -1555,7 +1570,7 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			id := t.ID
-			return m, tea.ExecProcess(tmux.AttachCommand(name, m.filter), func(err error) tea.Msg {
+			return m, execProcess(tmux.AttachCommand(name, m.filter), func(err error) tea.Msg {
 				tmux.Detached(name)
 				return attachDoneMsg{id: id, err: err}
 			})

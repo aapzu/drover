@@ -92,6 +92,8 @@ Release notes are generated from the files in `changelog.d/`; see its README.
 
 - Agents that were already polling are found from their conversation, even if they set up their runs before drover noticed them
 
+- Fixed stray `<65;…M` text appearing in an agent's input while scrolling
+
 ## [0.22.0](https://github.com/aapzu/drover/compare/v0.21.1...v0.22.0) - 2026-11-27
 
 - Cards pick up a PR that is already open on their branch, so you can search for it by number
