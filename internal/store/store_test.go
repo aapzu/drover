@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -91,6 +92,7 @@ func TestSaveThenLoadRoundTrips(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	want := &State{NextNumber: 3, Tasks: []*Task{{
 		ID: "a", Number: 2, Title: "one", ColumnID: "todo",
+		PR:       &PR{Number: 7, Branch: "feature", Base: "parent-feature"},
 		Sessions: map[string]*Session{MainSession: {Key: MainSession, Status: StatusRunning}},
 	}}}
 	if err := want.Save("/x/repo"); err != nil {
@@ -323,5 +325,15 @@ func TestPRIsReview(t *testing.T) {
 		if got := tc.pr.IsReview(); got != tc.want {
 			t.Errorf("%+v IsReview = %v, want %v", tc.pr, got, tc.want)
 		}
+	}
+}
+
+func TestPRWithoutABaseLoads(t *testing.T) {
+	var pr PR
+	if err := json.Unmarshal([]byte(`{"url":"u","number":7,"branch":"feature","state":"OPEN"}`), &pr); err != nil {
+		t.Fatal(err)
+	}
+	if pr.Base != "" || pr.Branch != "feature" {
+		t.Errorf("pr = %+v", pr)
 	}
 }

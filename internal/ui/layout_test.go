@@ -574,6 +574,48 @@ func TestFilterModeKeepsCardsNavigable(t *testing.T) {
 	}
 }
 
+func TestCardLinksPRsInItsTitle(t *testing.T) {
+	m := testModel(120, 40, 1, 0)
+	m.snap.RepoURL = "https://github.com/acme/app"
+	other := "https://github.com/acme/infra/pull/7"
+	link := func(url, text string) string { return ansi.SetHyperlink(url) + text + ansi.ResetHyperlink() }
+	for _, tc := range []struct {
+		title string
+		pr    *store.PR
+		want  []string
+	}{
+		{"Review PR 21 ADR", nil, []string{link(m.snap.RepoURL+"/pull/21", "21")}},
+		{"Rebase pr #21 and PR-22", nil, []string{link(m.snap.RepoURL+"/pull/21", "#21"), link(m.snap.RepoURL+"/pull/22", "22")}},
+		{"Review PR 7", &store.PR{Number: 7, URL: other}, []string{link(other, "7")}},
+		{"Ship it by APR 21, see #21", nil, nil},
+	} {
+		card := &store.Task{ID: "t", Number: 3, Title: tc.title, ColumnID: "c0"}
+		plain := m.renderCard(card, 60, false, false, 0)
+		card.PR = tc.pr
+		for _, density := range []density{densityNormal, densityCompact} {
+			m.prefs.Density = density
+			got := m.renderCard(card, 60, true, false, 0)
+			for _, want := range tc.want {
+				if !strings.Contains(got, want) {
+					t.Errorf("%q, density %v: missing %q in:\n%q", tc.title, density, want, got)
+				}
+			}
+			if links := strings.Count(strings.SplitN(got, "\n", 3)[1], "\x1b]8;;h"); links != len(tc.want) {
+				t.Errorf("%q, density %v: %d title links, want %d:\n%q", tc.title, density, links, len(tc.want), got)
+			}
+		}
+		m.prefs.Density = densityNormal
+		if tc.pr == nil && ansi.Strip(m.renderCard(card, 60, false, false, 0)) != ansi.Strip(plain) {
+			t.Errorf("%q: the links change the visible card", tc.title)
+		}
+	}
+	m.snap.RepoURL = ""
+	card := &store.Task{ID: "t", Number: 3, Title: "Review PR 21", ColumnID: "c0"}
+	if got := m.renderCard(card, 60, false, false, 0); strings.Contains(got, "\x1b]8") {
+		t.Errorf("card links a PR without a repo URL:\n%q", got)
+	}
+}
+
 func TestCardLinksItsPR(t *testing.T) {
 	m := testModel(120, 40, 1, 0)
 	url := "https://github.com/acme/app/pull/21"

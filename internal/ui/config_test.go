@@ -75,7 +75,6 @@ func TestConfigToggleSavesToTheGlobalConfig(t *testing.T) {
 	}{
 		{"Auto-name cards", "autoName", func(b *config.Board) bool { return b.AutoName }, true},
 		{"Split PRs into cards", "splitByPR", func(b *config.Board) bool { return b.SplitByPR }, true},
-		{"Disable mouse in agents", "disableMouse", func(b *config.Board) bool { return b.DisableMouse }, false},
 		{"Disable update check", "disableUpdateCheck", func(b *config.Board) bool { return b.DisableUpdateCheck }, false},
 	}
 	for _, tt := range tests {
@@ -269,7 +268,7 @@ func TestConfigOptionsMatchTheBoard(t *testing.T) {
 	board := config.Default()
 	board.DefaultBaseBranch, board.DefaultPermissionMode, board.DefaultModel = "main", "auto", "opus"
 	board.WorktreesDir, board.ArchiveDoneAfter, board.InitScript = "wt", "7d", "setup"
-	board.MaxConcurrent, board.IdleTimeoutMinutes, board.LinkUntracked, board.DisableMouse = 4, 5, true, true
+	board.MaxConcurrent, board.IdleTimeoutMinutes, board.LinkUntracked = 4, 5, true
 	board.IssueTracker = config.TrackerGitHub
 	board.QuickWorkdir = config.QuickRoot
 	board.DisableUpdateCheck = true
@@ -689,8 +688,8 @@ func TestConfigSearchEscClearsBeforeClosing(t *testing.T) {
 
 func TestConfigSearchMatchesTheJSONKey(t *testing.T) {
 	m := configModel(t, newRoot(t))
-	m = typeInConfigSearch(t, m, "disableMouse")
-	if got := visibleConfigNames(m); len(got) != 1 || got[0] != "Disable mouse in agents" {
+	m = typeInConfigSearch(t, m, "disableUpdateCheck")
+	if got := visibleConfigNames(m); len(got) != 1 || got[0] != "Disable update check" {
 		t.Errorf("visible=%v", got)
 	}
 }

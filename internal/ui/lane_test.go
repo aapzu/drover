@@ -121,13 +121,13 @@ func TestNavigationWalksIntoTheLaneAndSkipsItWhenHidden(t *testing.T) {
 		t.Errorf("l from the last main column went to %d, want the lane's first", m.col)
 	}
 	m, _ = update(m, key("h"))
-	if m.col != 1 {
-		t.Errorf("h from the lane's first column went to %d, want 1", m.col)
+	if m.col != 0 {
+		t.Errorf("h from the lane's first column went to %d, want 0 (column 1 is empty)", m.col)
 	}
 
 	m.prefs.ReviewLane = ptr(false)
 	m, _ = update(m, key("l"))
-	if m.col != 1 {
+	if m.col != 0 {
 		t.Errorf("l into a hidden lane went to %d", m.col)
 	}
 }
@@ -401,8 +401,8 @@ func TestNavigationStaysInTheReviewLaneWhileMainIsHidden(t *testing.T) {
 		t.Errorf("h from the lane's first column went to %d", m.col)
 	}
 	m, _ = update(m, key("l"))
-	if m.col != 3 {
-		t.Errorf("l went to %d, want 3", m.col)
+	if m.col != 2 {
+		t.Errorf("l went to %d, want 2 (column 3 is empty)", m.col)
 	}
 }
 
@@ -535,5 +535,51 @@ func TestStartingAReviewShowsAHiddenLane(t *testing.T) {
 	m, _ = update(m, sessionStartedMsg{task: card, snap: snap})
 	if !m.reviewLaneShown() || m.col != 3 {
 		t.Errorf("lane shown = %v, col = %d; want the lane shown with its card selected", m.reviewLaneShown(), m.col)
+	}
+}
+
+func TestBracketKeysResizeTheReviewLane(t *testing.T) {
+	m := laneModel(t)
+	height := func(m Model) int { return m.layout().laneH }
+	start := height(m)
+	lo, hi := laneBounds(m.layout().boardH)
+
+	next, _ := update(m, key("]"))
+	if got := height(next); got != start+2 || next.prefs.ReviewLaneHeight != start+2 {
+		t.Errorf("]: review lane %d (pref %d), want %d", got, next.prefs.ReviewLaneHeight, start+2)
+	}
+	if got := loadPrefs(m.eng.Root).ReviewLaneHeight; got != start+2 {
+		t.Errorf("]: saved height %d, want %d", got, start+2)
+	}
+	next, _ = update(m, key("["))
+	if got := height(next); got != start-2 {
+		t.Errorf("[: review lane %d, want %d", got, start-2)
+	}
+
+	m.prefs.ReviewLaneHeight = hi
+	if next, _ = update(m, key("]")); next.prefs.ReviewLaneHeight != hi {
+		t.Errorf("] at the top: %d, want %d", next.prefs.ReviewLaneHeight, hi)
+	}
+	m.prefs.ReviewLaneHeight = lo
+	if next, _ = update(m, key("[")); next.prefs.ReviewLaneHeight != lo {
+		t.Errorf("[ at the bottom: %d, want %d", next.prefs.ReviewLaneHeight, lo)
+	}
+}
+
+func TestBracketKeysNeedAReviewLane(t *testing.T) {
+	m := testModel(120, 40, 4, 0)
+	m.eng = &engine.Engine{Root: t.TempDir()}
+	next, _ := update(m, key("]"))
+	if next.prefs.ReviewLaneHeight != 0 || next.flash != noReviewLane {
+		t.Errorf("] without a review lane: pref %d, flash %q", next.prefs.ReviewLaneHeight, next.flash)
+	}
+}
+
+func TestBracketKeysExplainWhenTheReviewLaneIsHidden(t *testing.T) {
+	m := laneModel(t)
+	m.snap.Tasks = m.snap.Tasks[:1]
+	next, _ := update(m, key("]"))
+	if next.prefs.ReviewLaneHeight != 0 || next.flash != oneLaneShown {
+		t.Errorf("] with the lane hidden: pref %d, flash %q", next.prefs.ReviewLaneHeight, next.flash)
 	}
 }

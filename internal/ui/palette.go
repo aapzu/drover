@@ -15,6 +15,8 @@ import (
 
 const paletteKey = "ctrl+k"
 
+const mergeKey = "Y"
+
 // paletteCommand is a board key the command palette can press for you.
 type paletteCommand struct{ name, key string }
 
@@ -28,6 +30,7 @@ var paletteCommands = []paletteCommand{
 	{"Suspend the agent", "S"},
 	{"Open a shell in the card's worktree", "c"},
 	{"Update the worktree from its base branch", "u"},
+	{"Merge the card's PR, or turn auto merge on or off", mergeKey},
 	{"Edit title and prompt", "e"},
 	{"Rename card, suggesting a title", "E"},
 	{"Delete task", "x"},
@@ -61,6 +64,8 @@ var paletteCommands = []paletteCommand{
 	{"Shorter preview", "-"},
 	{"Wider column", ">"},
 	{"Narrower column", "<"},
+	{"Taller review lane", "]"},
+	{"Shorter review lane", "["},
 	{"Cycle card size", "z"},
 	{"Reset layout", "0"},
 	{"Toggle mouse", "M"},

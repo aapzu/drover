@@ -100,10 +100,11 @@ jobs:
             git fetch origin main "refs/tags/$TAG:refs/tags/$TAG"
             git checkout -B main origin/main
             scripts/changelog.sh "$TAG"
-            if [ -z "$(git status --porcelain CHANGELOG.md)" ]; then
+            if [ -z "$(git status --porcelain CHANGELOG.md changelog.d)" ]; then
               exit 0
             fi
-            git commit -m "Update changelog for $TAG [skip ci]" CHANGELOG.md
+            git add -A CHANGELOG.md changelog.d
+            git commit -m "Update changelog for $TAG [skip ci]"
             git push origin main && exit 0
           done
           echo "::error::Could not push the changelog for $TAG."
