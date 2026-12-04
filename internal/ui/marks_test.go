@@ -3,6 +3,7 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -64,7 +65,77 @@ func TestShiftClickMarksTheCardsBetween(t *testing.T) {
 	wantMarked(t, m, "c0-t0", "c0-t1", "c0-t2")
 
 	m = clickCard(m, colX1, cardY(m, 1), false, true)
-	wantMarked(t, m, "c0-t0", "c0-t1", "c0-t2", "c1-t1")
+	wantMarked(t, m, "c0-t0", "c0-t1", "c0-t2", "c1-t1", "c1-t2")
+}
+
+func dropTasks(m *Model, ids ...string) {
+	m.snap.Tasks = slices.DeleteFunc(m.snap.Tasks, func(t *store.Task) bool { return slices.Contains(ids, t.ID) })
+}
+
+func TestShiftClickMarksTheBlockBackwards(t *testing.T) {
+	m := tallMouseModel(t)
+	m = click(m, colX1, cardY(m, 2))
+	m = clickCard(m, colX0, cardY(m, 0), false, true)
+	wantMarked(t, m, "c0-t0", "c0-t1", "c0-t2", "c1-t0", "c1-t1", "c1-t2")
+}
+
+func TestShiftClickMarksEveryColumnBetween(t *testing.T) {
+	m := tallMouseModel(t)
+	m = click(m, colX0, cardY(m, 1))
+	m = clickCard(m, colX2, cardY(m, 2), false, true)
+	wantMarked(t, m, "c0-t1", "c0-t2", "c1-t1", "c1-t2", "c2-t1", "c2-t2")
+}
+
+func TestShiftClickAcrossColumnsStopsAtAShorterColumn(t *testing.T) {
+	m := tallMouseModel(t)
+	dropTasks(&m, "c1-t2", "c1-t3")
+	m = click(m, colX0, cardY(m, 0))
+	m = clickCard(m, colX2, cardY(m, 2), false, true)
+	wantMarked(t, m, "c0-t0", "c0-t1", "c0-t2", "c1-t0", "c1-t1", "c2-t0", "c2-t1", "c2-t2")
+}
+
+func TestShiftClickAcrossColumnsSkipsAColumnTooShortForTheRows(t *testing.T) {
+	m := tallMouseModel(t)
+	dropTasks(&m, "c1-t2", "c1-t3")
+	m = click(m, colX0, cardY(m, 2))
+	m = clickCard(m, colX2, cardY(m, 2), false, true)
+	wantMarked(t, m, "c0-t2", "c2-t2")
+}
+
+func TestShiftClickAcrossColumnsUsesTheRowsOnScreen(t *testing.T) {
+	m := tallMouseModel(t)
+	for range 3 {
+		m, _ = update(m, key("j"))
+	}
+	if first := m.layout().firstShown(0); first != 1 {
+		t.Fatalf("cursor column scrolled by %d, want 1", first)
+	}
+	m = clickCard(m, colX1, cardY(m, 0), false, true)
+	wantMarked(t, m, "c0-t1", "c0-t2", "c0-t3", "c1-t0", "c1-t1", "c1-t2")
+}
+
+func TestShiftClickFromAnotherLaneMarksOnlyTheClickedCard(t *testing.T) {
+	m := laneModel(t)
+	m.snap.Tasks = []*store.Task{
+		{ID: "m0", Number: 1, Title: "m0", ColumnID: "c0"},
+		{ID: "m1", Number: 2, Title: "m1", ColumnID: "c1"},
+		{ID: "r0", Number: 3, Title: "r0", ColumnID: "c2"},
+		{ID: "r1", Number: 4, Title: "r1", ColumnID: "c3"},
+	}
+	m.markRange(m.layout(), 0, m.task("m0"), 3, "r1")
+	wantMarked(t, m, "r1")
+
+	m.clearMarks()
+	m.markRange(m.layout(), 2, m.task("r0"), 3, "r1")
+	wantMarked(t, m, "r0", "r1")
+}
+
+func TestShiftClickAcrossColumnsFromAHiddenCardMarksOnlyTheClickedOne(t *testing.T) {
+	m := tallMouseModel(t)
+	m = click(m, colX0, cardY(m, 0))
+	m.filter = "#6"
+	m = clickCard(m, colX1, cardY(m, 0), false, true)
+	wantMarked(t, m, "c1-t1")
 }
 
 func TestShiftClickAddsToCtrlClickedCards(t *testing.T) {

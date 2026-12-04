@@ -39,6 +39,16 @@ type layout struct {
 	rows               [][]colBox
 }
 
+// firstShown is the position of the first card the board draws in column col.
+func (l layout) firstShown(col int) int {
+	for _, c := range l.cols {
+		if c.index == col {
+			return c.first
+		}
+	}
+	return 0
+}
+
 func (m Model) bodyHeight() int { return max(0, m.height-headerHeight-footerHeight) }
 
 func (m Model) layout() layout {

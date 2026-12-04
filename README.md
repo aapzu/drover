@@ -70,7 +70,7 @@ Then bring in the Claude Code work you already have:
 Press `?` for every shortcut, or `ctrl+k` to search cards (enter opens one full screen) or run a command.
 
 With the mouse on (`M` toggles it), drag a card onto another column to move it, ctrl+click
-cards (or shift+click for the range from the selected card in the same column) and drag any of them to move
+cards (or shift+click for the block of cards from the selected card to the clicked one, across columns) and drag any of them to move
 them all, double-click a card to attach, drag a column's right edge, the preview's top border or the review lane's
 divider to resize, click the preview to type into the agent, click the assistant
 panel to type into it, and click a row of the quick tasks panel to select it

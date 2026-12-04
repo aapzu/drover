@@ -39,22 +39,39 @@ func (m *Model) clearMarks() { m.marked = nil }
 
 func (m *Model) toggleMark(id string) { m.setMarked(id, !m.marked[id]) }
 
-// markRange marks the cards shown in column col from prev to id, or just id
-// when prev is not in that column.
-func (m *Model) markRange(col int, prev *store.Task, id string) {
-	cards := m.tasksForColumn(col)
-	from := -1
-	if prev != nil {
-		from = slices.IndexFunc(cards, func(t *store.Task) bool { return t.ID == prev.ID })
+// markRange marks the block of cards shown between prev in column fromCol and
+// id in column toCol: every column of their lane from one to the other, in the
+// rows on screen from prev's to id's. l is the layout the click was made on,
+// since only the cursor's column scrolls. It marks just id when prev is not
+// shown in fromCol or sits in another lane.
+func (m *Model) markRange(l layout, fromCol int, prev *store.Task, toCol int, id string) {
+	var lane []int
+	for _, row := range m.lanes() {
+		if slices.Contains(row, toCol) {
+			lane = row
+		}
 	}
-	to := slices.IndexFunc(cards, func(t *store.Task) bool { return t.ID == id })
+	from := -1
+	if prev != nil && slices.Contains(lane, fromCol) {
+		from = slices.IndexFunc(m.tasksForColumn(fromCol), func(t *store.Task) bool { return t.ID == prev.ID })
+	}
+	to := slices.IndexFunc(m.tasksForColumn(toCol), func(t *store.Task) bool { return t.ID == id })
 	if from < 0 || to < 0 {
 		m.setMarked(id, true)
 		return
 	}
+	from, to = from-l.firstShown(fromCol), to-l.firstShown(toCol)
+	top, bottom := min(from, to), max(from, to)
 	m.editMarks(func(set map[string]bool) {
-		for _, t := range cards[min(from, to) : max(from, to)+1] {
-			set[t.ID] = true
+		for _, col := range lane {
+			if col < min(fromCol, toCol) || col > max(fromCol, toCol) {
+				continue
+			}
+			cards := m.tasksForColumn(col)
+			first := l.firstShown(col)
+			for _, t := range cards[min(top+first, len(cards)):min(bottom+first+1, len(cards))] {
+				set[t.ID] = true
+			}
 		}
 	})
 }
