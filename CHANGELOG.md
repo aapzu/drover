@@ -76,6 +76,8 @@ Release notes are generated from the files in `changelog.d/`; see its README.
 
 - Worktrees branch from the project's checked-out branch when it has no `main` or `master`, instead of failing and interrupting the agent after you approve a plan
 
+- The update check now always finds the newest release, even when several shipped since your version
+
 ## [0.22.0](https://github.com/aapzu/drover/compare/v0.21.1...v0.22.0) - 2026-11-27
 
 - Cards pick up a PR that is already open on their branch, so you can search for it by number
