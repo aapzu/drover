@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.31.2](https://github.com/aapzu/drover/compare/v0.31.1...v0.31.2) - 2026-12-04
+
+- Make the update check find the newest release ([#213](https://github.com/aapzu/drover/pull/213))
+
 ## [0.31.1](https://github.com/aapzu/drover/compare/v0.31.0...v0.31.1) - 2026-12-04
 
 - The live view shows the agent's cursor
