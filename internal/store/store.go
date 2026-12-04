@@ -107,6 +107,8 @@ type Session struct {
 	Background         []string  `json:"background,omitempty"`
 	BackgroundScanPath string    `json:"backgroundScanPath,omitempty"`
 	BackgroundScan     int64     `json:"backgroundScan,omitempty"`
+	ScheduleScanPath   string    `json:"scheduleScanPath,omitempty"`
+	ScheduleScan       int64     `json:"scheduleScan,omitempty"`
 	Pending            []Pending `json:"pending,omitempty"`
 	LastReply          string    `json:"lastReply,omitempty"`
 	Summary            string    `json:"summary,omitempty"`
@@ -127,6 +129,9 @@ type Session struct {
 	UpdatedAt      time.Time    `json:"updatedAt"`
 
 	Schedules []Schedule `json:"schedules,omitempty"`
+	// SpawnedAt is when drover last started the agent's process, which ends the
+	// session crons of the one before.
+	SpawnedAt time.Time `json:"spawnedAt,omitzero"`
 }
 
 // HasBackground reports whether the session's background tasks are still running.

@@ -347,7 +347,8 @@ reloaded while the board runs.
 
 An agent that sets up its own runs, with `/loop`, `ScheduleWakeup` or
 `CronCreate`, is polling. The board reads those calls from the agent's hooks and
-shows the wait instead of plain idle:
+its conversation, so it also finds runs that were set up before drover noticed
+the agent, and shows the wait instead of plain idle:
 
 - The card shows `⏲ in 4m12s`, the time to the agent's next run, and `+N` when
   it has more runs scheduled. The header counts polling agents apart from idle

@@ -45,6 +45,28 @@ func (s *Session) ApplySchedule(c claude.ScheduleCall) {
 	})
 }
 
+// ApplyScanned records a schedule tool call read from the transcript and
+// reports whether it changed the schedules. It leaves out a call the session
+// already knows, which hooks reported and may have moved on, a one-shot whose
+// run is long past, and a cron that died with an earlier Claude process, which
+// is one made before SpawnedAt or, for a session that has none, a day ago.
+func (s *Session) ApplyScanned(c claude.ScheduleCall, now time.Time) bool {
+	if !c.Delete {
+		started := s.SpawnedAt
+		if started.IsZero() {
+			started = now.Add(-24 * time.Hour)
+		}
+		known := slices.ContainsFunc(s.Schedules, func(sc Schedule) bool { return sc.ID == c.ID })
+		spent := !c.Recurring && c.NextAt.Before(now.Add(-overdueGrace))
+		dead := !c.Wakeup && !c.Durable && c.At.Before(started)
+		if known || spent || dead {
+			return false
+		}
+	}
+	s.ApplySchedule(c)
+	return true
+}
+
 // RunSchedules records that the agent was prompted with prompt. Claude Code
 // emits nothing when a scheduled run starts, so the prompt is the only sign:
 // it runs the schedules that carry it and are due, which also counts you typing

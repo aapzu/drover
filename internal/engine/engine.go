@@ -76,6 +76,7 @@ type Engine struct {
 	alerted            map[string]time.Time
 	idleStopping       sync.Map
 	backgroundScanning sync.Map
+	scheduleScanning   sync.Map
 }
 
 // Executable is the path of the running drover binary, symlinks resolved.
@@ -1757,6 +1758,7 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch claude.La
 	name := s.Tmux
 	s.Cwd = worktree
 	s.ClearSchedules()
+	s.SpawnedAt = time.Now()
 	env := map[string]string{
 		"DROVER_TASK_ID":     t.ID,
 		"DROVER_TASK_NUMBER": fmt.Sprint(t.Number),
