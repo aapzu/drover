@@ -940,7 +940,7 @@ var helpKeys = [][2]string{
 var helpMouse = [][2]string{
 	{"drag a card", "move it to another column"},
 	{"ctrl+click", "select cards to drag together"},
-	{"shift+click", "select a range of cards"},
+	{"shift+click", "select the block of cards up to it"},
 	{"double-click", "attach"},
 	{"drag column edge", "resize the column"},
 	{"drag preview top", "resize the preview"},

@@ -97,7 +97,7 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		m.sel, m.assist.sel = selection{}, selection{}
 		switch h.kind {
 		case hitCard:
-			prev := m.boardCurrent()
+			prev, prevCol := m.boardCurrent(), m.col
 			m.mode = modeBoard
 			m.col = h.col
 			m.selected[m.columns()[h.col].ID] = h.task.ID
@@ -112,7 +112,7 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 				}
 				clickFor = ""
 			case msg.Shift:
-				m.markRange(h.col, prev, id)
+				m.markRange(l, prevCol, prev, h.col, id)
 				clickFor = ""
 			default:
 				if m.isDoubleClick(id) {
