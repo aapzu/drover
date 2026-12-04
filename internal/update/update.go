@@ -76,9 +76,7 @@ func (c *Client) get(ctx context.Context, url string) (*http.Response, error) {
 	return resp, nil
 }
 
-// Latest returns the tag of the highest released version. It lists the
-// releases rather than asking for GitHub's "latest" one, which follows creation
-// time and can lag behind or point at a lower version.
+// Latest returns the tag of the highest released version.
 func (c *Client) Latest(ctx context.Context) (string, error) {
 	resp, err := c.get(ctx, c.api()+"/releases?per_page=100")
 	if err != nil {
@@ -91,17 +89,15 @@ func (c *Client) Latest(ctx context.Context) (string, error) {
 		Prerelease bool   `json:"prerelease"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&releases); err != nil {
-		return "", err
+		return "", fmt.Errorf("reading the release list: %w", err)
 	}
 	var best string
-	var bestVersion [3]int
 	for _, rel := range releases {
-		v, ok := parse(rel.Tag)
-		if !ok || rel.Draft || rel.Prerelease {
+		if rel.Draft || rel.Prerelease || !Releasable(rel.Tag) {
 			continue
 		}
-		if best == "" || compare(v, bestVersion) > 0 {
-			best, bestVersion = rel.Tag, v
+		if best == "" || Newer(best, rel.Tag) {
+			best = rel.Tag
 		}
 	}
 	if best == "" {
@@ -119,7 +115,11 @@ func parse(v string) ([3]int, bool) {
 	}
 	var out [3]int
 	for i := range out {
-		out[i], _ = strconv.Atoi(m[i+1])
+		n, err := strconv.Atoi(m[i+1])
+		if err != nil {
+			return [3]int{}, false
+		}
+		out[i] = n
 	}
 	return out, true
 }
@@ -135,19 +135,12 @@ func Newer(current, latest string) bool {
 	if !ok {
 		return false
 	}
-	return compare(l, c) > 0
-}
-
-func compare(a, b [3]int) int {
-	for i := range a {
-		if a[i] != b[i] {
-			if a[i] > b[i] {
-				return 1
-			}
-			return -1
+	for i := range c {
+		if l[i] != c[i] {
+			return l[i] > c[i]
 		}
 	}
-	return 0
+	return false
 }
 
 // Releasable reports whether version is a tagged release that updates apply to.

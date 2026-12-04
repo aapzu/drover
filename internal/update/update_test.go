@@ -257,6 +257,7 @@ func TestLatestPicksTheHighestVersion(t *testing.T) {
 		{"out of order", `[{"tag_name":"v1.2.3"},{"tag_name":"v1.10.0"},{"tag_name":"v1.9.9"}]`, "v1.10.0", ""},
 		{"skips drafts and prereleases", `[{"tag_name":"v2.0.0","draft":true},{"tag_name":"v1.5.0","prerelease":true},{"tag_name":"v1.2.3"}]`, "v1.2.3", ""},
 		{"skips non-release tags", `[{"tag_name":"nightly"},{"tag_name":"v1.2.3"},{"tag_name":"v3.0.0-rc1"}]`, "v1.2.3", ""},
+		{"skips overflowing versions", `[{"tag_name":"v99999999999999999999.0.0"},{"tag_name":"v1.2.3"}]`, "v1.2.3", ""},
 		{"empty", `[]`, "", "no releases found"},
 		{"nothing usable", `[{"tag_name":"nightly"}]`, "", "no releases found"},
 	} {
