@@ -53,6 +53,7 @@ type previewMsg struct {
 	taskID, content string
 	history         int
 	mouse           bool
+	cursor          tmux.Cursor
 	complete        bool
 	at              time.Time
 }
@@ -132,6 +133,7 @@ type Model struct {
 	previewScroll              int
 	previewHistory             int
 	previewMouse               bool
+	previewCursor              tmux.Cursor
 	previewLines               int
 	previewComplete            bool
 	previewBusy, previewWanted bool
@@ -703,7 +705,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.previewScroll = clamp(m.previewScroll, 0, msg.history)
 		m.previewFor, m.previewTxt, m.previewAt, m.previewHistory = msg.taskID, msg.content, msg.at, msg.history
-		m.previewMouse = msg.mouse
+		m.previewMouse, m.previewCursor = msg.mouse, msg.cursor
 		m.previewLines, m.previewComplete = len(captureLines(msg.content)), msg.complete
 		return m, again
 	case liveTickMsg:
@@ -964,8 +966,8 @@ func (m Model) capturePreview() tea.Cmd {
 					return tmux.CaptureSized(name, w, h, scrollback)
 				}
 			}
-			if out, history, mouse, _, err := capture(name, scrollback); err == nil {
-				msg.content, msg.history, msg.mouse = out, history, mouse
+			if out, history, mouse, cur, err := capture(name, scrollback); err == nil {
+				msg.content, msg.history, msg.mouse, msg.cursor = out, history, mouse, cur
 				msg.complete = scrollback >= history
 			}
 		}

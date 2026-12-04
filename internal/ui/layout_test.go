@@ -16,6 +16,7 @@ import (
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/engine"
 	"github.com/aapzu/drover/internal/store"
+	"github.com/aapzu/drover/internal/tmux"
 )
 
 func testModel(width, height, columns int, tasksPerColumn int) Model {
@@ -672,5 +673,32 @@ func TestColumnsThatDoNotFitStayWithinTheBoard(t *testing.T) {
 				t.Errorf("board is %d wide, only %d fit", w, l.boardW)
 			}
 		})
+	}
+}
+
+func TestLiveViewShowsTheAgentCursorOnlyWhileLive(t *testing.T) {
+	forceColor(t)
+	m := testModel(120, 40, 1, 1)
+	id := m.snap.Tasks[0].ID
+	m.snap.Live = map[string]string{id: "sess"}
+	frame := func(cur tmux.Cursor) {
+		next, _ := m.Update(previewMsg{taskID: id, content: "❯ hi\n", cursor: cur, at: time.Now().Add(time.Second)})
+		m = next.(Model)
+	}
+	painted := selStyle.Render("h")
+
+	frame(tmux.Cursor{X: 2, Line: 0, Visible: true})
+	m.mode = modeLive
+	if !strings.Contains(m.renderPreview(m.layout().previewH), painted) {
+		t.Error("live view has no cursor on the 'h'")
+	}
+	m.mode = modeBoard
+	if strings.Contains(m.renderPreview(m.layout().previewH), painted) {
+		t.Error("the board preview shows a cursor")
+	}
+	frame(tmux.Cursor{X: 2, Line: 0})
+	m.mode = modeLive
+	if strings.Contains(m.renderPreview(m.layout().previewH), painted) {
+		t.Error("a hidden cursor is painted")
 	}
 }

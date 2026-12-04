@@ -649,6 +649,9 @@ func (m Model) renderPreview(height int) string {
 	if t != nil {
 		title = fmt.Sprintf(" #%d %s ", t.Number, taskTitle(t))
 		txt, scroll := m.previewText(height - 2)
+		if m.mode == modeLive && m.showsCapture(t) {
+			txt = paintCursor(txt, m.previewCursor)
+		}
 		body = selPane{txt: txt, scroll: scroll, sel: m.sel}.body(height - 2)
 		if m.showsCapture(t) {
 			if m.previewScroll > 0 {
