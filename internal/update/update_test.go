@@ -76,9 +76,9 @@ func serve(t *testing.T, r *release) *Client {
 		r.checksum = fmt.Sprintf("%x", sum)
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/releases/latest", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("/api/releases", func(w http.ResponseWriter, _ *http.Request) {
 		r.latest.Add(1)
-		fmt.Fprintf(w, `{"tag_name":%q}`, r.tag)
+		fmt.Fprintf(w, `[{"tag_name":%q}]`, r.tag)
 	})
 	mux.HandleFunc("/dl/"+r.tag+"/"+r.asset(), func(w http.ResponseWriter, _ *http.Request) { w.Write(r.archive) })
 	mux.HandleFunc("/dl/"+r.tag+"/checksums.txt", func(w http.ResponseWriter, _ *http.Request) {
@@ -247,5 +247,34 @@ func TestLatestIgnoresAndLeavesTheDailyCache(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(cachePath()); !bytes.Equal(got, fresh) {
 		t.Errorf("Latest rewrote the cache: %s", got)
+	}
+}
+
+func TestLatestPicksTheHighestVersion(t *testing.T) {
+	for _, c := range []struct {
+		name, body, want, wantErr string
+	}{
+		{"out of order", `[{"tag_name":"v1.2.3"},{"tag_name":"v1.10.0"},{"tag_name":"v1.9.9"}]`, "v1.10.0", ""},
+		{"skips drafts and prereleases", `[{"tag_name":"v2.0.0","draft":true},{"tag_name":"v1.5.0","prerelease":true},{"tag_name":"v1.2.3"}]`, "v1.2.3", ""},
+		{"skips non-release tags", `[{"tag_name":"nightly"},{"tag_name":"v1.2.3"},{"tag_name":"v3.0.0-rc1"}]`, "v1.2.3", ""},
+		{"empty", `[]`, "", "no releases found"},
+		{"nothing usable", `[{"tag_name":"nightly"}]`, "", "no releases found"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprint(w, c.body)
+			}))
+			defer srv.Close()
+			tag, err := (&Client{HTTP: srv.Client(), API: srv.URL}).Latest(context.Background())
+			if c.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+					t.Fatalf("err = %v, want %q", err, c.wantErr)
+				}
+				return
+			}
+			if err != nil || tag != c.want {
+				t.Fatalf("Latest = %q, %v, want %q", tag, err, c.want)
+			}
+		})
 	}
 }

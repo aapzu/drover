@@ -13,7 +13,7 @@ import (
 func fakeLatest(t *testing.T, tag string) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintf(w, `{"tag_name":%q}`, tag)
+		fmt.Fprintf(w, `[{"tag_name":%q}]`, tag)
 	}))
 	t.Cleanup(srv.Close)
 	old, oldVersion := updateClient, version

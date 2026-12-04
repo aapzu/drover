@@ -76,23 +76,38 @@ func (c *Client) get(ctx context.Context, url string) (*http.Response, error) {
 	return resp, nil
 }
 
-// Latest returns the tag of the newest release.
+// Latest returns the tag of the highest released version. It lists the
+// releases rather than asking for GitHub's "latest" one, which follows creation
+// time and can lag behind or point at a lower version.
 func (c *Client) Latest(ctx context.Context) (string, error) {
-	resp, err := c.get(ctx, c.api()+"/releases/latest")
+	resp, err := c.get(ctx, c.api()+"/releases?per_page=100")
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
-	var rel struct {
-		Tag string `json:"tag_name"`
+	var releases []struct {
+		Tag        string `json:"tag_name"`
+		Draft      bool   `json:"draft"`
+		Prerelease bool   `json:"prerelease"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&rel); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&releases); err != nil {
 		return "", err
 	}
-	if _, ok := parse(rel.Tag); !ok {
-		return "", fmt.Errorf("unexpected release tag %q", rel.Tag)
+	var best string
+	var bestVersion [3]int
+	for _, rel := range releases {
+		v, ok := parse(rel.Tag)
+		if !ok || rel.Draft || rel.Prerelease {
+			continue
+		}
+		if best == "" || compare(v, bestVersion) > 0 {
+			best, bestVersion = rel.Tag, v
+		}
 	}
-	return rel.Tag, nil
+	if best == "" {
+		return "", errors.New("no releases found")
+	}
+	return best, nil
 }
 
 var versionRE = regexp.MustCompile(`^v(\d+)\.(\d+)\.(\d+)$`)
@@ -120,12 +135,19 @@ func Newer(current, latest string) bool {
 	if !ok {
 		return false
 	}
-	for i := range c {
-		if l[i] != c[i] {
-			return l[i] > c[i]
+	return compare(l, c) > 0
+}
+
+func compare(a, b [3]int) int {
+	for i := range a {
+		if a[i] != b[i] {
+			if a[i] > b[i] {
+				return 1
+			}
+			return -1
 		}
 	}
-	return false
+	return 0
 }
 
 // Releasable reports whether version is a tagged release that updates apply to.
