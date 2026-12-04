@@ -726,3 +726,34 @@ func TestPollingAgentsAreNotEvictedForASlot(t *testing.T) {
 		t.Errorf("freeSlot suspended %q, want only the agent that doesn't poll", victim)
 	}
 }
+
+func TestScheduleScansFindSchedulesHooksMissed(t *testing.T) {
+	dir := t.TempDir()
+	transcript := filepath.Join(dir, "sid.jsonl")
+	next := time.Now().Add(time.Hour).UnixMilli()
+	os.WriteFile(transcript, []byte(
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"u1","name":"CronCreate","input":{"cron":"*/3 * * * *","prompt":"poll"}}]}}`+"\n"+
+			fmt.Sprintf(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"u1","content":"ok"}]},"toolUseResult":{"id":"c1","recurring":true,"nextFireAt":%d}}`, next)+"\n"), 0o644)
+	s := &store.Session{Status: store.StatusRunning, AgentSessionID: "sid", TranscriptPath: transcript}
+	idle := &store.Session{Status: store.StatusSuspended, AgentSessionID: "sid", TranscriptPath: transcript}
+	e := bareEngine(t)
+	e.state.Tasks = []*store.Task{{ID: "a", Sessions: map[string]*store.Session{store.MainSession: s, "2": idle}}}
+
+	scans := e.scheduleScans()
+	if len(scans) != 1 {
+		t.Fatalf("%d scans, want one for the running session", len(scans))
+	}
+	scans[0]()
+	if !s.Polling() || s.Schedules[0].ID != "c1" || s.ScheduleScanPath != transcript || s.ScheduleScan == 0 {
+		t.Fatalf("after the scan: %+v, scanned %q to %d", s.Schedules, s.ScheduleScanPath, s.ScheduleScan)
+	}
+	if idle.Polling() {
+		t.Errorf("a session that isn't running got schedules: %+v", idle.Schedules)
+	}
+
+	s.Schedules[0].Runs = 4
+	e.scheduleScans()[0]()
+	if len(s.Schedules) != 1 || s.Schedules[0].Runs != 4 {
+		t.Errorf("a second scan changed the schedules: %+v", s.Schedules)
+	}
+}

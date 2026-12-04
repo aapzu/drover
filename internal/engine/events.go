@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -96,6 +97,7 @@ func (e *Engine) Tick() {
 		followUps = append(followUps, e.idleTimeouts()...)
 		followUps = append(followUps, e.checkInterrupted()...)
 		followUps = append(followUps, e.backgroundScans()...)
+		followUps = append(followUps, e.scheduleScans()...)
 		followUps = append(followUps, e.dequeue()...)
 		if time.Since(e.lastPoll) > 1500*time.Millisecond {
 			e.lastPoll = time.Now()
@@ -325,6 +327,60 @@ func (e *Engine) backgroundScans() []func() {
 						s.BackgroundScanPath, s.BackgroundScan = path, next
 					}
 				})
+			})
+		}
+	}
+	return out
+}
+
+// scheduleScans returns follow-ups that read the schedule calls running
+// sessions made, which finds those hooks didn't report, like a cron set up
+// before drover was watching.
+func (e *Engine) scheduleScans() []func() {
+	var out []func()
+	for _, t := range e.state.Tasks {
+		for key, s := range t.Sessions {
+			if s.Status != store.StatusRunning {
+				continue
+			}
+			path := e.transcriptOf(t, s)
+			if path == "" {
+				continue
+			}
+			if _, scanning := e.scheduleScanning.LoadOrStore(s, true); scanning {
+				continue
+			}
+			taskID, offset := t.ID, s.ScheduleScan
+			if s.ScheduleScanPath != path {
+				offset = 0
+			}
+			out = append(out, func() {
+				defer e.scheduleScanning.Delete(s)
+				if info, err := os.Stat(path); err != nil || info.Size() == offset {
+					return
+				}
+				calls, next, err := claude.TranscriptSchedules(path, offset)
+				if err != nil || (len(calls) == 0 && next == offset) {
+					return
+				}
+				e.mu.Lock()
+				defer e.mu.Unlock()
+				task := e.find(taskID)
+				if task == nil || task.Sessions[key] != s || e.transcriptOf(task, s) != path {
+					return
+				}
+				changed := false
+				for _, c := range calls {
+					changed = s.ApplyScanned(c, time.Now()) || changed
+				}
+				s.ScheduleScanPath, s.ScheduleScan = path, next
+				// The offset follows a busy agent's transcript, so only a change
+				// to the schedules is worth a save.
+				if changed {
+					if err := e.state.Save(e.Root); err != nil {
+						e.notify("save failed: %v", err)
+					}
+				}
 			})
 		}
 	}

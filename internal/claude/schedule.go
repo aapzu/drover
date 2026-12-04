@@ -1,7 +1,9 @@
 package claude
 
 import (
+	"bytes"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/robfig/cron/v3"
@@ -19,7 +21,11 @@ type ScheduleCall struct {
 	Prompt    string
 	Reason    string
 	Recurring bool
-	NextAt    time.Time
+	// Durable crons survive their Claude process. At is when a call read from
+	// a transcript was made.
+	Durable bool
+	At      time.Time
+	NextAt  time.Time
 }
 
 // ScheduleCall decodes a PostToolUse event of a schedule tool. It reports false
@@ -56,6 +62,7 @@ func (e Event) ScheduleCall(now time.Time) (ScheduleCall, bool) {
 		var res struct {
 			ID         string  `json:"id"`
 			Recurring  bool    `json:"recurring"`
+			Durable    bool    `json:"durable"`
 			NextFireAt float64 `json:"nextFireAt"`
 		}
 		if json.Unmarshal(e.ToolInput, &in) != nil || json.Unmarshal(e.ToolResponse, &res) != nil || res.ID == "" {
@@ -65,7 +72,7 @@ func (e Event) ScheduleCall(now time.Time) (ScheduleCall, bool) {
 		if next.IsZero() {
 			next = NextRun(in.Cron, now)
 		}
-		return ScheduleCall{ID: res.ID, Cron: in.Cron, Prompt: in.Prompt, Recurring: res.Recurring, NextAt: next}, true
+		return ScheduleCall{ID: res.ID, Cron: in.Cron, Prompt: in.Prompt, Recurring: res.Recurring, Durable: res.Durable, NextAt: next}, true
 	case "CronDelete":
 		var in struct {
 			ID string `json:"id"`
@@ -104,4 +111,94 @@ func NextRun(expr string, t time.Time) time.Time {
 		return next
 	}
 	return t.Add(unknownRun)
+}
+
+var scheduleTools = [][]byte{[]byte("ScheduleWakeup"), []byte("CronCreate"), []byte("CronDelete")}
+
+// pendingSchedule is a schedule tool call whose result isn't read yet.
+type pendingSchedule struct {
+	name  string
+	input json.RawMessage
+	start int64
+}
+
+// TranscriptSchedules returns the schedule calls the transcript records after
+// offset, in order, and the new offset. It finds the schedules of an agent
+// whose hooks drover didn't see. The offset stops at a call whose result isn't
+// written yet, so that the next read finds it.
+func TranscriptSchedules(path string, offset int64) ([]ScheduleCall, int64, error) {
+	var calls []ScheduleCall
+	pending := map[string]pendingSchedule{}
+	userSince := false
+	pos := offset
+	end, err := readLines(path, offset, func(line []byte) {
+		start := pos
+		pos += int64(len(line))
+		if len(pending) == 0 && !slices.ContainsFunc(scheduleTools, func(name []byte) bool { return bytes.Contains(line, name) }) {
+			return
+		}
+		var entry struct {
+			Type      string    `json:"type"`
+			Timestamp time.Time `json:"timestamp"`
+			Message   struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+			ToolUseResult json.RawMessage `json:"toolUseResult"`
+		}
+		if json.Unmarshal(line, &entry) != nil {
+			return
+		}
+		var blocks []struct {
+			Type      string          `json:"type"`
+			ID        string          `json:"id"`
+			Name      string          `json:"name"`
+			Input     json.RawMessage `json:"input"`
+			ToolUseID string          `json:"tool_use_id"`
+			Content   json.RawMessage `json:"content"`
+			IsError   bool            `json:"is_error"`
+		}
+		json.Unmarshal(entry.Message.Content, &blocks)
+		switch entry.Type {
+		case "assistant":
+			// A result follows its call before the model speaks again.
+			if userSince {
+				clear(pending)
+			}
+			userSince = false
+			for _, b := range blocks {
+				if b.Type == "tool_use" && b.ID != "" && slices.ContainsFunc(scheduleTools, func(name []byte) bool { return string(name) == b.Name }) {
+					pending[b.ID] = pendingSchedule{name: b.Name, input: b.Input, start: start}
+				}
+			}
+		case "user":
+			userSince = true
+			for _, b := range blocks {
+				p, ok := pending[b.ToolUseID]
+				if b.Type != "tool_result" || !ok {
+					continue
+				}
+				delete(pending, b.ToolUseID)
+				if b.IsError {
+					continue
+				}
+				now := entry.Timestamp
+				if now.IsZero() {
+					now = time.Now()
+				}
+				resp := entry.ToolUseResult
+				if len(resp) == 0 {
+					resp = b.Content
+				}
+				ev := Event{Name: "PostToolUse", ToolName: p.name, ToolUseID: b.ToolUseID, ToolInput: p.input, ToolResponse: resp}
+				if c, ok := ev.ScheduleCall(now); ok {
+					c.At = now
+					calls = append(calls, c)
+				}
+			}
+		}
+	})
+	for _, p := range pending {
+		end = min(end, p.start)
+	}
+	return calls, end, err
 }
