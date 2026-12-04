@@ -4,6 +4,7 @@
 package store
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -347,6 +348,9 @@ func (s *State) Save(root string) error {
 		return err
 	}
 	file := stateFile(dir)
+	if old, err := os.ReadFile(file); err == nil && bytes.Equal(old, data) {
+		return nil
+	}
 	if err := os.WriteFile(file+".tmp", data, 0o644); err != nil {
 		return err
 	}

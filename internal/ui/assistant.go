@@ -300,9 +300,9 @@ func (m Model) updateAssistant(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if !ok {
 		return m, nil
 	}
-	m.keys.send(job)
+	sent := m.keys.send(job)
 	m.assist.scroll = 0
-	return m, afterKey(m.captureAssistantCmd())
+	return m, afterSent(sent, m.captureAssistantCmd())
 }
 
 func (m Model) wheelAssistant(msg tea.MouseMsg, l layout) (tea.Model, tea.Cmd) {
