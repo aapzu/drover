@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.31.4](https://github.com/aapzu/drover/compare/v0.31.3...v0.31.4) - 2026-12-04
+
+- Find already-existing polls from the agent's transcript ([#215](https://github.com/aapzu/drover/pull/215))
+
 ## [0.31.3](https://github.com/aapzu/drover/compare/v0.31.2...v0.31.3) - 2026-12-04
 
 - Typing in the live view echoes sooner, the preview follows the selected card straight away, and an idle board stops rewriting its state file, which helps most when running in a container
