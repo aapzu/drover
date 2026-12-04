@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.31.3](https://github.com/aapzu/drover/compare/v0.31.2...v0.31.3) - 2026-12-04
+
+- Typing in the live view echoes sooner, the preview follows the selected card straight away, and an idle board stops rewriting its state file, which helps most when running in a container
+
 ## [0.31.2](https://github.com/aapzu/drover/compare/v0.31.1...v0.31.2) - 2026-12-04
 
 - Make the update check find the newest release ([#213](https://github.com/aapzu/drover/pull/213))
