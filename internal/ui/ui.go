@@ -143,6 +143,7 @@ type Model struct {
 	previewLines               int
 	previewComplete            bool
 	previewBusy, previewWanted bool
+	previewSent                <-chan struct{}
 	sel                        selection
 	selClick                   selClick
 
@@ -645,6 +646,42 @@ func (m *Model) selectTask(t *store.Task) {
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case tea.KeyMsg:
+		return m.updateAndFollowSelection(msg)
+	case tea.MouseMsg:
+		if msg.Action != tea.MouseActionMotion {
+			return m.updateAndFollowSelection(msg)
+		}
+	}
+	return m.handle(msg)
+}
+
+// updateAndFollowSelection captures the agent of a card that a key or the
+// mouse just selected now, instead of at the next tick, which could be most
+// of a second away.
+func (m Model) updateAndFollowSelection(msg tea.Msg) (tea.Model, tea.Cmd) {
+	before := m.selectedID()
+	next, cmd := m.handle(msg)
+	nm, ok := next.(Model)
+	if !ok || nm.mode == modeLive || nm.prefs.HidePreview {
+		return next, cmd
+	}
+	if after := nm.selectedID(); after == before || after == "" {
+		return next, cmd
+	}
+	capture := nm.requestPreview(nil)
+	return nm, tea.Batch(cmd, capture)
+}
+
+func (m Model) selectedID() string {
+	if t := m.current(); t != nil {
+		return t.ID
+	}
+	return ""
+}
+
+func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.promptInput.SetWidth(min(100, m.width-8))
@@ -688,7 +725,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, m.snapshot())
 		}
 		if !m.prefs.HidePreview && m.mode != modeLive && m.frame%2 == 0 {
-			cmds = append(cmds, m.requestPreview(false))
+			cmds = append(cmds, m.requestPreview(nil))
 		}
 		if m.assistantCapturing() && m.mode != modeAssistant && m.frame%2 == 0 {
 			cmds = append(cmds, m.captureAssistantCmd())
@@ -713,7 +750,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var again tea.Cmd
 		if m.previewWanted {
 			m.previewWanted = false
-			again = m.requestPreview(false)
+			again = m.requestPreview(m.previewSent)
+			m.previewSent = nil
 		}
 		if msg.at.Before(m.previewAt) {
 			return m, again
@@ -741,7 +779,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setFlash("The agent is no longer running; back on the board.")
 			return m, nil
 		}
-		cmd := m.requestPreview(false)
+		cmd := m.requestPreview(nil)
 		return m, tea.Batch(liveTick(m.liveGen), cmd)
 	case tea.MouseMsg:
 		return m.updateMouse(msg)
@@ -1012,17 +1050,18 @@ func (m Model) capturePreview() tea.Cmd {
 }
 
 // requestPreview starts a capture unless one is running, in which case it
-// asks for another once that lands.
-func (m *Model) requestPreview(delay bool) tea.Cmd {
+// asks for another once that lands. A capture started for keys sent to the
+// agent waits for sent to close.
+func (m *Model) requestPreview(sent <-chan struct{}) tea.Cmd {
 	if m.previewBusy {
 		m.previewWanted = true
+		if sent != nil {
+			m.previewSent = sent
+		}
 		return nil
 	}
 	m.previewBusy = true
-	if delay {
-		return afterKey(m.capturePreview())
-	}
-	return m.capturePreview()
+	return afterSent(sent, m.capturePreview())
 }
 
 // scrollPreview moves the view within the last capture, and only captures
@@ -1037,7 +1076,7 @@ func (m Model) scrollPreview(lines int) (tea.Model, tea.Cmd) {
 	if scroll+h <= m.previewLines || m.previewComplete {
 		return m, nil
 	}
-	cmd := m.requestPreview(false)
+	cmd := m.requestPreview(nil)
 	return m, cmd
 }
 

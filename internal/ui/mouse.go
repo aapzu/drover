@@ -64,13 +64,13 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		if h.kind == hitPreview || h.kind == hitPreviewEdge {
 			if name, ok := m.wheelTarget(); ok {
 				x, y := l.previewCell(msg)
-				m.keys.send(wheelJob(name, msg.Button == tea.MouseButtonWheelUp, x, y))
-				cmd := m.requestPreview(true)
+				sent := m.keys.send(wheelJob(name, msg.Button == tea.MouseButtonWheelUp, x, y))
+				cmd := m.requestPreview(sent)
 				return m, cmd
 			}
 			if name, ok := m.pagerTarget(); ok {
-				m.keys.send(pageJob(name, msg.Button == tea.MouseButtonWheelUp))
-				cmd := m.requestPreview(true)
+				sent := m.keys.send(pageJob(name, msg.Button == tea.MouseButtonWheelUp))
+				cmd := m.requestPreview(sent)
 				return m, cmd
 			}
 			if msg.Button == tea.MouseButtonWheelUp {
@@ -257,11 +257,9 @@ func (m Model) forwardTarget(msg tea.MouseMsg, l layout) (mouseTarget, bool) {
 func (m Model) forwardMouse(t mouseTarget, msg tea.MouseMsg, l layout) (tea.Model, tea.Cmd) {
 	x, y := l.previewCell(msg)
 	focused := m.mode == modeLive
-	refresh := func() tea.Cmd { return m.requestPreview(true) }
 	if t.assistant {
 		x, y = l.assistantCell(msg)
 		focused = m.mode == modeAssistant
-		refresh = func() tea.Cmd { return afterKey(m.captureAssistantCmd()) }
 	}
 	switch msg.Action {
 	case tea.MouseActionPress:
@@ -275,8 +273,12 @@ func (m Model) forwardMouse(t mouseTarget, msg tea.MouseMsg, l layout) (tea.Mode
 	case tea.MouseActionRelease:
 		m.drag = dragState{}
 	}
-	m.keys.send(mouseJob(t.session, msg, x, y))
-	return m, refresh()
+	sent := m.keys.send(mouseJob(t.session, msg, x, y))
+	if t.assistant {
+		return m, afterSent(sent, m.captureAssistantCmd())
+	}
+	cmd := m.requestPreview(sent)
+	return m, cmd
 }
 
 // extendSelection moves the selection's end to the cell under the pointer,

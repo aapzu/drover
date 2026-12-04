@@ -36,12 +36,21 @@ func enabled(n config.Notifications, kind alertKind) bool {
 // SetFocused names the task you're attached to or typing into, so its agent
 // neither notifies you nor times out. An empty id clears it.
 func (e *Engine) SetFocused(id string) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.focused = ""
+	e.focusMu.Lock()
+	defer e.focusMu.Unlock()
+	e.focused = id
+}
+
+// focusedOwner is the id of the owner of the focused task, or "". Called with
+// mu held.
+func (e *Engine) focusedOwner() string {
+	e.focusMu.Lock()
+	id := e.focused
+	e.focusMu.Unlock()
 	if t := e.find(id); t != nil {
-		e.focused = e.owner(t).ID
+		return e.owner(t).ID
 	}
+	return ""
 }
 
 // alert tells you about t's agent on the board and on the desktop, at most
@@ -49,7 +58,7 @@ func (e *Engine) SetFocused(id string) {
 func (e *Engine) alert(t *store.Task, kind alertKind, body string) {
 	n := e.board.Notifications
 	owner := e.owner(t)
-	if !enabled(n, kind) || owner.ID == e.focused {
+	if !enabled(n, kind) || owner.ID == e.focusedOwner() {
 		return
 	}
 	key := fmt.Sprintf("%s/%d", owner.ID, kind)
@@ -103,9 +112,10 @@ func (e *Engine) idleTimeouts() []func() {
 		return nil
 	}
 	var out []func()
+	focused := e.focusedOwner()
 	for _, t := range e.state.Tasks {
 		s := t.Sessions[store.MainSession]
-		if t.ID == e.focused || !e.suspendable(t, s) || !idleFor(s, time.Duration(minutes)*time.Minute) {
+		if t.ID == focused || !e.suspendable(t, s) || !idleFor(s, time.Duration(minutes)*time.Minute) {
 			continue
 		}
 		if _, stopping := e.idleStopping.LoadOrStore(t.ID, true); stopping {
@@ -128,7 +138,7 @@ func (e *Engine) suspendIdle(id string, minutes int) {
 	}
 	e.mu.Lock()
 	s := owner.Sessions[store.MainSession]
-	due := owner.ID != e.focused && e.suspendable(owner, s) && idleFor(s, time.Duration(minutes)*time.Minute)
+	due := owner.ID != e.focusedOwner() && e.suspendable(owner, s) && idleFor(s, time.Duration(minutes)*time.Minute)
 	e.mu.Unlock()
 	if !due {
 		return

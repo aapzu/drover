@@ -75,6 +75,7 @@ type Engine struct {
 	stopping  context.Context
 	stop      context.CancelFunc
 
+	focusMu            sync.Mutex
 	focused            string
 	alerted            map[string]time.Time
 	idleStopping       sync.Map

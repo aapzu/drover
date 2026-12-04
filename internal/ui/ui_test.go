@@ -23,7 +23,7 @@ import (
 
 // realModel is a board backed by a real engine in a scratch directory, with a
 // card in the first column per title.
-func realModel(t *testing.T, titles ...string) Model {
+func realModel(t testing.TB, titles ...string) Model {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	eng, err := engine.New(t.TempDir())

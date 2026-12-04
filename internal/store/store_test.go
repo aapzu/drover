@@ -328,6 +328,43 @@ func TestPRIsReview(t *testing.T) {
 	}
 }
 
+func TestSaveSkipsTheWriteWhenNothingChanged(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := &State{NextNumber: 2, Tasks: []*Task{{ID: "a", Number: 1, Title: "one"}}}
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	file := stateFile(Dir("/x/repo"))
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(file, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(file); !info.ModTime().Equal(old) {
+		t.Error("an unchanged state was written again")
+	}
+
+	s.Tasks[0].Title = "two"
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := Load("/x/repo"); got.Tasks[0].Title != "two" {
+		t.Errorf("title = %q after a change", got.Tasks[0].Title)
+	}
+
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Errorf("a deleted state file was not rewritten: %v", err)
+	}
+}
+
 func TestPRWithoutABaseLoads(t *testing.T) {
 	var pr PR
 	if err := json.Unmarshal([]byte(`{"url":"u","number":7,"branch":"feature","state":"OPEN"}`), &pr); err != nil {
