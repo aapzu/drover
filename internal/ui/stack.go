@@ -24,30 +24,30 @@ type stackLink struct {
 
 // stackable is whether t is an open PR on the board that you didn't ask the
 // agent to review. A PR in a Done column isn't polled, so it may be stale.
-func (m Model) stackable(t *store.Task) bool {
-	if t.PR == nil || t.PR.State != "OPEN" || t.PR.Error != "" || t.PR.IsReview() || t.Archived || t.Hidden {
-		return false
-	}
-	col, _, ok := m.snap.Board.Column(m.columnOf(t))
-	return !ok || !col.IsDone()
+func stackable(t *store.Task, inDone bool) bool {
+	return t.PR != nil && t.PR.State == "OPEN" && t.PR.Error == "" && !t.PR.IsReview() && !t.Archived && !t.Hidden && !inDone
 }
 
-// stackLinks finds the stacks among the board's tasks: a PR whose base is
-// another open PR's head branch sits on top of it. Only cards in a stack get a
-// link. A PR from the default branch is never a parent, or it would take every
-// PR that targets that branch.
-func (m Model) stackLinks() map[string]stackLink {
+// findStackLinks computes stackLinks. A PR from the default branch is never a
+// parent, or it would take every PR that targets that branch.
+func (m Model) findStackLinks() map[string]stackLink {
 	tasks, def := m.snap.Tasks, m.snap.Board.DefaultBaseBranch
+	done := map[string]bool{}
+	for _, col := range m.snap.Board.Columns {
+		done[col.ID] = col.IsDone()
+	}
+	open := make([]bool, len(tasks))
 	byBranch := map[string]*store.Task{}
-	for _, t := range tasks {
-		if m.stackable(t) && t.PR.Branch != "" && !isDefaultBranch(t.PR.Branch, def) && byBranch[t.PR.Branch] == nil {
+	for i, t := range tasks {
+		open[i] = stackable(t, done[m.columnOf(t)])
+		if open[i] && t.PR.Branch != "" && !isDefaultBranch(t.PR.Branch, def) && byBranch[t.PR.Branch] == nil {
 			byBranch[t.PR.Branch] = t
 		}
 	}
 	parent := map[string]*store.Task{}
 	hasChild := map[string]bool{}
-	for _, t := range tasks {
-		if !m.stackable(t) || t.PR.Base == "" {
+	for i, t := range tasks {
+		if !open[i] || t.PR.Base == "" {
 			continue
 		}
 		if p := byBranch[t.PR.Base]; p != nil && p != t {
