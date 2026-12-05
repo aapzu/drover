@@ -198,3 +198,29 @@ func TestFires(t *testing.T) {
 		t.Errorf("an overdue wakeup fires at %v, want now", got)
 	}
 }
+
+func TestApplyScannedIgnoresCronsOfEarlierProcesses(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	spawned := now.Add(-time.Hour)
+	cron := func(id string, at time.Time, durable bool) claude.ScheduleCall {
+		return claude.ScheduleCall{ID: id, Cron: "*/5 * * * *", Recurring: true, Durable: durable, At: at, NextAt: now.Add(time.Minute)}
+	}
+	s := &Session{SpawnedAt: spawned}
+	s.ApplyScanned(cron("old", spawned.Add(-time.Minute), false), now)
+	s.ApplyScanned(cron("durable", spawned.Add(-time.Minute), true), now)
+	s.ApplyScanned(cron("new", spawned.Add(time.Minute), false), now)
+	var ids []string
+	for _, sc := range s.Schedules {
+		ids = append(ids, sc.ID)
+	}
+	if !slices.Equal(ids, []string{"durable", "new"}) {
+		t.Errorf("schedules = %v, want the durable cron and the one made by this process", ids)
+	}
+
+	unknown := &Session{}
+	unknown.ApplyScanned(cron("day-old", now.Add(-25*time.Hour), false), now)
+	unknown.ApplyScanned(cron("recent", now.Add(-2*time.Hour), false), now)
+	if len(unknown.Schedules) != 1 || unknown.Schedules[0].ID != "recent" {
+		t.Errorf("a session without a spawn time kept %+v", unknown.Schedules)
+	}
+}

@@ -24,6 +24,7 @@ const (
 
 	tooSmallForAssistant = "The terminal is too small for the assistant panel"
 	noReviewLane         = `No review lane: give columns "lane": "review" in your config, or W writes the default board`
+	oneLaneShown         = "Resizing needs both lanes shown: R shows the review lane, X the main one"
 )
 
 var (
@@ -274,7 +275,7 @@ func (m *Model) applyAssistantFrame(msg assistantFrameMsg) {
 
 func (m Model) updateAssistant(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
-	case liveExitKey, "esc":
+	case liveExitKey:
 		if m.assist.full {
 			cmd := m.unzoomAssistant()
 			return m, cmd
@@ -293,16 +294,16 @@ func (m Model) updateAssistant(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		cmd := m.startAssistantSession(false)
 		return m, cmd
 	default:
-		m.setFlash("The assistant isn't running. Press enter to start it, ctrl+q or esc to hide it.")
+		m.setFlash("The assistant isn't running. Press enter to start it, ctrl+q to hide it.")
 		return m, nil
 	}
 	job, ok := keyJobFor(assistant.SessionName(m.eng.Root), msg)
 	if !ok {
 		return m, nil
 	}
-	m.keys.send(job)
+	sent := m.keys.send(job)
 	m.assist.scroll = 0
-	return m, afterKey(m.captureAssistantCmd())
+	return m, afterSent(sent, m.captureAssistantCmd())
 }
 
 func (m Model) wheelAssistant(msg tea.MouseMsg, l layout) (tea.Model, tea.Cmd) {
@@ -365,9 +366,9 @@ func (m Model) renderAssistant(width, height int) string {
 	}
 	if focused {
 		style = style.BorderForeground(accent)
-		title, hint = lipgloss.NewStyle().Foreground(accent).Bold(true).Render(" ● ASSISTANT "), "· ctrl+q or esc hide "
+		title, hint = lipgloss.NewStyle().Foreground(accent).Bold(true).Render(" ● ASSISTANT "), "· ctrl+q hide "
 		if m.assist.full {
-			hint = "· ctrl+q or esc exit fullscreen "
+			hint = "· ctrl+q exit fullscreen "
 		}
 	}
 	if m.assist.scroll > 0 {

@@ -12,6 +12,7 @@ import (
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/store"
+	"github.com/aapzu/drover/internal/tmux"
 )
 
 // consume writes hook event lines for a session and applies them on e,
@@ -40,7 +41,7 @@ func TestStopHookLoopMovesToWaiting(t *testing.T) {
 	const tool = `{"hook_event_name":"PreToolUse","tool_name":"Bash"}`
 	const prompt = `{"hook_event_name":"UserPromptSubmit","prompt":"hi"}`
 	const failure = `{"hook_event_name":"StopFailure","error":"server_error"}`
-	const turnEnd = 3
+	const turnEnd = 4
 	for name, tc := range map[string]struct {
 		lines     []string
 		hookStops int
@@ -361,6 +362,119 @@ func TestTickMarksAnAgentWhoseTmuxSessionIsGoneAsExited(t *testing.T) {
 	}
 }
 
+// crashedAgent starts an agent session that prints a line and is then killed,
+// and waits until tmux has kept its dead pane.
+func crashedAgent(t *testing.T, e *Engine, name string) {
+	t.Helper()
+	if err := tmux.NewAgentSession(name, e.Root, []string{"sh", "-c", "echo worker crashed; sleep 0.3; kill -9 $$"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { tmux.Kill(name) })
+	for range 100 {
+		if _, dead := tmux.Panes(); dead[name] {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("%s never died", name)
+}
+
+func TestTickSaysHowACrashedAgentDied(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	for name, tc := range map[string]struct {
+		quietFor  time.Duration
+		launching bool
+		reaped    bool
+	}{
+		"quiet for a while":    {time.Minute, false, true},
+		"just updated":         {0, false, false},
+		"still being launched": {time.Minute, true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := bareEngine(t)
+			tmuxName := "repo-52-crashed"
+			crashedAgent(t, e, tmuxName)
+			card := &store.Task{ID: "t1", Number: 52, Title: "Crashing agent " + name, ColumnID: e.board.FirstColumn().ID, Sessions: map[string]*store.Session{
+				store.MainSession: {Key: store.MainSession, Status: store.StatusRunning, Started: true, Tmux: tmuxName, UpdatedAt: time.Now().Add(-tc.quietFor)},
+			}}
+			e.state.Tasks = []*store.Task{card}
+			if tc.launching {
+				e.launching.Store(tmuxName, true)
+			}
+
+			e.Tick()
+			e.work.Wait()
+
+			s := card.Sessions[store.MainSession]
+			if exited := s.Status == store.StatusExited; exited != tc.reaped {
+				t.Errorf("status = %s", s.Status)
+			}
+			if _, kept := tmux.Died(tmuxName); kept == tc.reaped {
+				t.Errorf("dead session kept = %v", kept)
+			}
+			if !tc.reaped {
+				if len(card.Log) != 0 {
+					t.Errorf("log = %v", card.Log)
+				}
+				return
+			}
+			if !hasLog(card, "Agent exited: killed by SIGKILL, last output: worker crashed") {
+				t.Errorf("log = %v", card.Log)
+			}
+			if got := desktopNotified("#52 " + card.Title + ":"); len(got) != 1 || !strings.Contains(got[0], "agent exited: killed by SIGKILL") {
+				t.Errorf("notifications = %q", got)
+			}
+		})
+	}
+}
+
+func TestTickRemovesDeadSessionsOfCardsThatAreNotRunning(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	e := bareEngine(t)
+	crashedAgent(t, e, "repo-53-orphan")
+	card := &store.Task{ID: "t1", Number: 53, ColumnID: e.board.FirstColumn().ID, Sessions: map[string]*store.Session{
+		store.MainSession: {Key: store.MainSession, Status: store.StatusExited, Tmux: "repo-53-orphan"},
+	}}
+	e.state.Tasks = []*store.Task{card}
+
+	e.Tick()
+	e.work.Wait()
+
+	if _, kept := tmux.Died("repo-53-orphan"); kept {
+		t.Error("the dead session was kept")
+	}
+	if len(card.Log) != 0 {
+		t.Errorf("log = %v", card.Log)
+	}
+}
+
+func TestReconcileSaysHowACrashedAgentDiedAndRemovesItsSession(t *testing.T) {
+	e := bareEngine(t)
+	crashedAgent(t, e, "repo-54-crashed")
+	crashed := &store.Session{Status: store.StatusRunning, Tmux: "repo-54-crashed"}
+	live := "repo-55-live"
+	if err := tmux.NewAgentSession(live, e.Root, []string{"cat"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { tmux.Kill(live) })
+	running := &store.Session{Status: store.StatusRunning, Tmux: live}
+	card := &store.Task{ID: "a", Sessions: map[string]*store.Session{store.MainSession: crashed}}
+	other := &store.Task{ID: "b", Sessions: map[string]*store.Session{store.MainSession: running}}
+	e.state.Tasks = []*store.Task{card, other}
+
+	e.reconcile()
+
+	if crashed.Status != store.StatusExited || running.Status != store.StatusRunning {
+		t.Errorf("crashed %s, running %s", crashed.Status, running.Status)
+	}
+	if !hasLog(card, "Agent exited: killed by SIGKILL, last output: worker crashed") || len(other.Log) != 0 {
+		t.Errorf("logs = %v, %v", card.Log, other.Log)
+	}
+	if _, kept := tmux.Died("repo-54-crashed"); kept || !tmux.Has(live) {
+		t.Errorf("dead session kept = %v, live session running = %v", kept, tmux.Has(live))
+	}
+}
+
 func TestReconcileMarksVanishedAgentsExitedSoTheyCanResume(t *testing.T) {
 	e := bareEngine(t)
 	running := &store.Session{Status: store.StatusRunning, Activity: store.ActivityThinking, Tmux: "repo-1-gone"}
@@ -500,6 +614,19 @@ func TestStopPendingGuards(t *testing.T) {
 	}
 }
 
+func TestStopPendingWaitsForBackgroundTasks(t *testing.T) {
+	s := &store.Session{Status: store.StatusRunning, StopPending: true, Background: []string{"bg1"}}
+	task := &store.Task{ID: "t1", ColumnID: "c", Sessions: map[string]*store.Session{store.MainSession: s}}
+	e := &Engine{Root: t.TempDir(), state: &store.State{Tasks: []*store.Task{task}}, board: &config.Board{Columns: []config.Column{{ID: "c"}}}}
+	if e.stopPending("t1", store.MainSession) || !s.StopPending || s.Status != store.StatusRunning {
+		t.Fatalf("stopped with a background task running: stopPending=%v status=%s", s.StopPending, s.Status)
+	}
+	s.Background = nil
+	if !e.stopPending("t1", store.MainSession) || s.Status != store.StatusSuspended {
+		t.Errorf("not stopped once the background task finished: status=%s", s.Status)
+	}
+}
+
 func TestScheduleToolsFillTheSessionsSchedules(t *testing.T) {
 	s := &store.Session{}
 	consumeLines(t, s,
@@ -597,5 +724,36 @@ func TestPollingAgentsAreNotEvictedForASlot(t *testing.T) {
 	polling, _ := pollingPair(e)
 	if victim := e.freeSlot(&store.Task{ID: "new"}); victim != "plain" || polling.Status != store.StatusRunning {
 		t.Errorf("freeSlot suspended %q, want only the agent that doesn't poll", victim)
+	}
+}
+
+func TestScheduleScansFindSchedulesHooksMissed(t *testing.T) {
+	dir := t.TempDir()
+	transcript := filepath.Join(dir, "sid.jsonl")
+	next := time.Now().Add(time.Hour).UnixMilli()
+	os.WriteFile(transcript, []byte(
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"u1","name":"CronCreate","input":{"cron":"*/3 * * * *","prompt":"poll"}}]}}`+"\n"+
+			fmt.Sprintf(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"u1","content":"ok"}]},"toolUseResult":{"id":"c1","recurring":true,"nextFireAt":%d}}`, next)+"\n"), 0o644)
+	s := &store.Session{Status: store.StatusRunning, AgentSessionID: "sid", TranscriptPath: transcript}
+	idle := &store.Session{Status: store.StatusSuspended, AgentSessionID: "sid", TranscriptPath: transcript}
+	e := bareEngine(t)
+	e.state.Tasks = []*store.Task{{ID: "a", Sessions: map[string]*store.Session{store.MainSession: s, "2": idle}}}
+
+	scans := e.scheduleScans()
+	if len(scans) != 1 {
+		t.Fatalf("%d scans, want one for the running session", len(scans))
+	}
+	scans[0]()
+	if !s.Polling() || s.Schedules[0].ID != "c1" || s.ScheduleScanPath != transcript || s.ScheduleScan == 0 {
+		t.Fatalf("after the scan: %+v, scanned %q to %d", s.Schedules, s.ScheduleScanPath, s.ScheduleScan)
+	}
+	if idle.Polling() {
+		t.Errorf("a session that isn't running got schedules: %+v", idle.Schedules)
+	}
+
+	s.Schedules[0].Runs = 4
+	e.scheduleScans()[0]()
+	if len(s.Schedules) != 1 || s.Schedules[0].Runs != 4 {
+		t.Errorf("a second scan changed the schedules: %+v", s.Schedules)
 	}
 }

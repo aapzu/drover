@@ -53,6 +53,7 @@ func TestLiveModeSendsNamedKeys(t *testing.T) {
 		msg tea.KeyMsg
 		key string
 	}{
+		{tea.KeyMsg{Type: tea.KeyEsc}, "Escape"},
 		{tea.KeyMsg{Type: tea.KeyEnter}, "Enter"},
 		{tea.KeyMsg{Type: tea.KeyCtrlC}, "C-c"},
 	} {
@@ -104,19 +105,6 @@ func TestCtrlQLeavesLiveModeAndDiscardsAnUntouchedCard(t *testing.T) {
 	empty, cmd = update(empty, tea.KeyMsg{Type: tea.KeyCtrlQ})
 	if empty.mode != modeBoard || cmd != nil {
 		t.Errorf("no card: mode %v cmd nil %v", empty.mode, cmd == nil)
-	}
-}
-
-func TestEscLeavesLiveModeLikeCtrlQ(t *testing.T) {
-	m := liveCard(t, "")
-	m.mode = modeLive
-	m.keys = &keySender{jobs: make(chan keyJob, 4)}
-	m, cmd := update(m, tea.KeyMsg{Type: tea.KeyEsc})
-	if m.mode != modeBoard || cmd == nil || m.busy[m.current().ID].label != "discarding" {
-		t.Errorf("mode %v cmd nil %v busy %v", m.mode, cmd == nil, m.busy)
-	}
-	if _, ok := sentJob(m); ok {
-		t.Error("esc was sent to the agent")
 	}
 }
 
@@ -185,13 +173,62 @@ func TestStartLiveBeginsAGenerationAndCapturesRightAway(t *testing.T) {
 	}
 }
 
-func TestAfterKeyPassesTheCaptureThrough(t *testing.T) {
-	if afterKey(nil) != nil {
-		t.Error("afterKey invented a command")
+func TestAfterSentCapturesOnceTheKeysHaveReachedTmux(t *testing.T) {
+	capture := func() tea.Msg { return previewMsg{taskID: "x"} }
+	if afterSent(make(chan struct{}), nil) != nil {
+		t.Error("afterSent invented a command")
 	}
-	got := afterKey(func() tea.Msg { return previewMsg{taskID: "x"} })()
-	if p, ok := got.(previewMsg); !ok || p.taskID != "x" {
-		t.Errorf("afterKey returned %v", got)
+	if got := afterSent(nil, capture)(); got.(previewMsg).taskID != "x" {
+		t.Errorf("without keys to wait for, got %v", got)
+	}
+
+	done := make(chan struct{})
+	captured := make(chan tea.Msg, 1)
+	go func() { captured <- afterSent(done, capture)() }()
+	select {
+	case <-captured:
+		t.Fatal("captured before the keys were sent")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(done)
+	select {
+	case got := <-captured:
+		if p, ok := got.(previewMsg); !ok || p.taskID != "x" {
+			t.Errorf("afterSent returned %v", got)
+		}
+	case <-time.After(sendWait):
+		t.Fatal("no capture after the keys were sent")
+	}
+}
+
+func TestKeySenderClosesDoneForEveryJobMergedIntoASend(t *testing.T) {
+	delivered := make(chan keyJob, 4)
+	release := make(chan struct{})
+	s := newKeySenderWith(func(j keyJob) error {
+		<-release
+		delivered <- j
+		return nil
+	})
+	first := s.send(keyJob{session: "s", literal: "a"})
+	second := s.send(keyJob{session: "s", literal: "b"})
+	go s.loop()
+	for _, done := range []<-chan struct{}{first, second} {
+		select {
+		case <-done:
+			t.Fatal("done closed before delivery")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	close(release)
+	for i, done := range []<-chan struct{}{first, second} {
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("job %d: done never closed", i)
+		}
+	}
+	if got := (<-delivered).literal; got != "ab" {
+		t.Errorf("delivered %q, want the merged \"ab\"", got)
 	}
 }
 
@@ -233,6 +270,7 @@ func TestKeySenderKeepsOrderAndMergesOnlyTypedTextForOneSession(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			delivered := make(chan keyJob, len(tt.jobs))
 			s := newKeySenderWith(func(j keyJob) error {
+				j.done = nil
 				delivered <- j
 				return nil
 			})
@@ -330,5 +368,62 @@ func TestDroppableJobsNeverBlockOnAFullQueue(t *testing.T) {
 	}
 	if j := <-s.jobs; j.literal != "a" {
 		t.Errorf("queued job = %+v, want the first", j)
+	}
+}
+
+func TestMovingTheSelectionCapturesTheNewCardAtOnce(t *testing.T) {
+	m := testModel(120, 40, 1, 3)
+	m.snap.Live = map[string]string{"c0-t0": "s0", "c0-t1": "s1"}
+
+	m, cmd := update(m, key("j"))
+	if m.current().ID != "c0-t1" || cmd == nil || !m.previewBusy {
+		t.Fatalf("current %v, cmd nil %v, busy %v", m.current().ID, cmd == nil, m.previewBusy)
+	}
+	if p, ok := cmd().(previewMsg); !ok || p.taskID != "c0-t1" {
+		t.Errorf("capture is for %+v", p)
+	}
+
+	if _, cmd := update(m, key("k")); cmd != nil {
+		t.Error("a capture was started while one was running")
+	}
+
+	m.prefs.HidePreview = true
+	m.previewBusy = false
+	if _, cmd := update(m, key("j")); cmd != nil {
+		t.Error("captured with the preview hidden")
+	}
+}
+
+func TestStayingOnTheSameCardStartsNoCapture(t *testing.T) {
+	m := testModel(120, 40, 1, 1)
+	m.snap.Live = map[string]string{"c0-t0": "s0"}
+	if m, cmd := update(m, key("j")); cmd != nil || m.previewBusy {
+		t.Errorf("cmd nil %v, busy %v", cmd == nil, m.previewBusy)
+	}
+}
+
+func TestACaptureWantedWhileOneRunsWaitsForTheKeysSentMeanwhile(t *testing.T) {
+	m := liveModel()
+	m.previewBusy = true
+	sent := make(chan struct{})
+	if cmd := m.requestPreview(sent); cmd != nil || !m.previewWanted || m.previewSent != sent {
+		t.Fatalf("cmd nil %v, wanted %v", cmd == nil, m.previewWanted)
+	}
+	m, cmd := update(m, previewMsg{taskID: "c0-t0", at: time.Now()})
+	if cmd == nil || m.previewSent != nil || m.previewWanted {
+		t.Fatalf("cmd nil %v, sent %v, wanted %v", cmd == nil, m.previewSent, m.previewWanted)
+	}
+	got := make(chan tea.Msg, 1)
+	go func() { got <- cmd() }()
+	select {
+	case <-got:
+		t.Fatal("the follow-up capture did not wait for the keys")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(sent)
+	select {
+	case <-got:
+	case <-time.After(sendWait):
+		t.Fatal("no follow-up capture after the keys were sent")
 	}
 }

@@ -39,6 +39,16 @@ type layout struct {
 	rows               [][]colBox
 }
 
+// firstShown is the position of the first card the board draws in column col.
+func (l layout) firstShown(col int) int {
+	for _, c := range l.cols {
+		if c.index == col {
+			return c.first
+		}
+	}
+	return 0
+}
+
 func (m Model) bodyHeight() int { return max(0, m.height-headerHeight-footerHeight) }
 
 func (m Model) layout() layout {
@@ -180,6 +190,7 @@ const (
 	hitAssistantEdge
 	hitAssistantTitle
 	hitQuick
+	hitMergeChip
 )
 
 type hit struct {
@@ -200,6 +211,12 @@ func (l layout) assistantCell(msg tea.MouseMsg) (x, y int) {
 }
 
 func (l layout) hitTest(m Model, x, y int) hit {
+	if y == m.height-1 {
+		if from, to, ok := m.mergeChipSpan(); ok && x >= from && x < to {
+			return hit{kind: hitMergeChip}
+		}
+		return hit{}
+	}
 	if l.assistantW > 0 && x >= l.boardW && y >= l.bodyY && y < l.bodyY+l.bodyH {
 		switch {
 		case x == l.boardW && !l.assistantFull:

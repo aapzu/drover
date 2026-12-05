@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/aapzu/drover/internal/claude"
+	"github.com/aapzu/drover/internal/gh"
 )
 
 type SessionStatus string
@@ -111,6 +112,8 @@ type Session struct {
 	Background         []string  `json:"background,omitempty"`
 	BackgroundScanPath string    `json:"backgroundScanPath,omitempty"`
 	BackgroundScan     int64     `json:"backgroundScan,omitempty"`
+	ScheduleScanPath   string    `json:"scheduleScanPath,omitempty"`
+	ScheduleScan       int64     `json:"scheduleScan,omitempty"`
 	Pending            []Pending `json:"pending,omitempty"`
 	LastReply          string    `json:"lastReply,omitempty"`
 	Summary            string    `json:"summary,omitempty"`
@@ -131,6 +134,9 @@ type Session struct {
 	UpdatedAt      time.Time    `json:"updatedAt"`
 
 	Schedules []Schedule `json:"schedules,omitempty"`
+	// SpawnedAt is when drover last started the agent's process, which ends the
+	// session crons of the one before.
+	SpawnedAt time.Time `json:"spawnedAt,omitzero"`
 }
 
 // HasBackground reports whether the session's background tasks are still running.
@@ -162,6 +168,7 @@ type PR struct {
 	Number           int       `json:"number"`
 	Title            string    `json:"title,omitempty"`
 	Branch           string    `json:"branch,omitempty"`
+	Base             string    `json:"base,omitempty"`
 	State            string    `json:"state,omitempty"`
 	ReviewDecision   string    `json:"reviewDecision,omitempty"`
 	InMergeQueue     bool      `json:"inMergeQueue,omitempty"`
@@ -182,8 +189,10 @@ type PR struct {
 	// Mergeable is the last MERGEABLE or CONFLICTING gh reported; empty until seen.
 	Mergeable string `json:"mergeable,omitempty"`
 	// ReviewRequested is whether your review was requested at the last check.
-	ReviewRequested bool   `json:"reviewRequested,omitempty"`
-	Error           string `json:"error,omitempty"`
+	ReviewRequested bool           `json:"reviewRequested,omitempty"`
+	Error           string         `json:"error,omitempty"`
+	AutoMerge       bool           `json:"autoMerge,omitempty"`
+	MergeAction     gh.MergeAction `json:"mergeAction,omitempty"`
 }
 
 // IsReview reports whether p is a PR you review, and is safe on nil.

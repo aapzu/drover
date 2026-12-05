@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -91,6 +92,7 @@ func TestSaveThenLoadRoundTrips(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	want := &State{NextNumber: 3, Tasks: []*Task{{
 		ID: "a", Number: 2, Title: "one", ColumnID: "todo",
+		PR:       &PR{Number: 7, Branch: "feature", Base: "parent-feature"},
 		Sessions: map[string]*Session{MainSession: {Key: MainSession, Status: StatusRunning}},
 	}}}
 	if err := want.Save("/x/repo"); err != nil {
@@ -105,33 +107,6 @@ func TestSaveThenLoadRoundTrips(t *testing.T) {
 	}
 	if _, err := os.Stat(stateFile(Dir("/x/repo")) + ".tmp"); !os.IsNotExist(err) {
 		t.Errorf("temp file left behind: %v", err)
-	}
-}
-
-func TestSaveSkipsWriteWhenUnchanged(t *testing.T) {
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	s := &State{NextNumber: 2, Tasks: []*Task{{ID: "a", Title: "one"}}}
-	if err := s.Save("/x/repo"); err != nil {
-		t.Fatal(err)
-	}
-	file := stateFile(Dir("/x/repo"))
-	old := time.Now().Add(-time.Hour)
-	if err := os.Chtimes(file, old, old); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Save("/x/repo"); err != nil {
-		t.Fatal(err)
-	}
-	if info, _ := os.Stat(file); !info.ModTime().Equal(old) {
-		t.Error("unchanged state was rewritten")
-	}
-	s.Tasks[0].Title = "two"
-	if err := s.Save("/x/repo"); err != nil {
-		t.Fatal(err)
-	}
-	got, err := Load("/x/repo")
-	if err != nil || got.Tasks[0].Title != "two" {
-		t.Errorf("changed state not saved: %+v, %v", got, err)
 	}
 }
 
@@ -353,6 +328,53 @@ func TestPRIsReview(t *testing.T) {
 	}
 }
 
+func TestSaveSkipsTheWriteWhenNothingChanged(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := &State{NextNumber: 2, Tasks: []*Task{{ID: "a", Number: 1, Title: "one"}}}
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	file := stateFile(Dir("/x/repo"))
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(file, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(file); !info.ModTime().Equal(old) {
+		t.Error("an unchanged state was written again")
+	}
+
+	s.Tasks[0].Title = "two"
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := Load("/x/repo"); got.Tasks[0].Title != "two" {
+		t.Errorf("title = %q after a change", got.Tasks[0].Title)
+	}
+
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Errorf("a deleted state file was not rewritten: %v", err)
+	}
+}
+
+func TestPRWithoutABaseLoads(t *testing.T) {
+	var pr PR
+	if err := json.Unmarshal([]byte(`{"url":"u","number":7,"branch":"feature","state":"OPEN"}`), &pr); err != nil {
+		t.Fatal(err)
+	}
+	if pr.Base != "" || pr.Branch != "feature" {
+		t.Errorf("pr = %+v", pr)
+	}
+}
+
 func BenchmarkSaveUnchanged(b *testing.B) {
 	b.Setenv("XDG_STATE_HOME", b.TempDir())
 	s := &State{NextNumber: 300}
@@ -367,20 +389,11 @@ func BenchmarkSaveUnchanged(b *testing.B) {
 	}
 }
 
-func TestSaveWritesAgainWhenTheFileIsGoneOrTheRootChanges(t *testing.T) {
+func TestSaveWritesAgainWhenTheRootChanges(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	s := &State{NextNumber: 2}
 	if err := s.Save("/x/a"); err != nil {
 		t.Fatal(err)
-	}
-	if err := os.Remove(stateFile(Dir("/x/a"))); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Save("/x/a"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(stateFile(Dir("/x/a"))); err != nil {
-		t.Errorf("a deleted state file was not written back: %v", err)
 	}
 	if err := s.Save("/x/b"); err != nil {
 		t.Fatal(err)

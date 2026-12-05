@@ -5,6 +5,7 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"slices"
 	"sort"
@@ -15,6 +16,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/term"
 
 	"github.com/aapzu/drover/internal/assistant"
 	"github.com/aapzu/drover/internal/config"
@@ -53,6 +55,7 @@ type previewMsg struct {
 	taskID, content string
 	history         int
 	mouse           bool
+	cursor          tmux.Cursor
 	complete        bool
 	at              time.Time
 }
@@ -67,10 +70,14 @@ type actionDoneMsg struct {
 	at          time.Time
 	err         error
 	done        string
+	aside       string
 	snap        engine.Snapshot
 	confirmText string
 	confirm     func() tea.Cmd
-	attach      bool
+	// confirmExact accepts only a lowercase y, so a held Y can't answer it.
+	confirmExact bool
+	attach       bool
+	batch        *batch
 }
 type attachDoneMsg struct {
 	id       string
@@ -124,6 +131,8 @@ type Model struct {
 
 	col         int
 	selected    map[string]string // column id -> selected task id
+	marked      map[string]bool   // cards picked to act on together; replaced, never mutated, since Model is copied by value
+	levelQueue  []levelAsk
 	previewFor  string
 	previewTxt  string
 	previewAt   time.Time
@@ -133,10 +142,12 @@ type Model struct {
 	previewScroll              int
 	previewHistory             int
 	previewMouse               bool
+	previewCursor              tmux.Cursor
 	previewLines               int
 	previewComplete            bool
 	previewBusy, previewWanted bool
 	previewSame                bool
+	previewSent                <-chan struct{}
 	sel                        selection
 	selClick                   selClick
 
@@ -188,7 +199,8 @@ type Model struct {
 	moveSel   int
 
 	confirmText   string
-	confirmAction func() tea.Cmd
+	confirmAction func(m *Model) tea.Cmd
+	confirmExact  bool
 
 	level reviewLevelState
 
@@ -363,6 +375,21 @@ func (m Model) stepColumn(i, dir int) int {
 	return i
 }
 
+// stepFocus is the nearest column from i in direction dir that the board draws
+// and holds cards, or i when there is none.
+func (m Model) stepFocus(i, dir int) int {
+	for j := i; ; {
+		next := m.stepColumn(j, dir)
+		switch {
+		case next == j:
+			return i
+		case len(m.tasksForColumn(next)) > 0:
+			return next
+		}
+		j = next
+	}
+}
+
 // shownColumn is col if the board draws it, else the nearest one before it, or
 // after it when none before it is drawn.
 func (m Model) shownColumn(col int) int {
@@ -390,7 +417,7 @@ func (m Model) tasksIn(colID string) []*store.Task {
 		}
 		return m.updatedAt(out[i]).After(m.updatedAt(out[j]))
 	})
-	return out
+	return orderStacks(out, m.stackLinks())
 }
 
 func pluralCards(n int) string {
@@ -432,7 +459,9 @@ func (m Model) offBoardIn(colID string) int {
 // jumps there at once instead of waiting for the engine.
 type op struct {
 	label, column string
+	number        int
 	at            time.Time
+	batch         *batch
 }
 
 // columnOf is the column the card is shown in: the one it is being moved to,
@@ -621,6 +650,42 @@ func (m *Model) selectTask(t *store.Task) {
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case tea.KeyMsg:
+		return m.updateAndFollowSelection(msg)
+	case tea.MouseMsg:
+		if msg.Action != tea.MouseActionMotion {
+			return m.updateAndFollowSelection(msg)
+		}
+	}
+	return m.handle(msg)
+}
+
+// updateAndFollowSelection captures the agent of a card that a key or the
+// mouse just selected now, instead of at the next tick, which could be most
+// of a second away.
+func (m Model) updateAndFollowSelection(msg tea.Msg) (tea.Model, tea.Cmd) {
+	before := m.selectedID()
+	next, cmd := m.handle(msg)
+	nm, ok := next.(Model)
+	if !ok || nm.mode == modeLive || nm.prefs.HidePreview {
+		return next, cmd
+	}
+	if after := nm.selectedID(); after == before || after == "" {
+		return next, cmd
+	}
+	capture := nm.requestPreview(nil)
+	return nm, tea.Batch(cmd, capture)
+}
+
+func (m Model) selectedID() string {
+	if t := m.current(); t != nil {
+		return t.ID
+	}
+	return ""
+}
+
+func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.promptInput.SetWidth(min(100, m.width-8))
@@ -665,7 +730,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		dragging := m.drag.kind == dragCard
 		if !m.prefs.HidePreview && m.mode != modeLive && m.frame%2 == 0 && !dragging {
-			cmds = append(cmds, m.requestPreview(false))
+			cmds = append(cmds, m.requestPreview(nil))
 		}
 		if m.assistantCapturing() && m.mode != modeAssistant && m.frame%2 == 0 && !dragging {
 			cmds = append(cmds, m.captureAssistantCmd())
@@ -690,7 +755,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var again tea.Cmd
 		if m.previewWanted {
 			m.previewWanted = false
-			again = m.requestPreview(false)
+			again = m.requestPreview(m.previewSent)
+			m.previewSent = nil
 		}
 		if msg.at.Before(m.previewAt) {
 			return m, again
@@ -707,7 +773,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.previewScroll = clamp(m.previewScroll, 0, msg.history)
 		m.previewSame = msg.taskID == m.previewFor && msg.content == m.previewTxt
 		m.previewFor, m.previewTxt, m.previewAt, m.previewHistory = msg.taskID, msg.content, msg.at, msg.history
-		m.previewMouse = msg.mouse
+		m.previewMouse, m.previewCursor = msg.mouse, msg.cursor
 		m.previewLines, m.previewComplete = len(captureLines(msg.content)), msg.complete
 		return m, again
 	case liveTickMsg:
@@ -721,7 +787,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		var cmd tea.Cmd
 		if m.previewScroll == 0 {
-			cmd = m.requestPreview(false)
+			cmd = m.requestPreview(nil)
 		}
 		every := liveTickFast
 		if m.previewSame {
@@ -764,20 +830,27 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			delete(m.busy, msg.id)
 		}
 		m.applySnap(msg.snap)
-		if msg.confirm != nil {
+		if msg.batch != nil {
+			m.flashIfDone(msg.batch.settle(msg.err, msg.aside))
+		}
+		if msg.confirm != nil && m.mode != modeReviewLevel && m.mode != modeConfirm {
 			m.mode = modeConfirm
 			m.confirmText = msg.confirmText
-			m.confirmAction = msg.confirm
+			confirm := msg.confirm
+			m.confirmAction = func(*Model) tea.Cmd { return confirm() }
+			m.confirmExact = msg.confirmExact
 			return m, nil
 		}
 		var ext *engine.ExternalError
-		if errors.As(msg.err, &ext) {
+		if errors.As(msg.err, &ext) && m.mode != modeReviewLevel && m.mode != modeConfirm {
 			m.confirmTakeOver(ext.ID, ext.Number, ext.PID)
 			return m, nil
 		}
-		if msg.err != nil {
+		switch {
+		case msg.batch != nil:
+		case msg.err != nil:
 			m.setFlash("Error: " + msg.err.Error())
-		} else if msg.done != "" {
+		case msg.done != "":
 			m.setFlash(msg.done)
 		}
 		if msg.err == nil && msg.attach && (m.mode == modeBoard || m.mode == modeQuick) {
@@ -800,6 +873,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case externalAttachMsg:
 		if msg.cmd != nil {
 			return m, attachExternal(msg.cmd)
+		}
+		if m.mode == modeReviewLevel {
+			m.setFlash(fmt.Sprintf("#%d runs in another terminal (pid %d); attach again to take it over", msg.number, msg.pid))
+			return m, nil
 		}
 		m.confirmTakeOver(msg.id, msg.number, msg.pid)
 		return m, nil
@@ -945,6 +1022,7 @@ func (m *Model) applySnap(snap engine.Snapshot) {
 	if (m.mode == modeMove || m.mode == modeSend || m.mode == modeRename) && m.task(m.modalTask) == nil {
 		m.mode = modeBoard
 	}
+	m.pruneMarks()
 }
 
 // scrollbackFor asks for extra history so the anchored view can grow before the
@@ -975,8 +1053,8 @@ func (m Model) capturePreview() tea.Cmd {
 					return tmux.CaptureSized(name, w, h, scrollback)
 				}
 			}
-			if out, history, mouse, _, err := capture(name, scrollback); err == nil {
-				msg.content, msg.history, msg.mouse = out, history, mouse
+			if out, history, mouse, cur, err := capture(name, scrollback); err == nil {
+				msg.content, msg.history, msg.mouse, msg.cursor = out, history, mouse, cur
 				msg.complete = scrollback >= history
 			}
 		}
@@ -985,17 +1063,18 @@ func (m Model) capturePreview() tea.Cmd {
 }
 
 // requestPreview starts a capture unless one is running, in which case it
-// asks for another once that lands.
-func (m *Model) requestPreview(delay bool) tea.Cmd {
+// asks for another once that lands. A capture started for keys sent to the
+// agent waits for sent to close.
+func (m *Model) requestPreview(sent <-chan struct{}) tea.Cmd {
 	if m.previewBusy {
 		m.previewWanted = true
+		if sent != nil {
+			m.previewSent = sent
+		}
 		return nil
 	}
 	m.previewBusy = true
-	if delay {
-		return afterKey(m.capturePreview())
-	}
-	return m.capturePreview()
+	return afterSent(sent, m.capturePreview())
 }
 
 // scrollPreview moves the view within the last capture, and only captures
@@ -1010,7 +1089,7 @@ func (m Model) scrollPreview(lines int) (tea.Model, tea.Cmd) {
 	if scroll+h <= m.previewLines || m.previewComplete {
 		return m, nil
 	}
-	cmd := m.requestPreview(false)
+	cmd := m.requestPreview(nil)
 	return m, cmd
 }
 
@@ -1085,33 +1164,39 @@ type mover interface {
 
 var errBusy = errors.New("that card is still busy")
 
-// action runs fn off the UI thread and marks the card busy until it returns.
-func (m Model) action(id, label string, fn func() error) tea.Cmd {
-	return runOp(m.eng, m.busy, id, op{label: label}, func() actionDoneMsg {
+// taskOp runs fn off the UI thread and marks card t busy until it returns. t
+// may be one of several cards in batch b.
+func taskOp(eng snapshotter, busy map[string]op, t *store.Task, label string, b *batch, fn func() error) tea.Cmd {
+	return runOp(eng, busy, t.ID, op{label: label, number: t.Number, batch: b}, func() actionDoneMsg {
 		return actionDoneMsg{err: fn()}
 	})
 }
 
 // discardSilent asks the engine to drop the card if it is still untitled.
 func (m Model) discardSilent(id string) tea.Cmd {
-	if t := m.task(id); t == nil || t.Title != "" {
+	t := m.task(id)
+	if t == nil || t.Title != "" {
 		return nil
 	}
 	eng := m.eng
-	return m.action(id, "discarding", func() error { return eng.DiscardSilent(id) })
+	return taskOp(eng, m.busy, t, "discarding", nil, func() error { return eng.DiscardSilent(id) })
 }
 
 // runOp marks the card busy, runs work off the UI thread and returns its
 // result with the board as it stands afterwards. A card runs one op at a time.
+// An error from a card in a batch is prefixed with its number.
 func runOp(eng snapshotter, busy map[string]op, id string, o op, work func() actionDoneMsg) tea.Cmd {
 	if _, working := busy[id]; working {
-		return func() tea.Msg { return actionDoneMsg{id: id, err: errBusy} }
+		return func() tea.Msg { return actionDoneMsg{id: id, err: errBusy, batch: o.batch} }
 	}
 	o.at = time.Now()
 	busy[id] = o
 	return func() tea.Msg {
 		msg := work()
-		msg.id, msg.at, msg.snap = id, o.at, eng.Snapshot()
+		if msg.err != nil && o.batch != nil {
+			msg.err = fmt.Errorf("#%d: %w", o.number, msg.err)
+		}
+		msg.id, msg.at, msg.snap, msg.batch = id, o.at, eng.Snapshot(), o.batch
 		return msg
 	}
 }
@@ -1124,7 +1209,7 @@ func (m *Model) attach(id string) (tea.Cmd, bool) {
 	}
 	m.attached = id
 	m.syncFocus()
-	return tea.ExecProcess(tmux.AttachCommand(name, m.filter), func(err error) tea.Msg {
+	return execProcess(tmux.AttachCommand(name, m.filter), func(err error) tea.Msg {
 		tmux.Detached(name)
 		return attachDoneMsg{id: id, agent: true, paneGone: !tmux.Has(name), err: err}
 	}), true
@@ -1136,7 +1221,7 @@ func (m *Model) confirmTakeOver(id string, number, pid int) {
 	m.mode = modeConfirm
 	m.confirmText = fmt.Sprintf("#%d runs in another terminal (pid %d). Stop it there and resume it here? (y/N)", number, pid)
 	eng := m.eng
-	m.confirmAction = func() tea.Cmd {
+	m.confirmAction = func(*Model) tea.Cmd {
 		return func() tea.Msg {
 			err := eng.TakeOver(id)
 			return takeOverDoneMsg{taskID: id, err: err, snap: eng.Snapshot()}
@@ -1146,28 +1231,42 @@ func (m *Model) confirmTakeOver(id string, number, pid int) {
 
 // attachExternal opens an agent that runs outside the board.
 func attachExternal(cmd *exec.Cmd) tea.Cmd {
-	return tea.ExecProcess(cmd, func(err error) tea.Msg { return attachDoneMsg{err: err} })
+	return execProcess(cmd, func(err error) tea.Msg { return attachDoneMsg{err: err} })
 }
 
-// moveCmd moves t to target, first asking for the review level when the move
-// starts an imported review.
-func (m *Model) moveCmd(t *store.Task, target config.Column) tea.Cmd {
-	eng, busy, id, number := m.eng, m.busy, t.ID, t.Number
-	move := func() tea.Cmd { return moveTo(eng, busy, id, number, target) }
-	if target.IsAgent() && m.askReviewLevel(t, move) {
-		return nil
+// execProcess runs cmd on the terminal. Bubble Tea would otherwise hand the
+// child the mouse-safe input reader, which is a pipe for the child, not the tty.
+func execProcess(cmd *exec.Cmd, fn tea.ExecCallback) tea.Cmd {
+	useTerminalStdin(cmd, os.Stdin)
+	return tea.ExecProcess(cmd, fn)
+}
+
+func useTerminalStdin(cmd *exec.Cmd, in *os.File) {
+	if cmd.Stdin == nil && term.IsTerminal(in.Fd()) {
+		cmd.Stdin = in
 	}
-	return move()
 }
 
 // moveTo shows the card in the target column straight away while the engine
-// works. A move that fails puts the card back.
-func moveTo(eng mover, busy map[string]op, id string, number int, target config.Column) tea.Cmd {
-	return runOp(eng, busy, id, op{label: "moving", column: target.ID}, func() actionDoneMsg {
-		err := eng.Move(id, target.ID, engine.MoveOptions{})
-		msg := actionDoneMsg{err: err}
-		if err == nil {
+// works. A move that fails puts the card back. b is the batch the card is one
+// of, whose summary its result joins.
+func moveTo(eng mover, busy map[string]op, id string, number int, target config.Column, b *batch) tea.Cmd {
+	return runOp(eng, busy, id, op{label: "moving", column: target.ID, number: number, batch: b}, func() actionDoneMsg {
+		msg := actionDoneMsg{err: eng.Move(id, target.ID, engine.MoveOptions{})}
+		if msg.err == nil {
 			msg.done = fmt.Sprintf("Moved #%d to %s", number, target.Name)
+		}
+		return msg
+	})
+}
+
+// startCard starts c's agent. Starting one that already runs does nothing, so
+// a card in a batch that was running counts as such, not as started.
+func startCard(eng snapshotter, start func(id string) error, busy map[string]op, c *store.Task, running bool, b *batch) tea.Cmd {
+	return runOp(eng, busy, c.ID, op{label: "starting agent", number: c.Number, batch: b}, func() actionDoneMsg {
+		msg := actionDoneMsg{err: start(c.ID)}
+		if msg.err == nil && running {
+			msg.aside = "already running"
 		}
 		return msg
 	})
@@ -1179,9 +1278,10 @@ type archiver interface {
 }
 
 // archiveCard archives or restores a card off the UI thread. A worktree with
-// uncommitted changes asks first, then retries with force.
-func archiveCard(eng archiver, busy map[string]op, id string, number int, archive, force bool) tea.Cmd {
-	return runOp(eng, busy, id, op{label: "archiving"}, func() actionDoneMsg {
+// uncommitted changes asks first, then retries with force. A card in batch b
+// doesn't ask: its dirty worktree counts as a failure in b's summary.
+func archiveCard(eng archiver, busy map[string]op, id string, number int, archive, force bool, b *batch) tea.Cmd {
+	return runOp(eng, busy, id, op{label: "archiving", number: number, batch: b}, func() actionDoneMsg {
 		err := eng.ArchiveTask(id, archive, force)
 		msg := actionDoneMsg{err: err}
 		switch {
@@ -1189,16 +1289,50 @@ func archiveCard(eng archiver, busy map[string]op, id string, number int, archiv
 			msg.done = fmt.Sprintf("Archived #%d. v shows archived cards.", number)
 		case err == nil:
 			msg.done = fmt.Sprintf("Restored #%d", number)
+		case errors.Is(err, engine.ErrDirty) && b != nil:
+			msg.err = fmt.Errorf("%w; archive it alone to force", err)
 		case errors.Is(err, engine.ErrDirty):
 			msg.confirmText = fmt.Sprintf("#%d's worktree has uncommitted changes. Archive and delete the worktree anyway? (y/N)", number)
-			msg.confirm = func() tea.Cmd { return archiveCard(eng, busy, id, number, archive, true) }
+			msg.confirm = func() tea.Cmd { return archiveCard(eng, busy, id, number, archive, true, nil) }
 		}
 		return msg
 	})
 }
 
-func hideCard(eng *engine.Engine, busy map[string]op, id string, number int, hide bool) tea.Cmd {
-	return runOp(eng, busy, id, op{label: "hiding"}, func() actionDoneMsg {
+type merger interface {
+	snapshotter
+	PlanMerge(id string) (engine.MergePlan, error)
+	MergePR(id string, plan engine.MergePlan) error
+}
+
+// mergeCard looks at the card's PR as GitHub has it now and asks before
+// merging it, enabling auto-merge or cancelling it, whichever fits.
+func mergeCard(eng merger, busy map[string]op, id string) tea.Cmd {
+	return runOp(eng, busy, id, op{label: "checking the PR"}, func() actionDoneMsg {
+		plan, err := eng.PlanMerge(id)
+		if err != nil {
+			return actionDoneMsg{err: err}
+		}
+		return actionDoneMsg{
+			confirmText: plan.Action.Prompt(plan.Number, plan.Settings.MethodName()),
+			confirm:     func() tea.Cmd { return runMerge(eng, busy, id, plan) },
+			// Y starts the merge, so a repeated Y mustn't also confirm it.
+			confirmExact: true,
+		}
+	})
+}
+
+func runMerge(eng merger, busy map[string]op, id string, plan engine.MergePlan) tea.Cmd {
+	return runOp(eng, busy, id, op{label: plan.Action.Busy()}, func() actionDoneMsg {
+		if err := eng.MergePR(id, plan); err != nil {
+			return actionDoneMsg{err: err}
+		}
+		return actionDoneMsg{done: plan.Action.Done(plan.Number)}
+	})
+}
+
+func hideCard(eng *engine.Engine, busy map[string]op, id string, number int, hide bool, b *batch) tea.Cmd {
+	return runOp(eng, busy, id, op{label: "hiding", number: number, batch: b}, func() actionDoneMsg {
 		err := eng.HideTask(id, hide)
 		msg := actionDoneMsg{err: err}
 		switch {
@@ -1211,8 +1345,8 @@ func hideCard(eng *engine.Engine, busy map[string]op, id string, number int, hid
 	})
 }
 
-func pinCard(eng *engine.Engine, busy map[string]op, id string, number int, pin bool) tea.Cmd {
-	return runOp(eng, busy, id, op{label: "pinning"}, func() actionDoneMsg {
+func pinCard(eng *engine.Engine, busy map[string]op, id string, number int, pin bool, b *batch) tea.Cmd {
+	return runOp(eng, busy, id, op{label: "pinning", number: number, batch: b}, func() actionDoneMsg {
 		err := eng.PinTask(id, pin)
 		msg := actionDoneMsg{err: err}
 		switch {
@@ -1246,7 +1380,7 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		m.mode = modeConfirm
 		m.confirmText = fmt.Sprintf("Suspend all %d agents and quit? You can continue them with claude --resume. (y/N)", n)
-		m.confirmAction = func() tea.Cmd { return func() tea.Msg { return suspendAllMsg{} } }
+		m.confirmAction = func(*Model) tea.Cmd { return func() tea.Msg { return suspendAllMsg{} } }
 	case "?":
 		m.mode = modeHelp
 	case paletteKey:
@@ -1265,21 +1399,30 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case liveExitKey:
 		m.assist.open, m.assist.full = false, false
 	case "left", "h":
-		m.col = m.stepColumn(m.col, -1)
+		m.col = m.stepFocus(m.col, -1)
 	case "right", "l":
-		m.col = m.stepColumn(m.col, 1)
-	case "up", "k", "down", "j":
+		m.col = m.stepFocus(m.col, 1)
+	case "up", "k", "down", "j", "shift+up", "shift+down":
 		tasks := m.tasksForColumn(m.col)
 		if len(tasks) == 0 {
 			break
 		}
 		i := m.selectedIndex()
-		if msg.String() == "up" || msg.String() == "k" {
+		from := tasks[i]
+		k := msg.String()
+		if k == "up" || k == "k" || k == "shift+up" {
 			i = max(0, i-1)
 		} else {
 			i = min(len(tasks)-1, i+1)
 		}
+		if strings.HasPrefix(k, "shift+") && tasks[i] != from {
+			m.stepMark(from, tasks[i])
+		}
 		m.selected[cols[m.col].ID] = tasks[i].ID
+	case " ":
+		if t != nil {
+			m.toggleMark(t.ID)
+		}
 	case "g":
 		if tasks := m.tasksForColumn(m.col); len(tasks) > 0 {
 			m.selected[cols[m.col].ID] = tasks[0].ID
@@ -1289,24 +1432,27 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.selected[cols[m.col].ID] = tasks[len(tasks)-1].ID
 		}
 	case "H", "shift+left", "L", "shift+right":
-		if t == nil {
-			break
-		}
-		_, idx, ok := m.snap.Board.Column(m.columnOf(t))
-		if !ok {
-			idx = 0
-		}
 		dir := 1
 		if msg.String() == "H" || msg.String() == "shift+left" {
 			dir = -1
 		}
-		next := m.stepColumn(idx, dir)
-		if next == idx || cols[next].InReviewLane() != cols[idx].InReviewLane() {
-			break
+		var moves []cardMove
+		for _, c := range m.actOn(t) {
+			_, idx, ok := m.snap.Board.Column(m.columnOf(c))
+			if !ok {
+				idx = 0
+			}
+			next := m.stepColumn(idx, dir)
+			if next == idx || cols[next].InReviewLane() != cols[idx].InReviewLane() {
+				continue
+			}
+			moves = append(moves, cardMove{c, cols[next]})
+			if c == t {
+				m.col = next
+				m.selected[cols[next].ID] = t.ID
+			}
 		}
-		m.col = next
-		m.selected[cols[next].ID] = t.ID
-		cmd := m.moveCmd(t, cols[next])
+		cmd := m.moveEach(moves)
 		return m, cmd
 	case "m":
 		if t != nil {
@@ -1351,22 +1497,17 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.openRename(t)
 		}
 	case "x", "D", "delete":
-		if t == nil {
+		cards, hidden := m.shownTargets(t)
+		if len(cards) == 0 {
 			break
 		}
-		id := t.ID
 		m.mode = modeConfirm
-		m.confirmText = fmt.Sprintf("Delete #%d %q? Its agent is stopped and worktree removed; the branch is kept. (y/N)", t.Number, taskTitle(t))
-		if t.Quick {
-			m.confirmText = fmt.Sprintf("Delete quick task #%d %q? Its agent is stopped and its worktree removed with any uncommitted changes; the branch is kept. (y/N)", t.Number, taskTitle(t))
-			if m.snap.Board.QuickDir() == config.QuickRoot {
-				m.confirmText = fmt.Sprintf("Delete quick task #%d %q? Its agent is stopped; the main checkout is left as it is. (y/N)", t.Number, taskTitle(t))
-			}
+		m.confirmText = m.deleteText(cards, hidden)
+		m.confirmAction = func(m *Model) tea.Cmd {
+			return m.runEach("Deleted", cards, nil, func(eng *engine.Engine, busy map[string]op, c *store.Task, b *batch) tea.Cmd {
+				return taskOp(eng, busy, c, "deleting", b, func() error { return eng.DeleteTask(c.ID) })
+			})
 		}
-		if len(store.Members(m.snap.Tasks, store.Owner(m.snap.Tasks, t))) > 1 {
-			m.confirmText = fmt.Sprintf("Delete #%d %q? Only this card goes; its agent keeps working for the other cards. (y/N)", t.Number, taskTitle(t))
-		}
-		m.confirmAction = func() tea.Cmd { return m.action(id, "deleting", func() error { return m.eng.DeleteTask(id) }) }
 	case "enter", "a":
 		if t == nil {
 			break
@@ -1386,7 +1527,7 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					return actionDoneMsg{err: eng.Start(id), attach: true}
 				})
 			}
-			if m.startsAgent(t) && m.askReviewLevel(t, start) {
+			if m.startsAgent(t) && m.askReviewLevel(t, start, nil) {
 				return m, nil
 			}
 			return m, start()
@@ -1396,8 +1537,12 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if t == nil {
 			break
 		}
-		if _, ok := m.liveSession(t.ID); !ok {
-			m.setFlash("No running agent for this task")
+		if len(m.sendTargets(t)) == 0 {
+			what := "this task"
+			if m.sendsElsewhere(t) {
+				what = "the selected cards"
+			}
+			m.setFlash("No running agent for " + what)
 			break
 		}
 		m.mode = modeSend
@@ -1406,14 +1551,15 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.sendInput.Focus()
 		return m, textinput.Blink
 	case "r":
-		if t != nil {
-			id := t.ID
-			start := func() tea.Cmd { return m.action(id, "starting agent", func() error { return m.eng.Start(id) }) }
-			if m.startsAgent(t) && m.askReviewLevel(t, start) {
-				return m, nil
-			}
-			return m, start()
+		cards := m.byAgent(m.actOn(t))
+		running := map[string]bool{}
+		for _, c := range m.runningAgents(cards) {
+			running[c.ID] = true
 		}
+		cmd := m.runEach("Started", cards, m.startsAgent, func(eng *engine.Engine, busy map[string]op, c *store.Task, b *batch) tea.Cmd {
+			return startCard(eng, eng.Start, busy, c, running[c.ID], b)
+		})
+		return m, cmd
 	case "/":
 		m.mode = modeFilter
 		m.filterInput.SetValue(m.filter)
@@ -1421,6 +1567,10 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.filterInput.Focus()
 		return m, textinput.Blink
 	case "esc":
+		if len(m.marked) > 0 {
+			m.clearMarks()
+			break
+		}
 		m.filter = ""
 		m.col = m.shownColumn(m.col)
 	case "c":
@@ -1431,24 +1581,47 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			id := t.ID
-			return m, tea.ExecProcess(tmux.AttachCommand(name, m.filter), func(err error) tea.Msg {
+			return m, execProcess(tmux.AttachCommand(name, m.filter), func(err error) tea.Msg {
 				tmux.Detached(name)
 				return attachDoneMsg{id: id, err: err}
 			})
 		}
 	case "u":
-		if t != nil {
-			id, eng := t.ID, m.eng
-			return m, runOp(eng, m.busy, id, op{label: "updating from base"}, func() actionDoneMsg {
-				done, err := eng.UpdateFromBase(id)
-				return actionDoneMsg{err: err, done: done}
+		cmd := m.runEach("Updated", m.byAgent(m.actOn(t)), nil, func(eng *engine.Engine, busy map[string]op, c *store.Task, b *batch) tea.Cmd {
+			return runOp(eng, busy, c.ID, op{label: "updating from base", number: c.Number, batch: b}, func() actionDoneMsg {
+				done, outcome, err := eng.UpdateFromBaseOutcome(c.ID)
+				msg := actionDoneMsg{err: err, done: done}
+				switch outcome {
+				case engine.BaseUpToDate:
+					msg.aside = "up to date"
+				case engine.BaseMergeAsked:
+					msg.aside = "asked to merge"
+				}
+				return msg
 			})
+		})
+		return m, cmd
+	case mergeKey:
+		if t != nil {
+			return m, mergeCard(m.eng, m.busy, t.ID)
 		}
 	case "S":
-		if t != nil {
-			id := t.ID
-			return m, m.action(id, "suspending", func() error { m.eng.Suspend(id); return nil })
+		cards := m.byAgent(m.actOn(t))
+		running := map[string]bool{}
+		for _, c := range m.runningAgents(cards) {
+			running[c.ID] = true
 		}
+		cmd := m.runEach("Suspended", cards, nil, func(eng *engine.Engine, busy map[string]op, c *store.Task, b *batch) tea.Cmd {
+			return runOp(eng, busy, c.ID, op{label: "suspending", number: c.Number, batch: b}, func() actionDoneMsg {
+				eng.Suspend(c.ID)
+				msg := actionDoneMsg{}
+				if !running[c.ID] {
+					msg.aside = "had no running agent"
+				}
+				return msg
+			})
+		})
+		return m, cmd
 	case "p":
 		m.prefs.HidePreview = !m.prefs.HidePreview
 		m.savePrefs()
@@ -1483,6 +1656,26 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.prefs.ColumnWidths[cols[m.col].ID] = clamp(c.width+step, minResizedWidth, m.columnsWidth())
 			m.savePrefs()
 		}
+	case "[", "]":
+		if !m.hasReviewLane() {
+			m.setFlash(noReviewLane)
+			break
+		}
+		l := m.layout()
+		if l.laneH == 0 {
+			m.setFlash(oneLaneShown)
+			break
+		}
+		lo, hi := laneBounds(l.boardH)
+		if lo > hi {
+			break
+		}
+		step := 2
+		if msg.String() == "[" {
+			step = -2
+		}
+		m.prefs.ReviewLaneHeight = clamp(l.laneH+step, lo, hi)
+		m.savePrefs()
 	case "0":
 		m.prefs.PreviewHeight, m.prefs.AssistantWidth, m.prefs.ColumnWidths, m.prefs.Density = 0, 0, map[string]int{}, densityNormal
 		m.prefs.ReviewLaneHeight = 0
@@ -1515,10 +1708,11 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		cmd := m.openImport(sourceClaude)
 		return m, cmd
 	case "A":
-		if t == nil {
-			break
-		}
-		return m, archiveCard(m.eng, m.busy, t.ID, t.Number, !t.Archived, false)
+		cards, _ := m.shownTargets(t)
+		cmd := m.toggleEach("Archived", "Restored", cards, func(c *store.Task) bool { return c.Archived }, func(eng *engine.Engine, busy map[string]op, c *store.Task, on bool, b *batch) tea.Cmd {
+			return archiveCard(eng, busy, c.ID, c.Number, on, false, b)
+		})
+		return m, cmd
 	case "C":
 		if !cols[m.col].IsDone() {
 			m.setFlash("Only the Done column can be archived")
@@ -1537,22 +1731,23 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		eng, colID := m.eng, cols[m.col].ID
 		m.mode = modeConfirm
 		m.confirmText = fmt.Sprintf("Archive %s in %s? They are hidden and their worktrees removed unless dirty; v shows them. (y/N)", pluralCards(n), cols[m.col].Name)
-		m.confirmAction = func() tea.Cmd {
+		m.confirmAction = func(*Model) tea.Cmd {
 			return func() tea.Msg {
 				eng.ArchiveColumn(colID)
 				return snapMsg(eng.Snapshot())
 			}
 		}
 	case "b":
-		if t == nil {
-			break
-		}
-		return m, hideCard(m.eng, m.busy, t.ID, t.Number, !t.Hidden)
+		cards, _ := m.shownTargets(t)
+		cmd := m.toggleEach("Hid", "Unhid", cards, func(c *store.Task) bool { return c.Hidden }, func(eng *engine.Engine, busy map[string]op, c *store.Task, on bool, b *batch) tea.Cmd {
+			return hideCard(eng, busy, c.ID, c.Number, on, b)
+		})
+		return m, cmd
 	case "P":
-		if t == nil {
-			break
-		}
-		return m, pinCard(m.eng, m.busy, t.ID, t.Number, !t.Pinned)
+		cmd := m.toggleEach("Pinned", "Unpinned", m.actOn(t), func(c *store.Task) bool { return c.Pinned }, func(eng *engine.Engine, busy map[string]op, c *store.Task, on bool, b *batch) tea.Cmd {
+			return pinCard(eng, busy, c.ID, c.Number, on, b)
+		})
+		return m, cmd
 	case "B":
 		m.prefs.ShowHidden = !m.prefs.ShowHidden
 		m.savePrefs()
@@ -1765,12 +1960,21 @@ func (m Model) updateSend(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		text := strings.TrimSpace(m.sendInput.Value())
 		m.mode = modeBoard
 		t := m.task(m.modalTask)
+		cards := m.sendTargets(t)
 		if text == "" || t == nil {
 			return m, nil
 		}
-		id := t.ID
-		m.setFlash(fmt.Sprintf("Sent to #%d", t.Number))
-		return m, m.action(id, "sending", func() error { return m.eng.Send(id, text) })
+		if len(cards) == 0 {
+			m.setFlash("No running agent any more; the message was not sent")
+			return m, nil
+		}
+		if len(cards) == 1 {
+			m.setFlash(fmt.Sprintf("Sent to #%d", cards[0].Number))
+		}
+		cmd := m.runEach("Sent to", cards, nil, func(eng *engine.Engine, busy map[string]op, c *store.Task, b *batch) tea.Cmd {
+			return taskOp(eng, busy, c, "sending", b, func() error { return eng.Send(c.ID, text) })
+		})
+		return m, cmd
 	}
 	var cmd tea.Cmd
 	m.sendInput, cmd = m.sendInput.Update(msg)
@@ -1806,12 +2010,15 @@ func (m Model) updateMove(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	target := cols[i]
-	if target.ID == m.columnOf(t) {
+	cards := m.actOn(t)
+	if !m.anyOutside(cards, target.ID) {
 		return m, nil
 	}
-	m.col = m.shownColumn(i)
-	m.selected[target.ID] = t.ID
-	cmd := m.moveCmd(t, target)
+	if slices.Contains(cards, t) {
+		m.col = m.shownColumn(i)
+		m.selected[target.ID] = t.ID
+	}
+	cmd := m.moveCards(cards, target)
 	return m, cmd
 }
 
@@ -1825,8 +2032,11 @@ func (m Model) RestartRequested() bool { return m.restart }
 
 func (m Model) updateConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.mode = modeBoard
-	if msg.String() == "y" || msg.String() == "Y" {
-		return m, m.confirmAction()
+	exact := m.confirmExact
+	m.confirmExact = false
+	if k := msg.String(); k == "y" || k == "Y" && !exact {
+		cmd := m.confirmAction(&m)
+		return m, cmd
 	}
 	return m, nil
 }

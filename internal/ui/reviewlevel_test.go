@@ -73,7 +73,7 @@ func TestMovingAnImportedReviewIntoAnAgentColumnAsksForTheLevel(t *testing.T) {
 	}
 
 	m, card := importedReview(t)
-	if cmd := m.moveCmd(card, m.eng.Board().ReviewImport(true)); m.mode != modeBoard || cmd == nil {
+	if cmd := m.moveEach([]cardMove{{card, m.eng.Board().ReviewImport(true)}}); m.mode != modeBoard || cmd == nil {
 		t.Errorf("a move into a column without an agent asked: mode %v", m.mode)
 	}
 }

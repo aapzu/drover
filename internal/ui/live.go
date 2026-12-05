@@ -73,12 +73,23 @@ func keyJobFor(session string, msg tea.KeyMsg) (job keyJob, ok bool) {
 	return job, job.literal != "" || job.key != ""
 }
 
-func afterKey(capture tea.Cmd) tea.Cmd {
-	if capture == nil {
-		return nil
+const (
+	sendWait  = 300 * time.Millisecond
+	echoDelay = 15 * time.Millisecond
+)
+
+// afterSent runs capture once the keys behind done have reached tmux, so it
+// sees their effect however slowly tmux takes them. A nil done runs it at once.
+func afterSent(done <-chan struct{}, capture tea.Cmd) tea.Cmd {
+	if capture == nil || done == nil {
+		return capture
 	}
 	return func() tea.Msg {
-		time.Sleep(40 * time.Millisecond)
+		select {
+		case <-done:
+		case <-time.After(sendWait):
+		}
+		time.Sleep(echoDelay)
 		return capture()
 	}
 }
@@ -135,6 +146,7 @@ func sgrMouseJob(session string, code, x, y int, down bool) keyJob {
 
 type keyJob struct {
 	session, literal, key, paste string
+	done                         chan struct{}
 }
 
 // keySender sends keystrokes to tmux one at a time, in order, merging runs
@@ -165,7 +177,12 @@ func deliverToTmux(j keyJob) error {
 	return tmux.SendKey(j.session, j.key)
 }
 
-func (s *keySender) send(j keyJob) { s.jobs <- j }
+// send queues j and returns a channel that closes once tmux has it.
+func (s *keySender) send(j keyJob) <-chan struct{} {
+	j.done = make(chan struct{})
+	s.jobs <- j
+	return j.done
+}
 
 // sendDroppable queues a job that may be lost, like a pointer motion, so a
 // slow tmux never stalls the UI behind a full queue.
@@ -188,12 +205,14 @@ func (s *keySender) loop() {
 		} else {
 			j = <-s.jobs
 		}
+		waiting := []chan struct{}{j.done}
 	merge:
 		for j.literal != "" {
 			select {
 			case n := <-s.jobs:
 				if n.literal != "" && n.session == j.session {
 					j.literal += n.literal
+					waiting = append(waiting, n.done)
 					continue
 				}
 				next = &n
@@ -206,6 +225,11 @@ func (s *keySender) loop() {
 			select {
 			case s.errs <- err:
 			default:
+			}
+		}
+		for _, d := range waiting {
+			if d != nil {
+				close(d)
 			}
 		}
 	}
@@ -256,7 +280,7 @@ func (m Model) startLive() (Model, tea.Cmd) {
 		m.prefs.HidePreview = false
 		m.savePrefs()
 	}
-	cmd := m.requestPreview(false)
+	cmd := m.requestPreview(nil)
 	return m, tea.Batch(liveTick(m.liveGen, liveTickFast), cmd)
 }
 
@@ -269,7 +293,7 @@ func (m Model) leaveLiveCmd() tea.Cmd {
 
 func (m Model) updateLive(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
-	case liveExitKey, "esc":
+	case liveExitKey:
 		cmd := m.leaveLiveCmd()
 		m.mode = modeBoard
 		if m.liveQuick {
@@ -288,14 +312,15 @@ func (m Model) updateLive(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	name, ok := m.liveSession(t.ID)
 	if !ok {
-		m.setFlash("No running agent here. Ctrl-q or esc returns to the board.")
+		m.setFlash("No running agent here. Ctrl-q returns to the board.")
 		return m, nil
 	}
 	job, ok := keyJobFor(name, msg)
 	if !ok {
 		return m, nil
 	}
-	m.keys.send(job)
+	done := m.keys.send(job)
 	m.previewScroll = 0
-	return m, afterKey(m.capturePreview())
+	cmd := m.requestPreview(done)
+	return m, cmd
 }

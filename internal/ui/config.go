@@ -42,8 +42,6 @@ var configOptions = []configOption{
 		get: func(b *config.Board) any { return b.AutoName }},
 	{name: "Split PRs into cards", path: []string{"splitByPR"}, kind: optToggle,
 		get: func(b *config.Board) any { return b.SplitByPR }},
-	{name: "Disable mouse in agents", path: []string{"disableMouse"}, kind: optToggle,
-		get: func(b *config.Board) any { return b.DisableMouse }},
 	{name: "Issue tracker", path: []string{"issueTracker"}, kind: optChoice, project: true,
 		choices: []string{config.TrackerLinear, config.TrackerGitHub},
 		get:     func(b *config.Board) any { return b.Tracker() }},

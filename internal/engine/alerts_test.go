@@ -200,18 +200,34 @@ func TestSuspendIdleChecksAgainBeforeStopping(t *testing.T) {
 	}
 }
 
+func TestSetFocusedDoesNotWaitForTheStateLock(t *testing.T) {
+	e := bareEngine(t)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		e.SetFocused("x")
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("SetFocused blocked on the state lock")
+	}
+}
+
 func TestSetFocusedResolvesToTheDrivingOwner(t *testing.T) {
 	e := bareEngine(t)
 	owner := &store.Task{ID: "o", Number: 1}
 	member := &store.Task{ID: "m", Number: 2, GroupID: "o"}
 	e.state.Tasks = []*store.Task{owner, member}
 	e.SetFocused("m")
-	if e.focused != "o" {
-		t.Errorf("focused = %q, want the group's owner", e.focused)
+	if got := e.focusedOwner(); got != "o" {
+		t.Errorf("focused = %q, want the group's owner", got)
 	}
 	e.SetFocused("")
-	if e.focused != "" {
-		t.Errorf("focused = %q after clearing", e.focused)
+	if got := e.focusedOwner(); got != "" {
+		t.Errorf("focused = %q after clearing", got)
 	}
 }
 

@@ -217,7 +217,7 @@ func TestArchivingAWorktreeWithUncommittedChangesAsksBeforeDeletingIt(t *testing
 		t.Helper()
 		m := testModel(120, 40, 1, 1)
 		eng := &fakeArchiver{err: engine.ErrDirty}
-		cmd := archiveCard(eng, m.busy, "c0-t0", 1, true, false)
+		cmd := archiveCard(eng, m.busy, "c0-t0", 1, true, false, nil)
 		m, _ = archived(t, m, cmd)
 		if m.mode != modeConfirm || !strings.Contains(m.confirmText, "uncommitted changes") {
 			t.Fatalf("mode %v text %q, want the confirmation", m.mode, m.confirmText)

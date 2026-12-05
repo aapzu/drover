@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -126,5 +127,91 @@ func TestNextCron(t *testing.T) {
 	}
 	if _, ok := NextCron("not a cron", from); ok {
 		t.Error("an invalid expression has a next run")
+	}
+}
+
+func transcriptLines(lines ...string) string {
+	out := ""
+	for _, l := range lines {
+		out += l + "\n"
+	}
+	return out
+}
+
+func toolUse(id, name, input string) string {
+	return fmt.Sprintf(`{"type":"assistant","timestamp":"2026-11-16T10:00:00Z","message":{"content":[{"type":"tool_use","id":%q,"name":%q,"input":%s}]}}`, id, name, input)
+}
+
+func toolResult(id, result string) string {
+	return fmt.Sprintf(`{"type":"user","timestamp":"2026-11-16T10:00:01Z","message":{"content":[{"type":"tool_result","tool_use_id":%q,"content":"ok"}]},"toolUseResult":%s}`, id, result)
+}
+
+func TestTranscriptSchedules(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sid.jsonl")
+	first := transcriptLines(
+		`{"type":"user","message":{"content":"hello"}}`,
+		toolUse("u1", "Bash", `{"command":"ls"}`),
+		toolResult("u1", `{"stdout":"x"}`),
+		toolUse("u2", "CronCreate", `{"cron":"*/3 * * * *","prompt":"poll"}`),
+		toolResult("u2", `{"id":"c1","recurring":true,"durable":false,"nextFireAt":1795000000000}`),
+		toolUse("u3", "CronCreate", `{"cron":"*/5 * * * *","prompt":"gone"}`),
+		toolResult("u3", `{"id":"c2","recurring":true}`),
+		toolUse("u4", "CronDelete", `{"id":"c2"}`),
+		toolResult("u4", `{"id":"c2"}`),
+		toolUse("u5", "CronCreate", `{"cron":"bad","prompt":"failed"}`),
+		toolResult("u5", `"error"`),
+		toolUse("u6", "ScheduleWakeup", `{"delaySeconds":60,"prompt":"again","reason":"wait"}`),
+		toolResult("u6", `{"scheduledFor":1795000060000}`),
+	)
+	if err := os.WriteFile(path, []byte(first), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	calls, offset, err := TranscriptSchedules(path, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if offset != int64(len(first)) {
+		t.Errorf("offset = %d, want %d", offset, len(first))
+	}
+	var got []string
+	for _, c := range calls {
+		got = append(got, fmt.Sprintf("%s delete=%v wakeup=%v", c.ID, c.Delete, c.Wakeup))
+	}
+	want := []string{"c1 delete=false wakeup=false", "c2 delete=false wakeup=false", "c2 delete=true wakeup=false", "u6 delete=false wakeup=true"}
+	if !slices.Equal(got, want) {
+		t.Errorf("calls = %v, want %v", got, want)
+	}
+	if calls[0].Cron != "*/3 * * * *" || calls[0].Prompt != "poll" || !calls[0].Recurring {
+		t.Errorf("cron call = %+v", calls[0])
+	}
+
+	pendingUse := toolUse("u7", "CronCreate", `{"cron":"* * * * *","prompt":"late"}`)
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	f.WriteString(pendingUse + "\n")
+	f.Close()
+	calls, held, err := TranscriptSchedules(path, offset)
+	if err != nil || len(calls) != 0 || held != offset {
+		t.Fatalf("a call without a result: %v, offset %d (want %d), err %v", calls, held, offset, err)
+	}
+	f, _ = os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	f.WriteString(toolResult("u7", `{"id":"c3","recurring":true}`) + "\n")
+	f.Close()
+	calls, _, _ = TranscriptSchedules(path, held)
+	if len(calls) != 1 || calls[0].ID != "c3" {
+		t.Errorf("the finished call was not found: %v", calls)
+	}
+}
+
+func TestTranscriptSchedulesDropsCallsThatNeverGotAResult(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sid.jsonl")
+	content := transcriptLines(
+		toolUse("u1", "CronCreate", `{"cron":"* * * * *","prompt":"p"}`),
+		`{"type":"user","message":{"content":"[Request interrupted by user]"}}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}`,
+	)
+	os.WriteFile(path, []byte(content), 0o644)
+	calls, offset, err := TranscriptSchedules(path, 0)
+	if err != nil || len(calls) != 0 || offset != int64(len(content)) {
+		t.Errorf("calls %v, offset %d (want %d), err %v", calls, offset, len(content), err)
 	}
 }

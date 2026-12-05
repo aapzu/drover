@@ -784,3 +784,37 @@ func TestImportWindow(t *testing.T) {
 		})
 	}
 }
+
+func TestGitHubImportSelectsAllThenSaysTheyAreOnTheBoard(t *testing.T) {
+	m := importOn(t)
+	if err := config.Set(m.eng.Root, config.Project, []string{"issueTracker"}, "github"); err != nil {
+		t.Fatal(err)
+	}
+	m.eng.ReloadBoard()
+	fake := t.TempDir()
+	script := `#!/bin/sh
+echo '[{"number":7,"title":"Crash","body":"b","url":"https://github.com/acme/widgets/issues/7","state":"OPEN"},{"number":8,"title":"Slow","body":"","url":"https://github.com/acme/widgets/issues/8","state":"OPEN"}]'
+`
+	if err := os.WriteFile(filepath.Join(fake, "gh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	m.mode = modeBoard
+	cmd := m.openImport(sourceIssues)
+	m, _ = update(m, cmd())
+	if len(m.imp.items) != 2 || m.imp.err != "" {
+		t.Fatalf("items %d err %q", len(m.imp.items), m.imp.err)
+	}
+	m, _ = press(m, "a")
+	m, _ = pressKey(m, tea.KeyEnter)
+	if m.flash != "Imported 2 card(s)" || len(m.snap.Tasks) != 2 || m.mode != modeBoard {
+		t.Errorf("flash %q tasks %d mode %v", m.flash, len(m.snap.Tasks), m.mode)
+	}
+
+	cmd = m.openImport(sourceIssues)
+	m, _ = update(m, cmd())
+	if got := ansi.Strip(m.renderImport(80)); len(m.imp.items) != 0 || !strings.Contains(got, "Your 2 open assigned issue(s) are on the board already") {
+		t.Errorf("reopened with %d items:\n%s", len(m.imp.items), got)
+	}
+}

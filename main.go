@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/term"
 
 	"github.com/aapzu/drover/internal/assistant"
 	"github.com/aapzu/drover/internal/claude"
@@ -135,7 +136,11 @@ func run(dir string) error {
 	stopped := make(chan struct{})
 	go func() { eng.Run(ctx); close(stopped) }()
 
-	p := tea.NewProgram(ui.New(eng).WithVersion(buildVersion()), tea.WithAltScreen(), tea.WithFilter(ui.NewFilter()), tea.WithFPS(30))
+	opts := []tea.ProgramOption{tea.WithAltScreen(), tea.WithFilter(ui.NewFilter()), tea.WithFPS(30)}
+	if term.IsTerminal(os.Stdin.Fd()) {
+		opts = append(opts, tea.WithInput(ui.NewMouseSafeInput(os.Stdin)))
+	}
+	p := tea.NewProgram(ui.New(eng).WithVersion(buildVersion()), opts...)
 	defer fmt.Print(ui.ExtendedKeysOff)
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
