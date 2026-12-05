@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
@@ -39,6 +40,7 @@ func (m Model) View() string {
 	if m.width == 0 {
 		return ""
 	}
+	m.memo = &frameMemo{groups: map[string]*cardGroup{}}
 	header := m.renderHeader()
 	footer := m.renderFooter()
 	bodyHeight := m.height - lipgloss.Height(header) - lipgloss.Height(footer)
@@ -575,9 +577,28 @@ type cardGroup struct {
 	color   lipgloss.Color
 }
 
+// frameMemo holds what one View computes repeatedly for every card.
+type frameMemo struct {
+	current *store.Task
+	haveCur bool
+	groups  map[string]*cardGroup
+}
+
 // groupOf returns the group t belongs to, or nil for a card of its own.
 func (m Model) groupOf(t *store.Task) *cardGroup {
 	owner := store.Owner(m.snap.Tasks, t)
+	if m.memo == nil {
+		return m.buildGroup(owner)
+	}
+	g, ok := m.memo.groups[owner.ID]
+	if !ok {
+		g = m.buildGroup(owner)
+		m.memo.groups[owner.ID] = g
+	}
+	return g
+}
+
+func (m Model) buildGroup(owner *store.Task) *cardGroup {
 	members := store.Members(m.snap.Tasks, owner)
 	if len(members) < 2 {
 		return nil
@@ -614,8 +635,19 @@ func (m Model) isSibling(g *cardGroup, t *store.Task) bool {
 	if g == nil {
 		return false
 	}
-	cur := m.current()
+	cur := m.frameCurrent()
 	return cur != nil && cur != t && slices.Contains(g.members, cur)
+}
+
+// frameCurrent is current(), computed once per View.
+func (m Model) frameCurrent() *store.Task {
+	if m.memo == nil {
+		return m.current()
+	}
+	if !m.memo.haveCur {
+		m.memo.current, m.memo.haveCur = m.current(), true
+	}
+	return m.memo.current
 }
 
 var titlePR = regexp.MustCompile(`(?i)\bPR[ -]?(#?(\d+))\b`)
@@ -787,12 +819,33 @@ func titledBox(style lipgloss.Style, title, body string, width, height int) stri
 	return top + "\n" + rest
 }
 
+// splitCache holds the last two captures split, the preview's and the
+// assistant's, which are both drawn on every frame.
+var splitCache struct {
+	sync.Mutex
+	src   [2]string
+	lines [2][]string
+	next  int
+}
+
 // captureLines splits a pane capture into lines, dropping trailing blank ones.
+// The result is shared, so callers must not modify it.
 func captureLines(s string) []string {
+	splitCache.Lock()
+	defer splitCache.Unlock()
+	if len(s) > 0 {
+		for i := range splitCache.src {
+			if s == splitCache.src[i] {
+				return splitCache.lines[i]
+			}
+		}
+	}
 	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
 	for len(lines) > 0 && strings.TrimSpace(ansi.Strip(lines[len(lines)-1])) == "" {
 		lines = lines[:len(lines)-1]
 	}
+	i := splitCache.next
+	splitCache.src[i], splitCache.lines[i], splitCache.next = s, lines, 1-i
 	return lines
 }
 

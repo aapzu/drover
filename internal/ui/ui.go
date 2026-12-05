@@ -127,6 +127,7 @@ type Model struct {
 	width, height int
 	mode          mode
 	frame         int
+	memo          *frameMemo
 
 	col         int
 	selected    map[string]string // column id -> selected task id
@@ -145,6 +146,7 @@ type Model struct {
 	previewLines               int
 	previewComplete            bool
 	previewBusy, previewWanted bool
+	previewSame                bool
 	previewSent                <-chan struct{}
 	sel                        selection
 	selClick                   selClick
@@ -726,10 +728,11 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.snapBusy = true
 			cmds = append(cmds, m.snapshot())
 		}
-		if !m.prefs.HidePreview && m.mode != modeLive && m.frame%2 == 0 {
+		dragging := m.drag.kind == dragCard
+		if !m.prefs.HidePreview && m.mode != modeLive && m.frame%2 == 0 && !dragging {
 			cmds = append(cmds, m.requestPreview(nil))
 		}
-		if m.assistantCapturing() && m.mode != modeAssistant && m.frame%2 == 0 {
+		if m.assistantCapturing() && m.mode != modeAssistant && m.frame%2 == 0 && !dragging {
 			cmds = append(cmds, m.captureAssistantCmd())
 		}
 		switch {
@@ -768,6 +771,7 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.sel.shift(d)
 		}
 		m.previewScroll = clamp(m.previewScroll, 0, msg.history)
+		m.previewSame = msg.taskID == m.previewFor && msg.content == m.previewTxt
 		m.previewFor, m.previewTxt, m.previewAt, m.previewHistory = msg.taskID, msg.content, msg.at, msg.history
 		m.previewMouse, m.previewCursor = msg.mouse, msg.cursor
 		m.previewLines, m.previewComplete = len(captureLines(msg.content)), msg.complete
@@ -781,8 +785,15 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setFlash("The agent is no longer running; back on the board.")
 			return m, nil
 		}
-		cmd := m.requestPreview(nil)
-		return m, tea.Batch(liveTick(m.liveGen), cmd)
+		var cmd tea.Cmd
+		if m.previewScroll == 0 {
+			cmd = m.requestPreview(nil)
+		}
+		every := liveTickFast
+		if m.previewSame {
+			every = liveTickSlow
+		}
+		return m, tea.Batch(liveTick(m.liveGen, every), cmd)
 	case tea.MouseMsg:
 		return m.updateMouse(msg)
 	case copiedMsg:
