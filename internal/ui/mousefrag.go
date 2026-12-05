@@ -14,13 +14,10 @@ import (
 // alt+[ followed by the rest as typed text, which would otherwise be typed
 // into the agent.
 type mouseFrag struct {
-	held []tea.KeyMsg
-	buf  string
-	gen  int
-	// afterEsc is set while the only held key is an escape, whose report
-	// continues with a typed "[".
-	afterEsc bool
-	mouseAt  time.Time
+	held    []tea.KeyMsg
+	buf     string
+	gen     int
+	mouseAt time.Time
 }
 
 type mouseFragTimeoutMsg struct{ gen int }
@@ -41,20 +38,17 @@ var (
 // means the key was held back as a possible piece of a mouse report.
 func (f *mouseFrag) feed(msg tea.KeyMsg) (out []tea.Msg, waiting bool) {
 	text := string(msg.Runes)
-	typed := msg.Type == tea.KeyRunes && !msg.Paste
+	plain := msg.Type == tea.KeyRunes && !msg.Paste && !msg.Alt
+	altBracket := msg.Type == tea.KeyRunes && !msg.Paste && msg.Alt && text == "["
+	// After a lone escape the report continues with a typed "[".
+	afterEsc := len(f.held) == 1 && f.held[0].Type == tea.KeyEscape
 	switch {
 	case len(f.held) == 0 && msg.Type == tea.KeyEscape && !msg.Alt && time.Since(f.mouseAt) < mouseBurst:
-		f.afterEsc = true
-	case f.afterEsc && typed && !msg.Alt && strings.HasPrefix(text, "["):
-		f.afterEsc = false
+	case afterEsc && plain && strings.HasPrefix(text, "["),
+		len(f.held) == 0 && altBracket,
+		len(f.held) == 0 && plain && strings.HasPrefix(text, "[<"):
 		text = text[1:]
-	case f.afterEsc:
-		return append(f.flush(), msg), false
-	case len(f.held) == 0 && typed && msg.Alt && text == "[":
-		text = ""
-	case len(f.held) == 0 && typed && !msg.Alt && strings.HasPrefix(text, "[<"):
-		text = text[1:]
-	case len(f.held) > 0 && typed && !msg.Alt:
+	case len(f.held) > 0 && !afterEsc && plain:
 	default:
 		return append(f.flush(), msg), false
 	}
@@ -76,7 +70,7 @@ func (f *mouseFrag) flush() []tea.Msg {
 	for i, k := range f.held {
 		out[i] = k
 	}
-	f.held, f.buf, f.afterEsc = nil, "", false
+	f.held, f.buf = nil, ""
 	return out
 }
 
@@ -134,9 +128,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.update(msg)
 	default:
 		return m.update(msg)
-	}
-	if len(msgs) == 1 {
-		return m.update(msgs[0])
 	}
 	var cmds []tea.Cmd
 	for _, msg := range msgs {

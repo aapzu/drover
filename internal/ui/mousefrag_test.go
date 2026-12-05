@@ -8,8 +8,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-func runes(s string) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)} }
-
 var altBracket = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("["), Alt: true}
 
 func TestSplitMouseReportBecomesAMouseEvent(t *testing.T) {
@@ -18,15 +16,15 @@ func TestSplitMouseReportBecomesAMouseEvent(t *testing.T) {
 		keys []tea.KeyMsg
 		want tea.MouseMsg
 	}{
-		"cut after the bracket":  {[]tea.KeyMsg{altBracket, runes("<65;80;47M")}, wheelDown},
-		"cut twice":              {[]tea.KeyMsg{altBracket, runes("<65;8"), runes("0;47M")}, wheelDown},
-		"cut after the escape":   {[]tea.KeyMsg{{Type: tea.KeyEscape}, runes("[<65;80;47M")}, wheelDown},
-		"escape already handled": {[]tea.KeyMsg{runes("[<65;80;47M")}, wheelDown},
-		"after another report":   {[]tea.KeyMsg{altBracket, runes("<64;1;1M"), altBracket, runes("<65;80;47M")}, wheelDown},
-		"release":                {[]tea.KeyMsg{altBracket, runes("<0;5;3m")}, tea.MouseMsg{X: 4, Y: 2, Action: tea.MouseActionRelease, Button: tea.MouseButtonLeft}},
-		"drag with shift":        {[]tea.KeyMsg{altBracket, runes("<38;5;3M")}, tea.MouseMsg{X: 4, Y: 2, Shift: true, Action: tea.MouseActionMotion, Button: tea.MouseButtonRight}},
-		"motion ending in m":     {[]tea.KeyMsg{altBracket, runes("<32;5;3m")}, tea.MouseMsg{X: 4, Y: 2, Action: tea.MouseActionMotion, Button: tea.MouseButtonLeft}},
-		"motion without buttons": {[]tea.KeyMsg{altBracket, runes("<35;5;3M")}, tea.MouseMsg{X: 4, Y: 2, Action: tea.MouseActionMotion}},
+		"cut after the bracket":  {[]tea.KeyMsg{altBracket, key("<65;80;47M")}, wheelDown},
+		"cut twice":              {[]tea.KeyMsg{altBracket, key("<65;8"), key("0;47M")}, wheelDown},
+		"cut after the escape":   {[]tea.KeyMsg{{Type: tea.KeyEscape}, key("[<65;80;47M")}, wheelDown},
+		"escape already handled": {[]tea.KeyMsg{key("[<65;80;47M")}, wheelDown},
+		"after another report":   {[]tea.KeyMsg{altBracket, key("<64;1;1M"), altBracket, key("<65;80;47M")}, wheelDown},
+		"release":                {[]tea.KeyMsg{altBracket, key("<0;5;3m")}, tea.MouseMsg{X: 4, Y: 2, Action: tea.MouseActionRelease, Button: tea.MouseButtonLeft}},
+		"drag with shift":        {[]tea.KeyMsg{altBracket, key("<38;5;3M")}, tea.MouseMsg{X: 4, Y: 2, Shift: true, Action: tea.MouseActionMotion, Button: tea.MouseButtonRight}},
+		"motion ending in m":     {[]tea.KeyMsg{altBracket, key("<32;5;3m")}, tea.MouseMsg{X: 4, Y: 2, Action: tea.MouseActionMotion, Button: tea.MouseButtonLeft}},
+		"motion without buttons": {[]tea.KeyMsg{altBracket, key("<35;5;3M")}, tea.MouseMsg{X: 4, Y: 2, Action: tea.MouseActionMotion}},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -44,13 +42,13 @@ func TestSplitMouseReportBecomesAMouseEvent(t *testing.T) {
 
 func TestKeysThatAreNotAMouseReportAreTypedInOrder(t *testing.T) {
 	tests := map[string][]tea.KeyMsg{
-		"alt+[ then a letter":   {altBracket, runes("a")},
-		"escape then a letter":  {{Type: tea.KeyEscape}, runes("a")},
+		"alt+[ then a letter":   {altBracket, key("a")},
+		"escape then a letter":  {{Type: tea.KeyEscape}, key("a")},
 		"escape then alt+[":     {{Type: tea.KeyEscape}, altBracket},
 		"alt+[ then enter":      {altBracket, {Type: tea.KeyEnter}},
-		"report that goes off":  {altBracket, runes("<65;"), runes("x")},
-		"typed bracket and <":   {runes("[<"), runes("b")},
-		"plain typing":          {runes("<65;80;47M")},
+		"report that goes off":  {altBracket, key("<65;"), key("x")},
+		"typed bracket and <":   {key("[<"), key("b")},
+		"plain typing":          {key("<65;80;47M")},
 		"pasted report":         {{Type: tea.KeyRunes, Runes: []rune("[<65;80;47M"), Paste: true}},
 		"alt+[ then alt+letter": {altBracket, {Type: tea.KeyRunes, Runes: []rune("<"), Alt: true}},
 	}
@@ -97,28 +95,23 @@ func TestSplitReportsReachTheAssistantPanelAsMouseEvents(t *testing.T) {
 	m.assist.session, m.assist.history = sessionRunning, 100
 	l := m.layout()
 	wheelUp := tea.MouseMsg{X: l.boardW + 5, Y: l.bodyY + 4, Action: tea.MouseActionPress, Button: tea.MouseButtonWheelUp}
-	rest := runes(fmt.Sprintf("<64;%d;%dM", wheelUp.X+1, wheelUp.Y+1))
+	rest := key(fmt.Sprintf("<64;%d;%dM", wheelUp.X+1, wheelUp.Y+1))
 
-	send := func(msg tea.Msg) tea.Cmd {
-		t.Helper()
-		next, cmd := m.Update(msg)
-		m = next.(Model)
-		return cmd
-	}
-	if send(altBracket) == nil {
+	m, cmd := update(m, altBracket)
+	if cmd == nil {
 		t.Error("a held key should arm its timeout")
 	}
 	stale := mouseFragTimeoutMsg{gen: m.frag.gen}
-	send(runes(string(rest.Runes[:4])))
-	send(stale)
-	send(runes(string(rest.Runes[4:])))
+	m = send(m, key(string(rest.Runes[:4])))
+	m = send(m, stale)
+	m = send(m, key(string(rest.Runes[4:])))
 	if m.assist.scroll != 3 {
 		t.Errorf("scroll = %d, want the wheel to scroll the panel by 3", m.assist.scroll)
 	}
 
-	send(wheelUp)
-	send(tea.KeyMsg{Type: tea.KeyEscape})
-	send(runes("[" + string(rest.Runes)))
+	m = send(m, wheelUp)
+	m = send(m, tea.KeyMsg{Type: tea.KeyEscape})
+	m = send(m, key("["+string(rest.Runes)))
 	if !m.assist.open || m.assist.scroll != 9 {
 		t.Errorf("open = %v, scroll = %d; want the escape of a report not to close the panel", m.assist.open, m.assist.scroll)
 	}
@@ -132,20 +125,20 @@ func TestHeldKeysAreTypedWhenNoReportFollows(t *testing.T) {
 	m := open(t, assistantModel(t))
 	m.assist.session = sessionRunning
 
-	next, _ := m.Update(altBracket)
-	m = next.(Model)
+	m = send(m, altBracket)
 	if jobs := assistantJobs(m); len(jobs) != 0 {
 		t.Fatalf("alt+[ should wait for what follows, sent %+v", jobs)
 	}
-	next, _ = m.Update(mouseFragTimeoutMsg{gen: m.frag.gen})
-	m = next.(Model)
+	m = send(m, mouseFragTimeoutMsg{gen: m.frag.gen})
 	if jobs := assistantJobs(m); len(jobs) != 1 || jobs[0].key != "M-[" {
 		t.Errorf("jobs = %+v, want alt+[ after the timeout", jobs)
 	}
 
-	next, _ = m.Update(altBracket)
-	next, _ = next.(Model).Update(runes("a"))
-	if jobs := assistantJobs(next.(Model)); len(jobs) != 2 || jobs[0].key != "M-[" || jobs[1].literal != "a" {
-		t.Errorf("jobs = %+v, want alt+[ then a", jobs)
+	m = send(m, key("a"))
+	m = send(m, altBracket)
+	m = send(m, key("b"))
+	jobs := assistantJobs(m)
+	if len(jobs) != 3 || jobs[1].key != "M-[" || jobs[2].literal != "b" {
+		t.Errorf("jobs = %+v, want a, alt+[ then b", jobs)
 	}
 }
