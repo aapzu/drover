@@ -102,6 +102,8 @@ Release notes are generated from the files in `changelog.d/`; see its README.
 
 - Fixed stray `<65;…M` text appearing in an agent's input while scrolling
 
+- Scrolling fast no longer types pieces of mouse sequences such as `<65;80;47M` into the assistant or a live agent
+
 ## [0.22.0](https://github.com/aapzu/drover/compare/v0.21.1...v0.22.0) - 2026-11-27
 
 - Cards pick up a PR that is already open on their branch, so you can search for it by number

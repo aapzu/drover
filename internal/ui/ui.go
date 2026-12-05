@@ -153,6 +153,7 @@ type Model struct {
 
 	prefs   prefs
 	drag    dragState
+	frag    mouseFrag
 	keys    *keySender
 	liveGen int
 
@@ -648,7 +649,7 @@ func (m *Model) selectTask(t *store.Task) {
 	}
 }
 
-func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		return m.updateAndFollowSelection(msg)
