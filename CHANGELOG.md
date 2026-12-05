@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.31.7](https://github.com/aapzu/drover/compare/v0.31.6...v0.31.7) - 2026-12-05
+
+- Stop split mouse reports from being typed into agents ([#218](https://github.com/aapzu/drover/pull/218))
+
 ## [0.31.6](https://github.com/aapzu/drover/compare/v0.31.5...v0.31.6) - 2026-12-05
 
 - Drover uses much less CPU when idle, scrolling the live view or dragging a card, and `DROVER_PPROF=<file>` writes a CPU profile
