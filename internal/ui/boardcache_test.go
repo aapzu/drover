@@ -53,6 +53,15 @@ func TestBoardCacheFollowsTheBoard(t *testing.T) {
 		t.Errorf("new snapshot: p416 link %+v", l)
 	}
 
+	moved := *m.snap.Tasks[0]
+	moved.ColumnID = "c1"
+	m.snap.Tasks = slices.Clone(m.snap.Tasks)
+	m.snap.Tasks[0] = &moved
+	if got := ids(m.tasksIn("c1")); got != "p415 p414" {
+		t.Errorf("same-size snapshot: c1 holds %q", got)
+	}
+	checkCache(t, m, "same-size snapshot")
+
 	m.busy["p414"] = op{label: "moving", column: "c2", at: time.Now()}
 	checkCache(t, m, "move started")
 	if _, ok := m.stackLinks()["p414"]; ok {
