@@ -10,9 +10,7 @@ import (
 )
 
 // mouseFrag puts back together SGR mouse reports that a terminal read cut in
-// two. Bubble Tea parses each read on its own, so such a report arrives as
-// alt+[ followed by the rest as typed text, which would otherwise be typed
-// into the agent.
+// two.
 type mouseFrag struct {
 	held    []tea.KeyMsg
 	buf     string
@@ -40,7 +38,6 @@ func (f *mouseFrag) feed(msg tea.KeyMsg) (out []tea.Msg, waiting bool) {
 	text := string(msg.Runes)
 	plain := msg.Type == tea.KeyRunes && !msg.Paste && !msg.Alt
 	altBracket := msg.Type == tea.KeyRunes && !msg.Paste && msg.Alt && text == "["
-	// After a lone escape the report continues with a typed "[".
 	afterEsc := len(f.held) == 1 && f.held[0].Type == tea.KeyEscape
 	switch {
 	case len(f.held) == 0 && msg.Type == tea.KeyEscape && !msg.Alt && time.Since(f.mouseAt) < mouseBurst:
