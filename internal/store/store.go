@@ -4,6 +4,7 @@
 package store
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -42,6 +43,9 @@ const MainSession = "main"
 type State struct {
 	NextNumber int     `json:"nextNumber"`
 	Tasks      []*Task `json:"tasks"`
+
+	savedFile string
+	saved     []byte
 }
 
 type Task struct {
@@ -333,22 +337,34 @@ func Load(root string) (*State, error) {
 	if s.NextNumber < 1 {
 		s.NextNumber = 1
 	}
+	s.savedFile = stateFile(Dir(root))
+	s.saved, _ = json.Marshal(s)
 	return s, nil
 }
 
-// Save writes atomically so a crash never leaves a truncated state file.
+// Save writes atomically so a crash never leaves a truncated state file. It
+// skips the write when nothing changed since the last Save to the same file.
 func (s *State) Save(root string) error {
 	dir := Dir(root)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(s, "", "  ")
+	data, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
 	file := stateFile(dir)
+	if file == s.savedFile && bytes.Equal(data, s.saved) {
+		if _, err := os.Stat(file); err == nil {
+			return nil
+		}
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
 	if err := os.WriteFile(file+".tmp", data, 0o644); err != nil {
 		return err
 	}
-	return os.Rename(file+".tmp", file)
+	if err := os.Rename(file+".tmp", file); err != nil {
+		return err
+	}
+	s.savedFile, s.saved = file, data
+	return nil
 }

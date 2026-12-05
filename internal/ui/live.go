@@ -167,6 +167,15 @@ func deliverToTmux(j keyJob) error {
 
 func (s *keySender) send(j keyJob) { s.jobs <- j }
 
+// sendDroppable queues a job that may be lost, like a pointer motion, so a
+// slow tmux never stalls the UI behind a full queue.
+func (s *keySender) sendDroppable(j keyJob) {
+	select {
+	case s.jobs <- j:
+	default:
+	}
+}
+
 func (s *keySender) loop() {
 	if s.deliver == nil {
 		s.deliver = deliverToTmux
@@ -206,8 +215,13 @@ func (s *keySender) loop() {
 // over from an earlier session stops.
 type liveTickMsg struct{ gen int }
 
-func liveTick(gen int) tea.Cmd {
-	return tea.Tick(100*time.Millisecond, func(time.Time) tea.Msg { return liveTickMsg{gen} })
+const (
+	liveTickFast = 100 * time.Millisecond
+	liveTickSlow = 250 * time.Millisecond
+)
+
+func liveTick(gen int, every time.Duration) tea.Cmd {
+	return tea.Tick(every, func(time.Time) tea.Msg { return liveTickMsg{gen} })
 }
 
 // syncFocus tells the engine which card you're attached to or typing into
@@ -237,12 +251,13 @@ func (m Model) startLive() (Model, tea.Cmd) {
 	m.liveQuick = m.mode == modeQuick
 	m.mode = modeLive
 	m.liveGen++
+	m.previewSame = false
 	if m.prefs.HidePreview {
 		m.prefs.HidePreview = false
 		m.savePrefs()
 	}
 	cmd := m.requestPreview(false)
-	return m, tea.Batch(liveTick(m.liveGen), cmd)
+	return m, tea.Batch(liveTick(m.liveGen, liveTickFast), cmd)
 }
 
 func (m Model) leaveLiveCmd() tea.Cmd {

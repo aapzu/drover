@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime/pprof"
 	"syscall"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -93,6 +94,23 @@ func main() {
 	}
 }
 
+// startProfile writes a CPU profile to path until the returned func is called;
+// an empty path profiles nothing.
+func startProfile(path string) (func(), error) {
+	if path == "" {
+		return func() {}, nil
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		return nil, fmt.Errorf("DROVER_PPROF: %w", err)
+	}
+	if err := pprof.StartCPUProfile(f); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("DROVER_PPROF: %w", err)
+	}
+	return func() { pprof.StopCPUProfile(); f.Close() }, nil
+}
+
 func run(dir string) error {
 	if err := tmux.Available(); err != nil {
 		return fmt.Errorf("tmux is required to run agents: %w", err)
@@ -100,6 +118,11 @@ func run(dir string) error {
 	if _, err := exec.LookPath("claude"); err != nil {
 		return fmt.Errorf("the claude CLI must be on PATH: %w", err)
 	}
+	stopProfile, err := startProfile(os.Getenv("DROVER_PPROF"))
+	if err != nil {
+		return err
+	}
+	defer stopProfile()
 	root, err := projectRoot(dir)
 	if err != nil {
 		return err
@@ -112,7 +135,7 @@ func run(dir string) error {
 	stopped := make(chan struct{})
 	go func() { eng.Run(ctx); close(stopped) }()
 
-	p := tea.NewProgram(ui.New(eng).WithVersion(buildVersion()), tea.WithAltScreen(), tea.WithFilter(ui.FilterKeys))
+	p := tea.NewProgram(ui.New(eng).WithVersion(buildVersion()), tea.WithAltScreen(), tea.WithFilter(ui.NewFilter()), tea.WithFPS(30))
 	defer fmt.Print(ui.ExtendedKeysOff)
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)

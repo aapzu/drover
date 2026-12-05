@@ -108,6 +108,33 @@ func TestSaveThenLoadRoundTrips(t *testing.T) {
 	}
 }
 
+func TestSaveSkipsWriteWhenUnchanged(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := &State{NextNumber: 2, Tasks: []*Task{{ID: "a", Title: "one"}}}
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	file := stateFile(Dir("/x/repo"))
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(file, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(file); !info.ModTime().Equal(old) {
+		t.Error("unchanged state was rewritten")
+	}
+	s.Tasks[0].Title = "two"
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load("/x/repo")
+	if err != nil || got.Tasks[0].Title != "two" {
+		t.Errorf("changed state not saved: %+v, %v", got, err)
+	}
+}
+
 // populate fills every field with a non-zero value, so a field Clone forgets to
 // copy deeply shows up in TestCloneSharesNoMemory without being listed here.
 func populate(v reflect.Value) {
@@ -323,5 +350,85 @@ func TestPRIsReview(t *testing.T) {
 		if got := tc.pr.IsReview(); got != tc.want {
 			t.Errorf("%+v IsReview = %v, want %v", tc.pr, got, tc.want)
 		}
+	}
+}
+
+func BenchmarkSaveUnchanged(b *testing.B) {
+	b.Setenv("XDG_STATE_HOME", b.TempDir())
+	s := &State{NextNumber: 300}
+	for i := range 240 {
+		s.Tasks = append(s.Tasks, &Task{ID: fmt.Sprint(i), Number: i, Title: "task", Prompt: "a prompt that is long enough to matter"})
+	}
+	b.ResetTimer()
+	for range b.N {
+		if err := s.Save("/x/repo"); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func TestSaveWritesAgainWhenTheFileIsGoneOrTheRootChanges(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := &State{NextNumber: 2}
+	if err := s.Save("/x/a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(stateFile(Dir("/x/a"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save("/x/a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stateFile(Dir("/x/a"))); err != nil {
+		t.Errorf("a deleted state file was not written back: %v", err)
+	}
+	if err := s.Save("/x/b"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stateFile(Dir("/x/b"))); err != nil {
+		t.Errorf("unchanged state was not written for a new root: %v", err)
+	}
+}
+
+func TestLoadedStateIsNotRewrittenUntilItChanges(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if err := (&State{NextNumber: 2, Tasks: []*Task{{ID: "a"}}}).Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	file := stateFile(Dir("/x/repo"))
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(file, old, old); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Load("/x/repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(file); !info.ModTime().Equal(old) {
+		t.Error("a loaded, unchanged state was rewritten")
+	}
+}
+
+func TestSaveRetriesAfterAFailedWrite(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := &State{NextNumber: 2}
+	file := stateFile(Dir("/x/repo"))
+	if err := os.MkdirAll(file+".tmp", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save("/x/repo"); err == nil {
+		t.Fatal("Save wrote over a directory")
+	}
+	if err := os.Remove(file + ".tmp"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Load("/x/repo"); err != nil || got.NextNumber != 2 {
+		t.Errorf("retry did not write the state: %+v, %v", got, err)
 	}
 }
