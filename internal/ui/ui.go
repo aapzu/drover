@@ -128,6 +128,7 @@ type Model struct {
 	mode          mode
 	frame         int
 	memo          *frameMemo
+	cards         *boardCache
 
 	col         int
 	selected    map[string]string // column id -> selected task id
@@ -404,7 +405,7 @@ func (m Model) shownColumn(col int) int {
 	return m.stepColumn(col, 1)
 }
 
-func (m Model) tasksIn(colID string) []*store.Task {
+func (m Model) sortTasksIn(colID string, links map[string]stackLink) []*store.Task {
 	var out []*store.Task
 	hides := m.hidesArchived(colID)
 	for _, t := range m.snap.Tasks {
@@ -418,7 +419,7 @@ func (m Model) tasksIn(colID string) []*store.Task {
 		}
 		return m.updatedAt(out[i]).After(m.updatedAt(out[j]))
 	})
-	return orderStacks(out, m.stackLinks())
+	return orderStacks(out, links)
 }
 
 func pluralCards(n int) string {
@@ -650,6 +651,14 @@ func (m *Model) selectTask(t *store.Task) {
 }
 
 func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	m.cards = &boardCache{}
+	next, cmd := m.dispatch(msg)
+	nm := next.(Model)
+	nm.cards = nil
+	return nm, cmd
+}
+
+func (m Model) dispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		return m.updateAndFollowSelection(msg)

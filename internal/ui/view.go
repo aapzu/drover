@@ -41,6 +41,7 @@ func (m Model) View() string {
 		return ""
 	}
 	m.memo = &frameMemo{groups: map[string]*cardGroup{}}
+	m.cards = &boardCache{}
 	header := m.renderHeader()
 	footer := m.renderFooter()
 	bodyHeight := m.height - lipgloss.Height(header) - lipgloss.Height(footer)
