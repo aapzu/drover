@@ -3,7 +3,6 @@ package ui
 import (
 	"slices"
 	"sync"
-	"time"
 	"unsafe"
 
 	"github.com/aapzu/drover/internal/config"
@@ -11,17 +10,16 @@ import (
 )
 
 // boardCache holds the stack links and each column's cards for one Update or
-// one View, which ask for them many times over. It refills itself when the
-// snapshot, a move in progress or what the board hides changes. It does not
-// see a snapshot changed in place, so it must not outlive the call.
+// one View, which ask for them many times over. It does not see a snapshot
+// changed in place, so a Model that is kept must not hold one.
 type boardCache struct {
 	// Commands hold copies of the Model and run off the event loop.
-	mu     sync.Mutex
-	key    boardKey
-	moves  map[string]op
-	links  map[string]stackLink
-	linked bool
-	cards  map[string][]*store.Task
+	mu    sync.Mutex
+	key   boardKey
+	moves map[string]op
+	links map[string]stackLink
+	// byColumn is nil until the cache is first filled.
+	byColumn map[string][]*store.Task
 }
 
 // boardKey is what the cached cards were built from, besides the moves.
@@ -29,29 +27,28 @@ type boardKey struct {
 	tasks                    **store.Task
 	n                        int
 	board                    *config.Board
-	at                       time.Time
 	showArchived, showHidden bool
 }
 
-func (m Model) boardKey() boardKey {
+func (m *Model) boardKey() boardKey {
 	return boardKey{
 		tasks:        unsafe.SliceData(m.snap.Tasks),
 		n:            len(m.snap.Tasks),
 		board:        m.snap.Board,
-		at:           m.snap.At,
 		showArchived: m.prefs.ShowArchived,
 		showHidden:   m.prefs.ShowHidden,
 	}
 }
 
-// sync empties the cache if it was filled from another board than m shows.
-func (c *boardCache) sync(m Model) {
+// sync refills the cache if it was filled from another board than m shows.
+// The caller holds mu.
+func (c *boardCache) sync(m *Model) {
 	key := m.boardKey()
-	if c.cards != nil && c.key == key && c.sameMoves(m.busy) {
+	if c.byColumn != nil && c.key == key && c.sameMoves(m.busy) {
 		return
 	}
-	c.key, c.links, c.linked = key, nil, false
-	c.cards = map[string][]*store.Task{}
+	c.key, c.links = key, m.findStackLinks()
+	c.byColumn = map[string][]*store.Task{}
 	c.moves = map[string]op{}
 	for id, o := range m.busy {
 		if o.column != "" {
@@ -77,17 +74,9 @@ func (c *boardCache) sameMoves(busy map[string]op) bool {
 	return n == len(c.moves)
 }
 
-// stackLinks is the links of the board m shows; c must be locked and synced.
-func (c *boardCache) stackLinks(m Model) map[string]stackLink {
-	if !c.linked {
-		c.links, c.linked = m.findStackLinks(), true
-	}
-	return c.links
-}
-
 // stackLinks finds the stacks among the board's tasks: a PR whose base is
 // another open PR's head branch sits on top of it. Only cards in a stack get a
-// link.
+// link. The result is shared, so callers must not modify it.
 func (m Model) stackLinks() map[string]stackLink {
 	c := m.cards
 	if c == nil {
@@ -95,8 +84,8 @@ func (m Model) stackLinks() map[string]stackLink {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.sync(m)
-	return c.stackLinks(m)
+	c.sync(&m)
+	return c.links
 }
 
 // tasksIn is the cards of a column in the order the board shows them. The
@@ -108,11 +97,11 @@ func (m Model) tasksIn(colID string) []*store.Task {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.sync(m)
-	out, ok := c.cards[colID]
+	c.sync(&m)
+	out, ok := c.byColumn[colID]
 	if !ok {
-		out = slices.Clip(m.sortTasksIn(colID, c.stackLinks(m)))
-		c.cards[colID] = out
+		out = slices.Clip(m.sortTasksIn(colID, c.links))
+		c.byColumn[colID] = out
 	}
 	return out
 }

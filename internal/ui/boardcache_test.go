@@ -18,7 +18,6 @@ func cachedStackBoard() Model {
 	hidden := &store.Task{ID: "hidden", ColumnID: "c0", Hidden: true}
 	m := stackBoard(append(fakeStack(), archived, hidden))
 	m.snap.Board.Columns[2].Role = "done"
-	m.snap.Board.Columns[1].Role = "done"
 	m.cards = &boardCache{}
 	return m
 }
@@ -40,6 +39,7 @@ func checkCache(t *testing.T, m Model, when string) {
 
 func TestBoardCacheFollowsTheBoard(t *testing.T) {
 	m := cachedStackBoard()
+	m.snap.Board.Columns[1].Role = "done"
 	checkCache(t, m, "first fill")
 	if _, ok := m.stackLinks()["p415"]; ok {
 		t.Fatal("p415 is stacked on a PR in a Done column")
@@ -47,7 +47,7 @@ func TestBoardCacheFollowsTheBoard(t *testing.T) {
 
 	m.snap.Board.Columns[1].Role = ""
 	tasks := append(slices.Clone(m.snap.Tasks), prTask("p416", 416, "c0", "sso-tests", "sso-callbacks", ""))
-	m.snap.Tasks, m.snap.At = tasks, m.snap.At.Add(time.Second)
+	m.snap.Tasks = tasks
 	checkCache(t, m, "new snapshot")
 	if l := m.stackLinks()["p416"]; l.parent == nil || l.parent.ID != "p415" {
 		t.Errorf("new snapshot: p416 link %+v", l)
