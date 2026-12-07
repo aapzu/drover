@@ -939,6 +939,10 @@ The repo files are never read again or deleted; remove them yourself.
   running after you quit; the session the panel opened does not, once that
   board quits or its terminal closes. Automations only run while the board is
   open. Events that arrive while it's closed are processed when you reopen it.
+- `DROVER_PPROF=/tmp/drover.pprof drover` writes a CPU profile until you quit;
+  read it with `go tool pprof -top $(which drover) /tmp/drover.pprof`.
+  `DROVER_MEMPROFILE=/tmp/drover.mprof` writes the allocations made until you
+  quit; read it with `go tool pprof -sample_index=alloc_space -top …`.
 - Only Claude Code is supported. Issues import from Linear or GitHub, as `issueTracker` says.
 
 ## Releases

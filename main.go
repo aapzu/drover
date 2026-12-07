@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"runtime/pprof"
 	"strings"
 	"syscall"
 
@@ -103,6 +105,38 @@ func main() {
 	}
 }
 
+// startProfile writes a CPU profile to cpuPath, and the allocations made, to
+// memPath, until the returned func is called; an empty path skips that profile.
+func startProfile(cpuPath, memPath string) (func(), error) {
+	stop := func() {}
+	if cpuPath != "" {
+		f, err := os.Create(cpuPath)
+		if err != nil {
+			return nil, fmt.Errorf("DROVER_PPROF: %w", err)
+		}
+		if err := pprof.StartCPUProfile(f); err != nil {
+			f.Close()
+			return nil, fmt.Errorf("DROVER_PPROF: %w", err)
+		}
+		stop = func() { pprof.StopCPUProfile(); f.Close() }
+	}
+	if memPath != "" {
+		f, err := os.Create(memPath)
+		if err != nil {
+			stop()
+			return nil, fmt.Errorf("DROVER_MEMPROFILE: %w", err)
+		}
+		stopCPU := stop
+		stop = func() {
+			stopCPU()
+			runtime.GC()
+			pprof.Lookup("allocs").WriteTo(f, 0)
+			f.Close()
+		}
+	}
+	return stop, nil
+}
+
 func run(dir string) error {
 	if err := tmux.Available(); err != nil {
 		return fmt.Errorf("tmux is required to run agents: %w", err)
@@ -110,6 +144,11 @@ func run(dir string) error {
 	if _, err := exec.LookPath("claude"); err != nil {
 		return fmt.Errorf("the claude CLI must be on PATH: %w", err)
 	}
+	stopProfile, err := startProfile(os.Getenv("DROVER_PPROF"), os.Getenv("DROVER_MEMPROFILE"))
+	if err != nil {
+		return err
+	}
+	defer stopProfile()
 	root, err := projectRoot(dir)
 	if err != nil {
 		return err
@@ -122,7 +161,7 @@ func run(dir string) error {
 	stopped := make(chan struct{})
 	go func() { eng.Run(ctx); close(stopped) }()
 
-	opts := []tea.ProgramOption{tea.WithAltScreen(), tea.WithFilter(ui.FilterKeys)}
+	opts := []tea.ProgramOption{tea.WithAltScreen(), tea.WithFilter(ui.NewFilter()), tea.WithFPS(30)}
 	if term.IsTerminal(os.Stdin.Fd()) {
 		opts = append(opts, tea.WithInput(ui.NewMouseSafeInput(os.Stdin)))
 	}

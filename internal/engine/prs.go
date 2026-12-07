@@ -329,7 +329,7 @@ func (e *Engine) scanTranscripts(scans []prScan) (split int) {
 		return 0
 	}
 	var ship []*store.Task
-	e.with(func() {
+	e.later(func() {
 		before := len(e.state.Tasks)
 		for _, r := range results {
 			t := e.find(r.owner)
@@ -402,7 +402,7 @@ func (e *Engine) refreshPR(id string) {
 	}
 	var step prMove
 	confirmed := false
-	e.with(func() {
+	e.later(func() {
 		pr := card.PR
 		if err != nil {
 			e.prError(card, err)
@@ -459,7 +459,7 @@ func (e *Engine) checkRelease(id, ref string) {
 		return
 	}
 	var step prMove
-	e.with(func() {
+	e.later(func() {
 		pr := card.PR
 		if err != nil {
 			e.prError(card, err)

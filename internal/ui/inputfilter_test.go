@@ -168,7 +168,15 @@ func TestMouseSafeInputReleasesAHeldTailThroughASmallBuffer(t *testing.T) {
 	}
 }
 
-func TestMouseSafeInputDropsAStaleTail(t *testing.T) {
+func TestMouseSafeInputDropsATailThatIsNotContinued(t *testing.T) {
+	got := readInSteps(t, "\x1b[<65;1", "x;1M")
+	if want := []string{"", "x;1M"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestMouseSafeInputJoinsATailToItsRestHoweverLate(t *testing.T) {
+	const report = "\x1b[<65;13;71M"
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -178,18 +186,78 @@ func TestMouseSafeInputDropsAStaleTail(t *testing.T) {
 
 	in := NewMouseSafeInput(r)
 	buf := make([]byte, 256)
-	w.WriteString("\x1b[<65;1")
-	if n, _ := in.Read(buf); n != 0 {
-		t.Fatalf("first read returned %d bytes, want the tail held", n)
+	var got []byte
+	for i := range 3 {
+		w.WriteString(strings.Repeat(report, 25))
+		if i > 0 {
+			time.Sleep(150 * time.Millisecond)
+		}
+		n, err := in.Read(buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 && buf[0] != ansi.ESC {
+			t.Fatalf("read starts inside a report: %q", buf[:min(n, 16)])
+		}
+		got = append(got, buf[:n]...)
 	}
-	time.Sleep(heldMouseTailTTL + 20*time.Millisecond)
-	w.WriteString("x")
-	n, err := in.Read(buf)
+	if want := strings.Repeat(report, len(got)/len(report)); string(got) != want {
+		t.Errorf("reports were cut: got %q", got)
+	}
+}
+
+func TestMouseSafeInputKeepsATailStartedThroughASmallBuffer(t *testing.T) {
+	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := string(buf[:n]); got != "x" {
-		t.Errorf("got %q, want only the new input", got)
+	defer r.Close()
+	defer w.Close()
+
+	in := NewMouseSafeInput(r)
+	w.WriteString("\x1b[<65;1")
+	if n, _ := in.Read(make([]byte, 256)); n != 0 {
+		t.Fatalf("first read returned %d bytes, want the tail held", n)
+	}
+	w.WriteString("x")
+	var got []byte
+	buf := make([]byte, 3)
+	for range 10 {
+		n, err := in.Read(buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, buf[:n]...)
+		if bytes.HasSuffix(got, []byte("x")) {
+			break
+		}
+	}
+	if string(got) != "\x1b[<65;1x" {
+		t.Errorf("got %q, want the released tail kept whole", got)
+	}
+}
+
+func TestContinuesMouseReport(t *testing.T) {
+	tests := []struct {
+		in   string
+		want bool
+	}{
+		{"5;13;71M", true},
+		{";71M\x1b[<65;1;1M", true},
+		{"M", true},
+		{"1;2m", true},
+		{"5;1", true},
+		{"", true},
+		{"x;1M", false},
+		{"\x1b[<65;1;1M", false},
+		{strings.Repeat("1", maxHeldMouseTail) + "M", true},
+		{strings.Repeat("1", maxHeldMouseTail+1) + "M", false},
+		{strings.Repeat("1", maxHeldMouseTail+1), false},
+	}
+	for _, tt := range tests {
+		if got := continuesMouseReport([]byte(tt.in)); got != tt.want {
+			t.Errorf("continuesMouseReport(%q) = %v, want %v", tt.in, got, tt.want)
+		}
 	}
 }
 

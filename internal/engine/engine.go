@@ -9,8 +9,10 @@
 package engine
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -60,8 +62,16 @@ type Engine struct {
 	settingsMu       sync.Mutex
 	settings         map[string]cachedSettings
 
+	version atomic.Uint64
+	checked struct {
+		version uint64
+		data    []byte
+	}
+
 	mu         sync.Mutex
 	state      *store.State
+	dirty      bool
+	lastSave   time.Time
 	board      *config.Board
 	boardFound bool
 	boardStamp string
@@ -173,11 +183,18 @@ type Snapshot struct {
 	// At is when the state was read, under the engine's lock. A snapshot with
 	// an earlier At is older.
 	At time.Time
+	// Version is the engine's Version when the state was read: a later
+	// snapshot with the same Version holds the same state.
+	Version uint64
 }
+
+// Version changes whenever a new Snapshot may differ from the last one.
+func (e *Engine) Version() uint64 { return e.version.Load() }
 
 func (e *Engine) Snapshot() Snapshot {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	version := e.version.Load()
 	busy := map[string]string{}
 	e.busy.Range(func(id, what any) bool {
 		busy[id.(string)] = what.(string)
@@ -191,25 +208,93 @@ func (e *Engine) Snapshot() Snapshot {
 			live[t.ID] = name
 		}
 	}
-	return Snapshot{Board: e.board, BoardFound: e.boardFound, Tasks: tasks, Busy: busy, Live: live, Running: e.runningCount(), MaxConcurrent: e.limit(), RepoURL: e.repoURL, At: time.Now()}
+	snap := Snapshot{Board: e.board, BoardFound: e.boardFound, Tasks: tasks, Busy: busy, Live: live, Running: e.runningCount(), MaxConcurrent: e.limit(), RepoURL: e.repoURL, At: time.Now(), Version: version}
+	if checkTouched {
+		e.checkVersion(snap)
+	}
+	return snap
+}
+
+// checkVersion panics when snap differs from the last snapshot of the same
+// version: a change was made without touch.
+func (e *Engine) checkVersion(snap Snapshot) {
+	data, _ := json.Marshal(struct {
+		Board      *config.Board
+		BoardFound bool
+		Tasks      []*store.Task
+		Busy       map[string]string
+	}{snap.Board, snap.BoardFound, snap.Tasks, snap.Busy})
+	if snap.Version == e.checked.version && e.checked.data != nil && !bytes.Equal(data, e.checked.data) {
+		panic("engine: snapshot changed without a version bump")
+	}
+	e.checked.version, e.checked.data = snap.Version, data
 }
 
 func (e *Engine) setBusy(id, what string) {
 	if what == "" {
 		e.busy.Delete(id)
-		return
+	} else {
+		e.busy.Store(id, what)
 	}
-	e.busy.Store(id, what)
+	e.version.Add(1)
 }
+
+// saveBackstop bounds how long a change made without touch stays unsaved,
+// such as a transcript scan's offset.
+const saveBackstop = 30 * time.Second
+
+// checkTouched makes track panic when fn changed the state without touch.
+// Tests turn it on.
+var checkTouched = false
 
 // with runs fn under mu and persists the state afterwards.
 func (e *Engine) with(fn func()) {
+	e.track(func() {
+		fn()
+		e.touch()
+	})
+}
+
+// track runs fn under mu and persists the state if fn called touch, or
+// earlier code did, or the last save is older than saveBackstop.
+func (e *Engine) track(fn func()) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var before []byte
+	if checkTouched && !e.dirty {
+		before, _ = json.Marshal(e.state)
+	}
+	fn()
+	if before != nil && !e.dirty {
+		if after, _ := json.Marshal(e.state); !bytes.Equal(before, after) {
+			panic("engine: state changed without touch")
+		}
+	}
+	if !e.dirty && time.Since(e.lastSave) < saveBackstop {
+		return
+	}
+	if err := e.state.Save(e.Root); err != nil {
+		e.notify("save failed: %v", err)
+		return
+	}
+	e.dirty = false
+	e.lastSave = time.Now()
+}
+
+// touch marks the state as changed, so the next with or track saves it and
+// the next Snapshot is new. Called with mu held.
+func (e *Engine) touch() {
+	e.dirty = true
+	e.version.Add(1)
+}
+
+// later runs fn under mu and leaves the save to the next tick, so a burst of
+// background updates is saved once.
+func (e *Engine) later(fn func()) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	fn()
-	if err := e.state.Save(e.Root); err != nil {
-		e.notify("save failed: %v", err)
-	}
+	e.touch()
 }
 
 func (e *Engine) find(id string) *store.Task {
@@ -243,6 +328,7 @@ func (e *Engine) WriteDefaultBoard() error {
 		return err
 	}
 	e.boardFound = true
+	e.version.Add(1)
 	return nil
 }
 
@@ -350,6 +436,7 @@ func (e *Engine) reload(notice bool) {
 	e.boardStamp = stamp
 	if err == nil {
 		e.board, e.boardFound = board, found
+		e.version.Add(1)
 	}
 	e.mu.Unlock()
 	if err != nil {
@@ -761,6 +848,7 @@ func (e *Engine) archiveStale(now time.Time) func() {
 		}
 		if now.Sub(t.UpdatedAt) > after {
 			t.Archived = true
+			e.touch()
 			t.AddLog("Archived after " + e.board.ArchiveDoneAfter + " in Done")
 			owners = append(owners, e.owner(t).ID)
 		}
@@ -910,6 +998,7 @@ func (e *Engine) stopOrDefer(owner *store.Task) {
 	if busy {
 		sess.StopPending = true
 		sess.RespawnPending = false
+		e.touch()
 		wait = stopWait(sess)
 	}
 	e.mu.Unlock()
@@ -938,17 +1027,23 @@ func (e *Engine) Start(id string) error {
 	if t == nil {
 		return errors.New("task not found")
 	}
+	return e.startLocked(t, owner, "")
+}
+
+// startLocked is Start with the group lock held, typing message once the
+// agent is ready.
+func (e *Engine) startLocked(card, owner *store.Task, message string) error {
 	if err := e.externalCheck(owner); err != nil {
 		return err
 	}
-	col, err := e.startColumn(t)
+	col, err := e.startColumn(card)
 	if err != nil {
 		return err
 	}
 	e.mu.Lock()
 	entering := len(owner.Sessions) == 0 && col.IsAgent()
 	e.mu.Unlock()
-	return e.activate(t, col, col, "", entering, true)
+	return e.activate(card, col, col, message, entering, true)
 }
 
 // TakeOver kills the process running the task's conversation in another
@@ -1063,6 +1158,7 @@ func (e *Engine) SuspendAll() []Handoff {
 			if s.Started {
 				h.SessionID = s.AgentSessionID
 				s.HandedOff = true
+				e.touch()
 			}
 			out = append(out, h)
 		}
@@ -1527,12 +1623,12 @@ func (e *Engine) activate(card *store.Task, col, from config.Column, message str
 	interrupt := busy && mode == "plan" && sess.PermissionMode != "plan" && !sess.RespawnPending
 	waits := changed && !busy && !later && restarts(sess, col, mode, worktree) && waitsForBackground(sess, mode)
 	name := ""
-	if waits {
+	if waits || busy {
 		sess.RespawnPending = true
+		e.touch()
 	}
 	if busy {
 		name = sess.Tmux
-		sess.RespawnPending = true
 	}
 	e.mu.Unlock()
 	if stale != "" {
@@ -1645,6 +1741,7 @@ func (e *Engine) moveIntoWorktree(cardID string) {
 	e.mu.Lock()
 	if s := owner.Sessions[key]; s != nil && s.Status == store.StatusRunning && settingsDiffer(s, cur, e.board.PermissionMode(cur), e.dirOf(owner)) {
 		s.RespawnPending = true
+		e.touch()
 		idle = s.Activity == store.ActivityIdle || s.Activity == store.ActivityStarting
 	}
 	e.mu.Unlock()
@@ -1856,6 +1953,7 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch claude.La
 	s.Cwd = worktree
 	s.ClearSchedules()
 	s.SpawnedAt = time.Now()
+	e.touch()
 	env := map[string]string{
 		"DROVER_TASK_ID":     t.ID,
 		"DROVER_TASK_NUMBER": fmt.Sprint(t.Number),
@@ -1913,6 +2011,7 @@ func (e *Engine) sendPending(t *store.Task, key string, p store.Pending) {
 	name := s.Tmux
 	if !ready {
 		s.Pending = append(s.Pending, p)
+		e.touch()
 		e.mu.Unlock()
 		return
 	}
@@ -1921,6 +2020,7 @@ func (e *Engine) sendPending(t *store.Task, key string, p store.Pending) {
 	s.TurnInVisit = true
 	s.TurnEndRow = p.Row
 	s.UpdatedAt = time.Now()
+	e.touch()
 	e.mu.Unlock()
 
 	defer e.lockTyping(name)()
@@ -1948,13 +2048,19 @@ func (e *Engine) lockTyping(name string) func() {
 	return typing.(*sync.Mutex).Unlock
 }
 
-// Send is the user typing a message for the task's current agent.
+// Send is the user typing a message for the task's current agent. A suspended
+// agent is resumed first and gets the message once it is ready.
 func (e *Engine) Send(id, text string) error {
 	card, t, unlock := e.lockGroup(id)
 	defer unlock()
 	e.mu.Lock()
 	if card != nil {
 		s := t.Sessions[store.MainSession]
+		if s != nil && s.Status == store.StatusSuspended {
+			driver := store.Driver(e.state.Tasks, t)
+			e.mu.Unlock()
+			return e.startLocked(driver, t, text)
+		}
 		if s == nil || (s.Status != store.StatusRunning && s.Status != store.StatusQueued) {
 			t = nil
 		} else if s.StopPending {

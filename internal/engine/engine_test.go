@@ -126,7 +126,7 @@ func desktopNotified(prefix string) []string {
 // isolateTmux points tmux at a socket of this test run, so no test touches
 // your own sessions, and records desktop notifications instead of sending them.
 // The record starts empty for each test.
-func isolateTmux(t *testing.T) {
+func isolateTmux(t testing.TB) {
 	t.Helper()
 	testSetup.Do(func() {
 		tmux.Socket = fmt.Sprintf("kt-test-%d", os.Getpid())
@@ -518,6 +518,52 @@ func TestSendRefusedWhileStopPending(t *testing.T) {
 	}
 	if err := e.Send(task.ID, "more work"); err == nil {
 		t.Fatal("a message to an agent that is about to stop would be dropped")
+	}
+}
+
+func TestSendResumesASuspendedAgent(t *testing.T) {
+	root, _ := setupProject(t)
+	writeBoard(root, []byte(`{"columns":[
+	  {"id":"backlog","name":"Backlog"},
+	  {"id":"exec","name":"Executing","autoSpawn":true},
+	  {"id":"done","name":"Done","role":"done"}]}`))
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runEngine(t, e)
+
+	task := e.CreateTask("Wake me", "")
+	if err := e.Move(task.ID, "exec", MoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, "first turn to end", func(t *store.Task) bool {
+		s := t.Sessions[store.MainSession]
+		return s != nil && s.Activity == store.ActivityIdle && s.Started
+	})
+	e.Suspend(task.ID)
+	if s := e.Snapshot().Tasks[0].Sessions[store.MainSession]; s.Status != store.StatusSuspended {
+		t.Fatalf("status = %s, want suspended", s.Status)
+	}
+	if err := e.Send(task.ID, "after the nap"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, "the resumed agent to get the message", func(t *store.Task) bool {
+		s := t.Sessions[store.MainSession]
+		return s.Activity == store.ActivityIdle && strings.Contains(readFile(os.Getenv("FAKE_LOG")), "typed:after the nap")
+	})
+	if n := strings.Count(readFile(os.Getenv("FAKE_LOG")), "typed:after the nap"); n != 1 {
+		t.Errorf("the message was typed %d times", n)
+	}
+
+	if err := e.Move(task.ID, "done", MoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Send(task.ID, "from done"); err == nil || !strings.Contains(err.Error(), "move the task out") {
+		t.Errorf("Send in Done = %v, want the move-out error", err)
+	}
+	if s := e.Snapshot().Tasks[0].Sessions[store.MainSession]; s.Status != store.StatusSuspended {
+		t.Errorf("status = %s, want it to stay suspended", s.Status)
 	}
 }
 

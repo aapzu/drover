@@ -718,6 +718,55 @@ func TestColumnsThatDoNotFitStayWithinTheBoard(t *testing.T) {
 	}
 }
 
+func TestFrameMemoDoesNotChangeWhatIsDrawn(t *testing.T) {
+	m := testModel(120, 30, 2, 3)
+	m.snap.Tasks[1].GroupID = m.snap.Tasks[0].ID
+	m.snap.Tasks[2].GroupID = m.snap.Tasks[0].ID
+	m.eng = &engine.Engine{Root: t.TempDir()}
+	l := m.layout()
+
+	plain := m.renderMain(l)
+	memoed := m
+	memoed.memo = &frameMemo{groups: map[string]*cardGroup{}}
+	if got := memoed.renderMain(l); got != plain {
+		t.Errorf("memoised board differs:\n%s\nwant\n%s", got, plain)
+	}
+	if m.View() != m.View() {
+		t.Error("View is not repeatable")
+	}
+	if m.memo != nil {
+		t.Error("View left its memo on the model")
+	}
+	owner := m.snap.Tasks[0]
+	if g := memoed.groupOf(owner); g == nil || memoed.groupOf(m.snap.Tasks[1]) != g {
+		t.Error("cards of one group don't share their group")
+	}
+	if memoed.groupOf(m.snap.Tasks[3]) != nil || !hasGroup(memoed.memo, m.snap.Tasks[3].ID) {
+		t.Error("a card of its own isn't remembered as such")
+	}
+}
+
+func TestTicksDoNotCaptureWhileACardIsDragged(t *testing.T) {
+	captures := func(m Model) bool {
+		_, cmd := update(m, tickMsg{})
+		return hasMsg(msgTypes(cmd), "previewMsg")
+	}
+	m := liveCard(t, "a")
+	m.mode, m.frame = modeBoard, 1
+	if !captures(m) {
+		t.Fatal("a tick on the board didn't capture")
+	}
+	m.drag = dragState{kind: dragCard, task: m.current().ID}
+	if captures(m) {
+		t.Error("a tick captured during a card drag")
+	}
+}
+
+func hasGroup(memo *frameMemo, id string) bool {
+	_, ok := memo.groups[id]
+	return ok
+}
+
 func TestLiveViewShowsTheAgentCursorOnlyWhileLive(t *testing.T) {
 	forceColor(t)
 	m := testModel(120, 40, 1, 1)
