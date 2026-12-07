@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.31.9](https://github.com/aapzu/drover/compare/v0.31.8...v0.31.9) - 2026-12-07
+
+- Scrolling fast in live mode no longer types pieces of mouse reports into the agent.
+
 ## [0.31.8](https://github.com/aapzu/drover/compare/v0.31.7...v0.31.8) - 2026-12-07
 
 - The board no longer stalls when it has many cards with open PRs
