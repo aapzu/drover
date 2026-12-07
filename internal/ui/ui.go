@@ -106,12 +106,13 @@ type sessionStartedMsg struct {
 }
 
 type Model struct {
-	eng      *engine.Engine
-	snap     engine.Snapshot
-	focused  string
-	attached string
-	branch   string
-	snapBusy bool
+	eng       *engine.Engine
+	snap      engine.Snapshot
+	focused   string
+	attached  string
+	branch    string
+	snapBusy  bool
+	snapAsked time.Time
 
 	startingReview bool
 	startingQuick  bool
@@ -734,8 +735,13 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		default:
 		}
 		cmds := []tea.Cmd{tick()}
-		if !m.snapBusy {
-			m.snapBusy = true
+		now := time.Now()
+		switch {
+		case m.snapBusy:
+		case m.eng != nil && m.eng.Version() == m.snap.Version && now.Sub(m.snapAsked) < snapBackstop:
+			m.snap.At = now
+		default:
+			m.snapBusy, m.snapAsked = true, now
 			cmds = append(cmds, m.snapshot())
 		}
 		dragging := m.drag.kind == dragCard
@@ -1006,6 +1012,10 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	return m, nil
 }
+
+// snapBackstop bounds how long the board can show a snapshot that a missed
+// Version bump left out of date.
+const snapBackstop = 10 * time.Second
 
 func (m Model) snapshot() tea.Cmd {
 	eng := m.eng
