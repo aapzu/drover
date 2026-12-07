@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -530,8 +532,8 @@ func TestACardInBothFilesLoadsOnceFromTheState(t *testing.T) {
 	if err := got.Save("/x/repo"); err != nil {
 		t.Fatal(err)
 	}
-	if again, _ := Load("/x/repo"); len(again.Archive) != 0 {
-		t.Error("the duplicate stayed in archive.json")
+	if ids := archivedIDs(t); len(ids) != 0 {
+		t.Errorf("archive.json still holds %v", ids)
 	}
 }
 
@@ -640,5 +642,120 @@ func TestAFailedSaveNeverLosesAMovingCard(t *testing.T) {
 	}
 	if got, _ := Load("/x/repo"); len(got.Tasks) != 1 || len(got.Archive) != 0 {
 		t.Fatalf("after the retry Tasks = %+v, Archive = %+v", got.Tasks, got.Archive)
+	}
+}
+
+// archivedIDs reads archive.json directly, without Load's dedupe.
+func archivedIDs(t *testing.T) []string {
+	t.Helper()
+	data, err := os.ReadFile(archiveFile(Dir("/x/repo")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var a archive
+	if err := json.Unmarshal(data, &a); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, task := range a.Tasks {
+		ids = append(ids, task.ID)
+	}
+	return ids
+}
+
+// frozenState saves a state with a live card "live" and card "x" in archive.json.
+func frozenState(t *testing.T) {
+	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := &State{NextNumber: 3, Tasks: []*Task{{ID: "live", Number: 1}, archivedCard("x", 2)}}
+	s.Freeze(func(group []*Task) bool { return group[0].Archived })
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mustKeep(t *testing.T, when string) {
+	t.Helper()
+	got, err := Load("/x/repo")
+	if err != nil || got.ByNumber(2) == nil {
+		t.Fatalf("%s: card x is in neither file: %+v, %v", when, got, err)
+	}
+}
+
+func TestAnUnreadableArchiveFailsTheLoadAndIsKept(t *testing.T) {
+	for name, content := range map[string]string{"corrupt": `{"tasks":[`, "empty": ""} {
+		t.Run(name, func(t *testing.T) {
+			frozenState(t)
+			file := archiveFile(Dir("/x/repo"))
+			os.WriteFile(file, []byte(content), 0o644)
+			if _, err := Load("/x/repo"); err == nil || !strings.Contains(err.Error(), file) || !strings.Contains(err.Error(), "move it aside") {
+				t.Errorf("Load = %v, want an error naming %s with guidance", err, file)
+			}
+			if data, _ := os.ReadFile(file); string(data) != content {
+				t.Errorf("archive.json was changed to %q", data)
+			}
+		})
+	}
+}
+
+func TestAMissingArchiveFailsTheLoad(t *testing.T) {
+	frozenState(t)
+	os.Remove(archiveFile(Dir("/x/repo")))
+	if _, err := Load("/x/repo"); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Errorf("Load = %v, want an error about the missing archive.json", err)
+	}
+}
+
+func TestTwoProcessesNeverLoseAThawedCard(t *testing.T) {
+	frozenState(t)
+	a, _ := Load("/x/repo")
+	b, _ := Load("/x/repo")
+	if b.Thaw("x") == nil {
+		t.Fatal("x was not archived")
+	}
+	if err := b.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	a.Tasks[0].Title = "changed"
+	if err := a.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	mustKeep(t, "a stale process saved after another thawed x")
+}
+
+func TestAThawBeforeAFailedFirstSaveKeepsTheCard(t *testing.T) {
+	frozenState(t)
+	s, _ := Load("/x/repo")
+	s.Tasks = append(s.Tasks, archivedCard("y", 3))
+	s.Freeze(func(group []*Task) bool { return group[0].ID == "y" })
+	s.Thaw("x")
+	tmp := stateFile(Dir("/x/repo")) + ".tmp"
+	os.MkdirAll(tmp, 0o755)
+	if err := s.Save("/x/repo"); err == nil {
+		t.Fatal("Save wrote state.json over a directory")
+	}
+	os.Remove(tmp)
+	mustKeep(t, "a thaw while archive.json was due first")
+}
+
+func TestADeletedThawedCardLeavesTheArchive(t *testing.T) {
+	frozenState(t)
+	s, _ := Load("/x/repo")
+	s.Thaw("x")
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if ids := archivedIDs(t); !reflect.DeepEqual(ids, []string{"x"}) {
+		t.Fatalf("archive.json = %v, want x kept until the next start", ids)
+	}
+	s.Tasks = slices.DeleteFunc(s.Tasks, func(t *Task) bool { return t.ID == "x" })
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if ids := archivedIDs(t); len(ids) != 0 {
+		t.Errorf("archive.json = %v after x was deleted", ids)
+	}
+	if got, _ := Load("/x/repo"); got.ByNumber(2) != nil {
+		t.Error("the deleted card came back")
 	}
 }

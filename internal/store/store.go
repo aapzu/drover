@@ -46,9 +46,16 @@ const MainSession = "main"
 type State struct {
 	NextNumber int     `json:"nextNumber"`
 	Tasks      []*Task `json:"tasks"`
+	// HasArchive is set once archive.json holds cards, so Load can tell a lost
+	// archive.json from one that was never written.
+	HasArchive bool `json:"hasArchive,omitempty"`
 	// Archive is kept in archive.json. Its cards never change in place: Thaw
 	// moves copies back to Tasks first.
 	Archive []*Task `json:"-"`
+	// thawed keeps the archived records of thawed cards in archive.json until
+	// state.json holds the card or it was deleted, so no failed or interleaved
+	// write can leave a card in neither file.
+	thawed []*Task
 
 	savedFile    string
 	saved        []byte
@@ -340,7 +347,7 @@ func (s *State) Thaw(id string) *Task {
 		}
 	}
 	s.Archive = slices.DeleteFunc(s.Archive, func(a *Task) bool { return slices.Contains(group, a) })
-	s.archiveDirty = true
+	s.thawed = append(s.thawed, group...)
 	return thawed
 }
 
@@ -434,6 +441,9 @@ func Load(root string) (*State, error) {
 func (s *State) loadArchive(dir string) error {
 	file := archiveFile(dir)
 	data, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) && s.HasArchive {
+		return fmt.Errorf("%s is missing, but state.json says archived cards were saved there; restore it, or remove \"hasArchive\" from state.json to start without them", file)
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -442,7 +452,7 @@ func (s *State) loadArchive(dir string) error {
 	}
 	var a archive
 	if err := json.Unmarshal(data, &a); err != nil {
-		return fmt.Errorf("%s: %w", file, err)
+		return fmt.Errorf("archived cards in %s can't be read (%w); fix the file or move it aside to start without them", file, err)
 	}
 	s.archiveFile = file
 	for _, t := range a.Tasks {
@@ -460,7 +470,8 @@ func (s *State) loadArchive(dir string) error {
 // a crash between them never loses one.
 func (s *State) Save(root string) error {
 	dir := Dir(root)
-	if s.archiveFirst {
+	s.HasArchive = len(s.Archive)+len(s.thawed) > 0
+	if s.archiveFirst || s.HasArchive && archiveFile(dir) != s.archiveFile {
 		if err := s.saveArchive(dir); err != nil {
 			return err
 		}
@@ -476,21 +487,33 @@ func (s *State) Save(root string) error {
 		}
 		s.savedFile, s.saved = file, data
 	}
+	s.dropDeletedThawed()
 	return s.saveArchive(dir)
+}
+
+// dropDeletedThawed forgets the archived records of thawed cards that were
+// since deleted. Called once state.json no longer holds them.
+func (s *State) dropDeletedThawed() {
+	n := len(s.thawed)
+	s.thawed = slices.DeleteFunc(s.thawed, func(t *Task) bool { return find(s.Tasks, t.ID) == nil })
+	if len(s.thawed) != n {
+		s.archiveDirty = true
+	}
 }
 
 func (s *State) saveArchive(dir string) error {
 	file := archiveFile(dir)
+	archived := slices.Concat(s.Archive, s.thawed)
 	if !s.archiveDirty {
-		if len(s.Archive) == 0 || file == s.archiveFile && exists(file) {
+		if len(archived) == 0 || file == s.archiveFile && exists(file) {
 			return nil
 		}
 	}
-	data, err := json.Marshal(archive{Tasks: s.Archive})
+	data, err := json.Marshal(archive{Tasks: archived})
 	if err != nil {
 		return err
 	}
-	if err := writeFile(file, data); err != nil {
+	if err := writeDurable(file, data); err != nil {
 		return err
 	}
 	s.archiveFile, s.archiveDirty, s.archiveFirst = file, false, false
@@ -505,6 +528,37 @@ func writeFile(file string, data []byte) error {
 		return err
 	}
 	return os.Rename(file+".tmp", file)
+}
+
+// writeDurable is writeFile synced to disk, rename included, so a later write
+// of state.json can't reach the disk before it after a power loss.
+func writeDurable(file string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(file+".tmp", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(file+".tmp", file); err != nil {
+		return err
+	}
+	d, err := os.Open(filepath.Dir(file))
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
 }
 
 func exists(file string) bool {

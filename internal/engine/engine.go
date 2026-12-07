@@ -122,7 +122,11 @@ func New(root string) (*Engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load task state: %w", err)
 	}
-	state.Freeze(cold)
+	if state.Freeze(cold) > 0 {
+		if err := state.Save(root); err != nil {
+			return nil, fmt.Errorf("move archived cards to archive.json: %w", err)
+		}
+	}
 	e := &Engine{
 		Root:                 root,
 		ProjectName:          filepath.Base(root),
