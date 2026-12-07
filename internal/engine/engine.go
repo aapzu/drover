@@ -892,17 +892,23 @@ func (e *Engine) Start(id string) error {
 	if t == nil {
 		return errors.New("task not found")
 	}
+	return e.startLocked(t, owner, "")
+}
+
+// startLocked is Start with the group lock held, typing message once the
+// agent is ready.
+func (e *Engine) startLocked(card, owner *store.Task, message string) error {
 	if err := e.externalCheck(owner); err != nil {
 		return err
 	}
-	col, err := e.startColumn(t)
+	col, err := e.startColumn(card)
 	if err != nil {
 		return err
 	}
 	e.mu.Lock()
 	entering := len(owner.Sessions) == 0 && col.IsAgent()
 	e.mu.Unlock()
-	return e.activate(t, col, col, "", entering, true)
+	return e.activate(card, col, col, message, entering, true)
 }
 
 // TakeOver kills the process running the task's conversation in another
@@ -1902,13 +1908,19 @@ func (e *Engine) lockTyping(name string) func() {
 	return typing.(*sync.Mutex).Unlock
 }
 
-// Send is the user typing a message for the task's current agent.
+// Send is the user typing a message for the task's current agent. A suspended
+// agent is resumed first and gets the message once it is ready.
 func (e *Engine) Send(id, text string) error {
 	card, t, unlock := e.lockGroup(id)
 	defer unlock()
 	e.mu.Lock()
 	if card != nil {
 		s := t.Sessions[store.MainSession]
+		if s != nil && s.Status == store.StatusSuspended {
+			driver := store.Driver(e.state.Tasks, t)
+			e.mu.Unlock()
+			return e.startLocked(driver, t, text)
+		}
 		if s == nil || (s.Status != store.StatusRunning && s.Status != store.StatusQueued) {
 			t = nil
 		} else if s.StopPending {

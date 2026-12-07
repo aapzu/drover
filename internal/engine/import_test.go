@@ -456,6 +456,17 @@ func TestPollExternalReleasesAnAgentWhoseProcessIsGone(t *testing.T) {
 	}
 }
 
+func TestSendDoesNotResumeAConversationRunningElsewhere(t *testing.T) {
+	registerLive(t, "sid", "idle")
+	e := bareEngine(t)
+	card := &store.Task{ID: "a", Number: 3, Sessions: map[string]*store.Session{store.MainSession: {Imported: true, Status: store.StatusSuspended, AgentSessionID: "sid"}}}
+	e.state.Tasks = []*store.Task{card}
+	var ext *ExternalError
+	if err := e.Send(card.ID, "hi"); !errors.As(err, &ext) || card.Sessions[store.MainSession].Status != store.StatusExternal {
+		t.Errorf("Send = %v, session %+v", err, card.Sessions[store.MainSession])
+	}
+}
+
 func TestExternalCheckRefusesAConversationRunningElsewhere(t *testing.T) {
 	registerLive(t, "sid", "idle")
 	e := bareEngine(t)
