@@ -62,6 +62,9 @@ type Engine struct {
 	settingsMu       sync.Mutex
 	settings         map[string]cachedSettings
 
+	// version goes up whenever what Snapshot returns may have changed.
+	version atomic.Uint64
+
 	mu         sync.Mutex
 	state      *store.State
 	dirty      bool
@@ -177,11 +180,18 @@ type Snapshot struct {
 	// At is when the state was read, under the engine's lock. A snapshot with
 	// an earlier At is older.
 	At time.Time
+	// Version is the engine's Version when the state was read: a later
+	// snapshot with the same Version holds the same state.
+	Version uint64
 }
+
+// Version changes whenever a new Snapshot may differ from the last one.
+func (e *Engine) Version() uint64 { return e.version.Load() }
 
 func (e *Engine) Snapshot() Snapshot {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	version := e.version.Load()
 	busy := map[string]string{}
 	e.busy.Range(func(id, what any) bool {
 		busy[id.(string)] = what.(string)
@@ -195,15 +205,16 @@ func (e *Engine) Snapshot() Snapshot {
 			live[t.ID] = name
 		}
 	}
-	return Snapshot{Board: e.board, BoardFound: e.boardFound, Tasks: tasks, Busy: busy, Live: live, Running: e.runningCount(), MaxConcurrent: e.limit(), RepoURL: e.repoURL, At: time.Now()}
+	return Snapshot{Board: e.board, BoardFound: e.boardFound, Tasks: tasks, Busy: busy, Live: live, Running: e.runningCount(), MaxConcurrent: e.limit(), RepoURL: e.repoURL, At: time.Now(), Version: version}
 }
 
 func (e *Engine) setBusy(id, what string) {
 	if what == "" {
 		e.busy.Delete(id)
-		return
+	} else {
+		e.busy.Store(id, what)
 	}
-	e.busy.Store(id, what)
+	e.version.Add(1)
 }
 
 // saveBackstop bounds how long a change made without touch stays unsaved,
@@ -248,9 +259,12 @@ func (e *Engine) track(fn func()) {
 	e.lastSave = time.Now()
 }
 
-// touch marks the state as changed, so the next with or track saves it.
-// Called with mu held.
-func (e *Engine) touch() { e.dirty = true }
+// touch marks the state as changed, so the next with or track saves it and
+// the next Snapshot is new. Called with mu held.
+func (e *Engine) touch() {
+	e.dirty = true
+	e.version.Add(1)
+}
 
 // later runs fn under mu and leaves the save to the next tick, so a burst of
 // background updates is saved once.
@@ -292,6 +306,7 @@ func (e *Engine) WriteDefaultBoard() error {
 		return err
 	}
 	e.boardFound = true
+	e.version.Add(1)
 	return nil
 }
 
@@ -353,6 +368,7 @@ func (e *Engine) reload(notice bool) {
 	e.boardStamp = stamp
 	if err == nil {
 		e.board, e.boardFound = board, found
+		e.version.Add(1)
 	}
 	e.mu.Unlock()
 	if err != nil {

@@ -112,6 +112,23 @@ func startProfile(path string) (func(), error) {
 	return func() { pprof.StopCPUProfile(); f.Close() }, nil
 }
 
+// writeAllocs writes the allocations made since the start to path; an empty
+// path writes nothing.
+func writeAllocs(path string) {
+	if path == "" {
+		return
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "DROVER_MEMPROFILE: %v\n", err)
+		return
+	}
+	defer f.Close()
+	if err := pprof.Lookup("allocs").WriteTo(f, 0); err != nil {
+		fmt.Fprintf(os.Stderr, "DROVER_MEMPROFILE: %v\n", err)
+	}
+}
+
 func run(dir string) error {
 	if err := tmux.Available(); err != nil {
 		return fmt.Errorf("tmux is required to run agents: %w", err)
@@ -124,6 +141,7 @@ func run(dir string) error {
 		return err
 	}
 	defer stopProfile()
+	defer writeAllocs(os.Getenv("DROVER_MEMPROFILE"))
 	root, err := projectRoot(dir)
 	if err != nil {
 		return err
