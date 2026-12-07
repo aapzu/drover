@@ -122,6 +122,7 @@ func New(root string) (*Engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load task state: %w", err)
 	}
+	state.Freeze(cold)
 	e := &Engine{
 		Root:                 root,
 		ProjectName:          filepath.Base(root),
@@ -200,7 +201,7 @@ func (e *Engine) Snapshot() Snapshot {
 		busy[id.(string)] = what.(string)
 		return true
 	})
-	tasks := make([]*store.Task, len(e.state.Tasks))
+	tasks := make([]*store.Task, len(e.state.Tasks), len(e.state.Tasks)+len(e.state.Archive))
 	live := map[string]string{}
 	for i, t := range e.state.Tasks {
 		tasks[i] = t.Clone()
@@ -208,6 +209,8 @@ func (e *Engine) Snapshot() Snapshot {
 			live[t.ID] = name
 		}
 	}
+	// Archived cards never change, so the snapshot can share them.
+	tasks = append(tasks, e.state.Archive...)
 	snap := Snapshot{Board: e.board, BoardFound: e.boardFound, Tasks: tasks, Busy: busy, Live: live, Running: e.runningCount(), MaxConcurrent: e.limit(), RepoURL: e.repoURL, At: time.Now(), Version: version}
 	if checkTouched {
 		e.checkVersion(snap)
@@ -297,13 +300,46 @@ func (e *Engine) later(fn func()) {
 	e.touch()
 }
 
+// find returns the card id, thawing it when it is archived. Called with mu held.
 func (e *Engine) find(id string) *store.Task {
 	for _, t := range e.state.Tasks {
 		if t.ID == id {
 			return t
 		}
 	}
+	if t := e.state.Thaw(id); t != nil {
+		e.touch()
+		return t
+	}
 	return nil
+}
+
+// byNumber returns card #n, thawing it when it is archived. Called with mu held.
+func (e *Engine) byNumber(n int) *store.Task {
+	if t := e.state.ByNumber(n); t != nil {
+		return e.find(t.ID)
+	}
+	return nil
+}
+
+// cold reports whether a group can move to the archive: every card archived,
+// no worktree left and no agent that may still run. Only done at startup,
+// before anything holds a card that background work could still change.
+func cold(group []*store.Task) bool {
+	if group[0].WorktreePath != "" {
+		return false
+	}
+	for _, t := range group {
+		if !t.Archived {
+			return false
+		}
+		for _, s := range t.Sessions {
+			if s.Status == store.StatusRunning || s.Status == store.StatusQueued || s.Status == store.StatusExternal {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (e *Engine) lockTask(id string) func() {

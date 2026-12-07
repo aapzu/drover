@@ -445,3 +445,126 @@ func TestSaveRetriesAfterAFailedWrite(t *testing.T) {
 		t.Errorf("retry did not write the state: %+v, %v", got, err)
 	}
 }
+
+func archivedCard(id string, n int) *Task {
+	return &Task{ID: id, Number: n, Archived: true}
+}
+
+func TestFreezeMovesWholeGroupsToTheArchiveFile(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := &State{NextNumber: 6, Tasks: []*Task{
+		{ID: "live", Number: 1},
+		archivedCard("old", 2),
+		archivedCard("owner", 3),
+		{ID: "member", Number: 4, GroupID: "owner", Archived: true},
+		archivedCard("kept", 5),
+	}}
+	moved := s.Freeze(func(group []*Task) bool { return group[0].ID != "kept" && group[0].Archived })
+	if moved != 3 {
+		t.Fatalf("Freeze moved %d cards, want 3", moved)
+	}
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := Load("/x/repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := func(tasks []*Task) (out []string) {
+		for _, t := range tasks {
+			out = append(out, t.ID)
+		}
+		return out
+	}
+	if want := []string{"live", "kept"}; !reflect.DeepEqual(ids(got.Tasks), want) {
+		t.Errorf("Tasks = %v, want %v", ids(got.Tasks), want)
+	}
+	if want := []string{"old", "owner", "member"}; !reflect.DeepEqual(ids(got.Archive), want) {
+		t.Errorf("Archive = %v, want %v", ids(got.Archive), want)
+	}
+	if got.ByNumber(4) == nil {
+		t.Error("ByNumber doesn't find an archived card")
+	}
+}
+
+func TestThawMovesCopiesOfTheGroupBack(t *testing.T) {
+	owner, member, other := archivedCard("owner", 1), &Task{ID: "member", Number: 2, GroupID: "owner", Archived: true}, archivedCard("other", 3)
+	s := &State{Archive: []*Task{owner, member, other}}
+
+	got := s.Thaw("member")
+	if got == nil || got == member || got.ID != "member" {
+		t.Fatalf("Thaw = %p, want a copy of member", got)
+	}
+	if len(s.Tasks) != 2 || s.Tasks[0] == owner || s.Tasks[0].ID != "owner" {
+		t.Errorf("Tasks = %+v, want copies of the owner and member", s.Tasks)
+	}
+	if len(s.Archive) != 1 || s.Archive[0] != other {
+		t.Errorf("Archive = %+v, want only the other card", s.Archive)
+	}
+	if s.Thaw("member") != nil {
+		t.Error("a card thawed twice")
+	}
+}
+
+func TestACardInBothFilesLoadsOnceFromTheState(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := &State{NextNumber: 2, Archive: []*Task{archivedCard("a", 1)}}
+	s.archiveDirty = true
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	s.Tasks = []*Task{{ID: "a", Number: 1, Title: "restored"}}
+	s.archiveDirty = false
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := Load("/x/repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Tasks) != 1 || got.Tasks[0].Title != "restored" || len(got.Archive) != 0 {
+		t.Fatalf("Tasks = %+v, Archive = %+v", got.Tasks, got.Archive)
+	}
+	if err := got.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := Load("/x/repo"); len(again.Archive) != 0 {
+		t.Error("the duplicate stayed in archive.json")
+	}
+}
+
+func TestAnUnchangedArchiveIsNotRewritten(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := &State{NextNumber: 2, Tasks: []*Task{archivedCard("a", 1), {ID: "b", Number: 2}}}
+	s.Freeze(func(group []*Task) bool { return group[0].Archived })
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	file := archiveFile(Dir("/x/repo"))
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(file, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	loaded, _ := Load("/x/repo")
+	loaded.Tasks[0].Title = "changed"
+	if err := loaded.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(file); !info.ModTime().Equal(old) {
+		t.Error("a save that changed only active cards rewrote archive.json")
+	}
+}
+
+func TestNoArchiveFileWithoutArchivedCards(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := &State{NextNumber: 2, Tasks: []*Task{{ID: "a", Number: 1}}}
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(archiveFile(Dir("/x/repo"))); err == nil {
+		t.Error("archive.json was written with nothing archived")
+	}
+}

@@ -9,6 +9,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"iter"
 	"os"
 	"path/filepath"
 	"slices"
@@ -44,9 +46,19 @@ const MainSession = "main"
 type State struct {
 	NextNumber int     `json:"nextNumber"`
 	Tasks      []*Task `json:"tasks"`
+	// Archive holds the archived cards Freeze moved to archive.json, so saves
+	// skip them. Nothing changes a card while it is here: Thaw moves a copy
+	// back to Tasks first.
+	Archive []*Task `json:"-"`
 
 	savedFile string
 	saved     []byte
+	// archiveFile is where Archive was last read or written; archiveDirty is
+	// set when Archive changed since. archiveFirst writes archive.json before
+	// state.json, because Archive gained cards that Tasks lost.
+	archiveFile  string
+	archiveDirty bool
+	archiveFirst bool
 }
 
 type Task struct {
@@ -266,14 +278,87 @@ func find(tasks []*Task, id string) *Task {
 }
 
 // ByNumber returns the card numbered n, or nil. Quick tasks are never found,
-// so neither the CLI nor the assistant can reach one.
+// so neither the CLI nor the assistant can reach one. It finds archived cards
+// too, which must be thawed before they change.
 func (s *State) ByNumber(n int) *Task {
-	for _, t := range s.Tasks {
+	for t := range s.All() {
 		if t.Number == n && !t.Quick {
 			return t
 		}
 	}
 	return nil
+}
+
+// All yields the active cards, then the archived ones.
+func (s *State) All() iter.Seq[*Task] {
+	return func(yield func(*Task) bool) {
+		for _, t := range s.Tasks {
+			if !yield(t) {
+				return
+			}
+		}
+		for _, t := range s.Archive {
+			if !yield(t) {
+				return
+			}
+		}
+	}
+}
+
+// Freeze moves every group that cold accepts from Tasks to Archive. cold gets
+// the owner followed by its members. It returns how many cards moved.
+func (s *State) Freeze(cold func(group []*Task) bool) int {
+	frozen := map[*Task]bool{}
+	for _, t := range s.Tasks {
+		if Owner(s.Tasks, t) != t {
+			continue
+		}
+		if group := Members(s.Tasks, t); cold(group) {
+			for _, m := range group {
+				frozen[m] = true
+			}
+		}
+	}
+	if len(frozen) == 0 {
+		return 0
+	}
+	keep := s.Tasks[:0:0]
+	for _, t := range s.Tasks {
+		if frozen[t] {
+			s.Archive = append(s.Archive, t)
+		} else {
+			keep = append(keep, t)
+		}
+	}
+	s.Tasks = keep
+	s.archiveDirty, s.archiveFirst = true, true
+	return len(frozen)
+}
+
+// Thaw moves the archived card id back to Tasks with the rest of its group,
+// as copies, and returns its copy; nil when id is not archived.
+func (s *State) Thaw(id string) *Task {
+	t := find(s.Archive, id)
+	if t == nil {
+		return nil
+	}
+	owner := Owner(s.Archive, t)
+	var thawed *Task
+	keep := s.Archive[:0:0]
+	for _, a := range s.Archive {
+		if a != owner && a.GroupID != owner.ID {
+			keep = append(keep, a)
+			continue
+		}
+		c := a.Clone()
+		s.Tasks = append(s.Tasks, c)
+		if a == t {
+			thawed = c
+		}
+	}
+	s.Archive = keep
+	s.archiveDirty = true
+	return thawed
 }
 
 // Owner returns the task that holds t's sessions and worktree.
@@ -331,6 +416,12 @@ func XDGDir(env string, fallback ...string) string {
 
 func stateFile(dir string) string { return filepath.Join(dir, "state.json") }
 
+func archiveFile(dir string) string { return filepath.Join(dir, "archive.json") }
+
+type archive struct {
+	Tasks []*Task `json:"tasks"`
+}
+
 func Load(root string) (*State, error) {
 	data, err := os.ReadFile(stateFile(Dir(root)))
 	if errors.Is(err, os.ErrNotExist) {
@@ -348,32 +439,90 @@ func Load(root string) (*State, error) {
 	}
 	s.savedFile = stateFile(Dir(root))
 	s.saved, _ = json.Marshal(s)
+	if err := s.loadArchive(Dir(root)); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 
+// loadArchive reads archive.json, dropping cards that state.json also holds:
+// a crash between the two writes leaves a card in both.
+func (s *State) loadArchive(dir string) error {
+	file := archiveFile(dir)
+	data, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var a archive
+	if err := json.Unmarshal(data, &a); err != nil {
+		return fmt.Errorf("%s: %w", file, err)
+	}
+	s.archiveFile = file
+	for _, t := range a.Tasks {
+		if find(s.Tasks, t.ID) != nil {
+			s.archiveDirty = true
+			continue
+		}
+		s.Archive = append(s.Archive, t)
+	}
+	return nil
+}
+
 // Save writes atomically so a crash never leaves a truncated state file. It
-// skips the write when nothing changed since the last Save to the same file.
+// skips state.json when nothing changed since the last Save to the same file,
+// and archive.json unless Archive changed. Of the two, the file that gained a
+// card is written first, so a crash between them never loses one.
 func (s *State) Save(root string) error {
 	dir := Dir(root)
+	if s.archiveFirst {
+		if err := s.saveArchive(dir); err != nil {
+			return err
+		}
+	}
 	data, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
 	file := stateFile(dir)
-	if file == s.savedFile && bytes.Equal(data, s.saved) {
-		if _, err := os.Stat(file); err == nil {
-			return nil
+	if file != s.savedFile || !bytes.Equal(data, s.saved) || !exists(file) {
+		if err := writeFile(file, data); err != nil {
+			return err
 		}
+		s.savedFile, s.saved = file, data
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	return s.saveArchive(dir)
+}
+
+func (s *State) saveArchive(dir string) error {
+	file := archiveFile(dir)
+	if !s.archiveDirty && (file == s.archiveFile || len(s.Archive) == 0) {
+		return nil
+	}
+	data, err := json.Marshal(archive{Tasks: s.Archive})
+	if err != nil {
+		return err
+	}
+	if err := writeFile(file, data); err != nil {
+		return err
+	}
+	s.archiveFile, s.archiveDirty, s.archiveFirst = file, false, false
+	return nil
+}
+
+func writeFile(file string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return err
 	}
 	if err := os.WriteFile(file+".tmp", data, 0o644); err != nil {
 		return err
 	}
-	if err := os.Rename(file+".tmp", file); err != nil {
-		return err
-	}
-	s.savedFile, s.saved = file, data
-	return nil
+	return os.Rename(file+".tmp", file)
+}
+
+func exists(file string) bool {
+	_, err := os.Stat(file)
+	return err == nil
 }

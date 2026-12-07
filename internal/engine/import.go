@@ -48,7 +48,7 @@ func externalSession(t *store.Task) *store.Session {
 func (e *Engine) DiscoverSessions(limit int) (found []claude.Found, more bool) {
 	skip := map[string]bool{}
 	e.mu.Lock()
-	for _, t := range e.state.Tasks {
+	for t := range e.state.All() {
 		for _, s := range t.Sessions {
 			skip[s.AgentSessionID] = true
 		}
@@ -88,7 +88,7 @@ func (e *Engine) ImportSessions(found []claude.Found) int {
 		}
 		reply := claude.LastAssistantText(f.TranscriptPath)
 		e.with(func() {
-			for _, t := range e.state.Tasks {
+			for t := range e.state.All() {
 				for _, s := range t.Sessions {
 					if s.AgentSessionID == f.SessionID {
 						return
@@ -361,7 +361,7 @@ func (e *Engine) withoutImported(issues []Issue) []Issue {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	have := map[string]bool{}
-	for _, t := range e.state.Tasks {
+	for t := range e.state.All() {
 		if t.Issue != nil {
 			have[t.Issue.ID] = true
 		}
@@ -388,7 +388,7 @@ func (e *Engine) ImportIssues(issues []Issue) []*store.Task {
 	var added []*store.Task
 	for _, i := range issues {
 		e.with(func() {
-			for _, t := range e.state.Tasks {
+			for t := range e.state.All() {
 				if t.Issue != nil && t.Issue.ID == i.ID {
 					return
 				}
@@ -475,7 +475,7 @@ func (e *Engine) withoutReviewing(me string, requested, reviewed []gh.Found) []R
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	skip := map[string]bool{}
-	for _, t := range e.state.Tasks {
+	for t := range e.state.All() {
 		if t.PR != nil {
 			skip[t.PR.URL] = true
 		}
@@ -528,7 +528,7 @@ func (e *Engine) ImportReviews(prs []ReviewPR) []*store.Task {
 	var added []*store.Task
 	for _, p := range prs {
 		e.with(func() {
-			for _, t := range e.state.Tasks {
+			for t := range e.state.All() {
 				if t.PR != nil && t.PR.URL == p.URL {
 					return
 				}
