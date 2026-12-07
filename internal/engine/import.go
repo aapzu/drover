@@ -528,10 +528,8 @@ func (e *Engine) ImportReviews(prs []ReviewPR) []*store.Task {
 	var added []*store.Task
 	for _, p := range prs {
 		e.with(func() {
-			for t := range e.state.All() {
-				if t.PR != nil && t.PR.URL == p.URL {
-					return
-				}
+			if e.claimed(p.URL) {
+				return
 			}
 			now := time.Now()
 			t := &store.Task{

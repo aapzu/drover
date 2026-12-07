@@ -46,18 +46,15 @@ const MainSession = "main"
 type State struct {
 	NextNumber int     `json:"nextNumber"`
 	Tasks      []*Task `json:"tasks"`
-	// Archive holds the archived cards Freeze moved to archive.json, so saves
-	// skip them. Nothing changes a card while it is here: Thaw moves a copy
-	// back to Tasks first.
+	// Archive is kept in archive.json. Its cards never change in place: Thaw
+	// moves copies back to Tasks first.
 	Archive []*Task `json:"-"`
 
-	savedFile string
-	saved     []byte
-	// archiveFile is where Archive was last read or written; archiveDirty is
-	// set when Archive changed since. archiveFirst writes archive.json before
-	// state.json, because Archive gained cards that Tasks lost.
+	savedFile    string
+	saved        []byte
 	archiveFile  string
 	archiveDirty bool
+	// archiveFirst writes archive.json before state.json: Archive gained cards.
 	archiveFirst bool
 }
 
@@ -306,33 +303,24 @@ func (s *State) All() iter.Seq[*Task] {
 }
 
 // Freeze moves every group that cold accepts from Tasks to Archive. cold gets
-// the owner followed by its members. It returns how many cards moved.
+// the owner followed by its members.
 func (s *State) Freeze(cold func(group []*Task) bool) int {
-	frozen := map[*Task]bool{}
+	before := len(s.Archive)
 	for _, t := range s.Tasks {
 		if Owner(s.Tasks, t) != t {
 			continue
 		}
 		if group := Members(s.Tasks, t); cold(group) {
-			for _, m := range group {
-				frozen[m] = true
-			}
+			s.Archive = append(s.Archive, group...)
 		}
 	}
-	if len(frozen) == 0 {
+	moved := s.Archive[before:]
+	if len(moved) == 0 {
 		return 0
 	}
-	keep := s.Tasks[:0:0]
-	for _, t := range s.Tasks {
-		if frozen[t] {
-			s.Archive = append(s.Archive, t)
-		} else {
-			keep = append(keep, t)
-		}
-	}
-	s.Tasks = keep
+	s.Tasks = slices.DeleteFunc(s.Tasks, func(t *Task) bool { return slices.Contains(moved, t) })
 	s.archiveDirty, s.archiveFirst = true, true
-	return len(frozen)
+	return len(moved)
 }
 
 // Thaw moves the archived card id back to Tasks with the rest of its group,
@@ -342,21 +330,16 @@ func (s *State) Thaw(id string) *Task {
 	if t == nil {
 		return nil
 	}
-	owner := Owner(s.Archive, t)
+	group := Members(s.Archive, Owner(s.Archive, t))
 	var thawed *Task
-	keep := s.Archive[:0:0]
-	for _, a := range s.Archive {
-		if a != owner && a.GroupID != owner.ID {
-			keep = append(keep, a)
-			continue
-		}
+	for _, a := range group {
 		c := a.Clone()
 		s.Tasks = append(s.Tasks, c)
 		if a == t {
 			thawed = c
 		}
 	}
-	s.Archive = keep
+	s.Archive = slices.DeleteFunc(s.Archive, func(a *Task) bool { return slices.Contains(group, a) })
 	s.archiveDirty = true
 	return thawed
 }
@@ -439,7 +422,6 @@ func Load(root string) (*State, error) {
 	if err := s.loadArchive(Dir(root)); err != nil {
 		return nil, err
 	}
-	// Without state.json, numbering must still continue past archived cards.
 	s.NextNumber = max(s.NextNumber, 1)
 	for t := range s.All() {
 		s.NextNumber = max(s.NextNumber, t.Number+1)
@@ -447,8 +429,8 @@ func Load(root string) (*State, error) {
 	return s, nil
 }
 
-// loadArchive reads archive.json, dropping cards that state.json also holds:
-// a crash between the two writes leaves a card in both.
+// loadArchive reads archive.json, dropping cards that state.json also holds,
+// which a crash between the two writes leaves behind.
 func (s *State) loadArchive(dir string) error {
 	file := archiveFile(dir)
 	data, err := os.ReadFile(file)
@@ -473,11 +455,9 @@ func (s *State) loadArchive(dir string) error {
 	return nil
 }
 
-// Save writes atomically so a crash never leaves a truncated state file. It
-// skips state.json when nothing changed since the last Save to the same file,
-// and archive.json unless Archive changed. Of the two, the file that gained a
-// card is written first, so a crash between them never loses one; at worst an
-// archived card thawed and deleted in one save comes back archived.
+// Save writes atomically so a crash never leaves a truncated state file. Of
+// state.json and archive.json, the one that gained a card is written first, so
+// a crash between them never loses one.
 func (s *State) Save(root string) error {
 	dir := Dir(root)
 	if s.archiveFirst {
@@ -501,8 +481,10 @@ func (s *State) Save(root string) error {
 
 func (s *State) saveArchive(dir string) error {
 	file := archiveFile(dir)
-	if !s.archiveDirty && (len(s.Archive) == 0 || file == s.archiveFile && exists(file)) {
-		return nil
+	if !s.archiveDirty {
+		if len(s.Archive) == 0 || file == s.archiveFile && exists(file) {
+			return nil
+		}
 	}
 	data, err := json.Marshal(archive{Tasks: s.Archive})
 	if err != nil {

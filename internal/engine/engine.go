@@ -201,9 +201,10 @@ func (e *Engine) Snapshot() Snapshot {
 		busy[id.(string)] = what.(string)
 		return true
 	})
-	// Archived cards never change, so the snapshot shares them. They go first
-	// so the newest card stays last.
-	tasks := slices.Grow(slices.Clone(e.state.Archive), len(e.state.Tasks))
+	// Archived cards never change, so the snapshot shares them, first so the
+	// newest card stays last.
+	tasks := make([]*store.Task, 0, len(e.state.Archive)+len(e.state.Tasks))
+	tasks = append(tasks, e.state.Archive...)
 	live := map[string]string{}
 	for _, t := range e.state.Tasks {
 		tasks = append(tasks, t.Clone())
@@ -302,10 +303,8 @@ func (e *Engine) later(fn func()) {
 
 // find returns the card id, thawing it when it is archived. Called with mu held.
 func (e *Engine) find(id string) *store.Task {
-	for _, t := range e.state.Tasks {
-		if t.ID == id {
-			return t
-		}
+	if t := e.active(id); t != nil {
+		return t
 	}
 	if t := e.state.Thaw(id); t != nil {
 		e.touch()
@@ -314,10 +313,10 @@ func (e *Engine) find(id string) *store.Task {
 	return nil
 }
 
-// peek returns the card id without thawing it, for lookups that change
-// nothing. Called with mu held.
-func (e *Engine) peek(id string) *store.Task {
-	for t := range e.state.All() {
+// active returns the card id unless it is archived, for lookups that change
+// nothing and have nothing to do with archived cards. Called with mu held.
+func (e *Engine) active(id string) *store.Task {
+	for _, t := range e.state.Tasks {
 		if t.ID == id {
 			return t
 		}
@@ -334,20 +333,15 @@ func (e *Engine) byNumber(n int) *store.Task {
 }
 
 // cold reports whether a group can move to the archive: every card archived,
-// no worktree left and no agent that may still run. Only done at startup,
-// before anything holds a card that background work could still change.
+// no worktree left and no agent that may still run. Freeze only runs at
+// startup, before background work holds any card it could still change.
 func cold(group []*store.Task) bool {
-	if group[0].WorktreePath != "" {
+	if group[0].WorktreePath != "" || agentRunning(group[0]) {
 		return false
 	}
 	for _, t := range group {
 		if !t.Archived {
 			return false
-		}
-		for _, s := range t.Sessions {
-			if s.Status == store.StatusRunning || s.Status == store.StatusQueued || s.Status == store.StatusExternal {
-				return false
-			}
 		}
 	}
 	return true
@@ -2083,7 +2077,7 @@ func (e *Engine) Send(id, text string) error {
 func (e *Engine) LiveSession(id string) (string, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	card := e.peek(id)
+	card := e.active(id)
 	if card == nil {
 		return "", false
 	}
@@ -2111,7 +2105,7 @@ func (e *Engine) liveSession(card *store.Task) (string, bool) {
 func (e *Engine) ExternalAttach(id string) (*exec.Cmd, bool) {
 	var owner *store.Task
 	e.mu.Lock()
-	if card := e.peek(id); card != nil {
+	if card := e.active(id); card != nil {
 		owner = e.owner(card)
 	}
 	e.mu.Unlock()
