@@ -1,7 +1,10 @@
 package engine
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -174,5 +177,25 @@ func TestTheNewestCardIsLastInTheSnapshot(t *testing.T) {
 	added := e.CreateTask("Newest", "")
 	if tasks := e.Snapshot().Tasks; tasks[len(tasks)-1].ID != added.ID {
 		t.Errorf("the last card is %q, want the newest", tasks[len(tasks)-1].Title)
+	}
+}
+
+func TestDiscoverSessionsSkipsArchivedCardsSessions(t *testing.T) {
+	_, e, _, _ := archivedBoard(t)
+	claudeDir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeDir)
+	os.MkdirAll(filepath.Join(claudeDir, "sessions"), 0o755)
+	for _, id := range []string{"sid-1", "abcdef12-other"} {
+		agent := exec.Command("sleep", "60")
+		if err := agent.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { agent.Process.Kill(); agent.Wait() })
+		entry, _ := json.Marshal(claude.Live{PID: agent.Process.Pid, SessionID: id, Cwd: e.Root, Status: "busy"})
+		os.WriteFile(filepath.Join(claudeDir, "sessions", fmt.Sprintf("%d.json", agent.Process.Pid)), entry, 0o644)
+	}
+	found, _ := e.DiscoverSessions(40)
+	if len(found) != 1 || found[0].SessionID != "abcdef12-other" {
+		t.Errorf("discover = %+v, want the archived card's session left out", found)
 	}
 }

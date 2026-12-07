@@ -63,6 +63,10 @@ type State struct {
 	archiveDirty bool
 	// archiveFirst writes archive.json before state.json: Archive gained cards.
 	archiveFirst bool
+	// syncState makes the next Save write state.json durably before dropping
+	// cards it holds from archive.json, even when it is unchanged: it may not
+	// have reached the disk yet.
+	syncState bool
 }
 
 type Task struct {
@@ -310,7 +314,8 @@ func (s *State) All() iter.Seq[*Task] {
 }
 
 // Freeze moves every group that cold accepts from Tasks to Archive. cold gets
-// the owner followed by its members.
+// the owner followed by its members. It must only run at startup, before
+// anything is thawed, or archive.json would hold a card twice.
 func (s *State) Freeze(cold func(group []*Task) bool) int {
 	before := len(s.Archive)
 	for _, t := range s.Tasks {
@@ -442,7 +447,7 @@ func (s *State) loadArchive(dir string) error {
 	file := archiveFile(dir)
 	data, err := os.ReadFile(file)
 	if errors.Is(err, os.ErrNotExist) && s.HasArchive {
-		return fmt.Errorf("%s is missing, but state.json says archived cards were saved there; restore it, or remove \"hasArchive\" from state.json to start without them", file)
+		return fmt.Errorf("%s is missing, but state.json says archived cards were saved there; restore it, or create it containing {\"tasks\":[]} to start without them", file)
 	}
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -452,12 +457,12 @@ func (s *State) loadArchive(dir string) error {
 	}
 	var a archive
 	if err := json.Unmarshal(data, &a); err != nil {
-		return fmt.Errorf("archived cards in %s can't be read (%w); fix the file or move it aside to start without them", file, err)
+		return fmt.Errorf("archived cards in %s can't be read (%w); fix the file, or replace it with {\"tasks\":[]} to start without them", file, err)
 	}
 	s.archiveFile = file
 	for _, t := range a.Tasks {
 		if find(s.Tasks, t.ID) != nil {
-			s.archiveDirty = true
+			s.archiveDirty, s.syncState = true, true
 			continue
 		}
 		s.Archive = append(s.Archive, t)
@@ -481,7 +486,12 @@ func (s *State) Save(root string) error {
 		return err
 	}
 	file := stateFile(dir)
-	if file != s.savedFile || !bytes.Equal(data, s.saved) || !exists(file) {
+	if s.syncState {
+		if err := writeDurable(file, data); err != nil {
+			return err
+		}
+		s.savedFile, s.saved, s.syncState = file, data, false
+	} else if file != s.savedFile || !bytes.Equal(data, s.saved) || !exists(file) {
 		if err := writeFile(file, data); err != nil {
 			return err
 		}

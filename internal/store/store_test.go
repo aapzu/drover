@@ -688,7 +688,7 @@ func TestAnUnreadableArchiveFailsTheLoadAndIsKept(t *testing.T) {
 			frozenState(t)
 			file := archiveFile(Dir("/x/repo"))
 			os.WriteFile(file, []byte(content), 0o644)
-			if _, err := Load("/x/repo"); err == nil || !strings.Contains(err.Error(), file) || !strings.Contains(err.Error(), "move it aside") {
+			if _, err := Load("/x/repo"); err == nil || !strings.Contains(err.Error(), file) || !strings.Contains(err.Error(), `{"tasks":[]}`) {
 				t.Errorf("Load = %v, want an error naming %s with guidance", err, file)
 			}
 			if data, _ := os.ReadFile(file); string(data) != content {
@@ -757,5 +757,53 @@ func TestADeletedThawedCardLeavesTheArchive(t *testing.T) {
 	}
 	if got, _ := Load("/x/repo"); got.ByNumber(2) != nil {
 		t.Error("the deleted card came back")
+	}
+}
+
+func TestAnEmptyArchiveReplacesAnUnreadableOrMissingOne(t *testing.T) {
+	for name, damage := range map[string]func(file string){
+		"corrupt": func(file string) { os.WriteFile(file, []byte(`{"tasks":[`), 0o644) },
+		"missing": func(file string) { os.Remove(file) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			frozenState(t)
+			file := archiveFile(Dir("/x/repo"))
+			damage(file)
+			if _, err := Load("/x/repo"); err == nil {
+				t.Fatal("Load accepted the damaged archive")
+			}
+			os.WriteFile(file, []byte(`{"tasks":[]}`), 0o644)
+			got, err := Load("/x/repo")
+			if err != nil || len(got.Archive) != 0 || got.ByNumber(1) == nil {
+				t.Fatalf("Load with an empty archive.json = %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestTheLoadDedupeWritesTheStateBeforeShrinkingTheArchive(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := &State{NextNumber: 4, Tasks: []*Task{archivedCard("x", 2), archivedCard("z", 3)}}
+	s.Freeze(func(group []*Task) bool { return true })
+	s.Thaw("x")
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+
+	restarted, _ := Load("/x/repo")
+	tmp := stateFile(Dir("/x/repo")) + ".tmp"
+	os.MkdirAll(tmp, 0o755)
+	if err := restarted.Save("/x/repo"); err == nil {
+		t.Fatal("the dedupe's save skipped the unchanged state.json")
+	}
+	if ids := archivedIDs(t); !slices.Contains(ids, "x") {
+		t.Errorf("archive.json = %v, dropped x before state.json was written", ids)
+	}
+	os.Remove(tmp)
+	if err := restarted.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if ids := archivedIDs(t); slices.Contains(ids, "x") {
+		t.Errorf("archive.json = %v, still holds x after the retry", ids)
 	}
 }

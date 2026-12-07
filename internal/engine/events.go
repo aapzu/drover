@@ -24,8 +24,14 @@ const hookLoopStops = 3
 // done, then waits for the work it started. Automations only run while the
 // TUI is open; agents keep working in tmux when it is closed.
 func (e *Engine) Run(ctx context.Context) {
-	if release, ok := inbox.Hold(e.Root); ok {
-		defer release()
+	held := e.InboxHeld
+	if !held {
+		if release, ok := inbox.Hold(e.Root); ok {
+			defer release()
+			held = true
+		}
+	}
+	if held {
 		inbox.Recover(e.Root)
 		go e.serveInbox(ctx)
 	} else {

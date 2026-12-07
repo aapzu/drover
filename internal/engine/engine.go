@@ -43,11 +43,13 @@ type Engine struct {
 	ProjectName          string
 	PRPollInterval       time.Duration
 	ReleaseFetchInterval time.Duration
-	exe                  string
-	isRepo               bool
-	repoURL              string
-	linear               *linear.Client
-	lastPoll             time.Time
+	// InboxHeld is set when the caller holds the board lock for Run.
+	InboxHeld bool
+	exe       string
+	isRepo    bool
+	repoURL   string
+	linear    *linear.Client
+	lastPoll  time.Time
 
 	lastPRPoll       time.Time
 	lastReleaseFetch time.Time
