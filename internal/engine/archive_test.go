@@ -1,10 +1,18 @@
 package engine
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/aapzu/drover/internal/claude"
+	"github.com/aapzu/drover/internal/gh"
+	"github.com/aapzu/drover/internal/inbox"
 	"github.com/aapzu/drover/internal/store"
 )
+
+const archivedPR = "https://github.com/o/r/pull/7"
 
 // archivedBoard creates a card and an archived one in Done, then reopens the
 // project so the archived card starts in archive.json.
@@ -18,7 +26,10 @@ func archivedBoard(t *testing.T) (root string, e *Engine, live, archived *store.
 	live = first.CreateTask("Live", "")
 	archived = first.CreateTask("Archived", "")
 	first.with(func() {
-		first.find(archived.ID).Issue = &store.Issue{Provider: "linear", ID: "issue-1", Key: "DX-1"}
+		card := first.find(archived.ID)
+		card.Issue = &store.Issue{Provider: "linear", ID: "issue-1", Key: "DX-1"}
+		card.PR = &store.PR{URL: archivedPR, Number: 7, State: "MERGED"}
+		card.Sessions = map[string]*store.Session{store.MainSession: {Key: store.MainSession, AgentSessionID: "sid-1", Status: store.StatusExited}}
 	})
 	if err := first.Move(archived.ID, "done", MoveOptions{}); err != nil {
 		t.Fatal(err)
@@ -45,27 +56,28 @@ func TestStartupMovesArchivedCardsOutOfTheState(t *testing.T) {
 	if got := cardWithID(e, archived.ID); got == nil || !got.Archived {
 		t.Errorf("the snapshot lacks the archived card: %+v", got)
 	}
+	state, _ := os.ReadFile(filepath.Join(store.Dir(e.Root), "state.json"))
+	if strings.Contains(string(state), archived.ID) {
+		t.Error("state.json still holds the archived card")
+	}
 }
 
 func TestStartupKeepsArchivedCardsThatMayStillChange(t *testing.T) {
-	for name, keep := range map[string]func(*store.Task){
-		"worktree":      func(t *store.Task) { t.WorktreePath = "/kept" },
-		"running agent": func(t *store.Task) { t.Sessions = map[string]*store.Session{store.MainSession: {Status: store.StatusRunning}} },
-		"active member": func(t *store.Task) {},
-	} {
-		t.Run(name, func(t *testing.T) {
-			owner := &store.Task{ID: "owner", Archived: true}
-			group := []*store.Task{owner}
-			if name == "active member" {
-				group = append(group, &store.Task{ID: "member", GroupID: "owner"})
-			}
-			keep(owner)
-			if cold(group) {
-				t.Error("the group was moved to the archive")
-			}
-		})
+	agent := func(status store.SessionStatus) []*store.Task {
+		return []*store.Task{{ID: "a", Archived: true, Sessions: map[string]*store.Session{store.MainSession: {Status: status}}}}
 	}
-	if !cold([]*store.Task{{ID: "a", Archived: true, Sessions: map[string]*store.Session{store.MainSession: {Status: store.StatusExited}}}}) {
+	for name, group := range map[string][]*store.Task{
+		"worktree":       {{ID: "a", Archived: true, WorktreePath: "/kept"}},
+		"running agent":  agent(store.StatusRunning),
+		"queued agent":   agent(store.StatusQueued),
+		"external agent": agent(store.StatusExternal),
+		"active member":  {{ID: "a", Archived: true}, {ID: "b", GroupID: "a"}},
+	} {
+		if cold(group) {
+			t.Errorf("%s: the group was moved to the archive", name)
+		}
+	}
+	if !cold(agent(store.StatusExited)) {
 		t.Error("an archived card with a stopped agent stayed in the state")
 	}
 }
@@ -108,5 +120,59 @@ func TestImportSkipsAnArchivedCardsIssue(t *testing.T) {
 	}
 	if added := e.ImportIssues([]Issue{{Provider: "linear", ID: "issue-1", Key: "DX-1", Title: "Again"}}); len(added) != 0 {
 		t.Errorf("imported %d cards for an archived card's issue", len(added))
+	}
+}
+
+func TestEditingAnArchivedCardByNumberPersists(t *testing.T) {
+	root, e, _, archived := archivedBoard(t)
+	before := e.Snapshot()
+	title := "Renamed"
+	if _, err := e.inboxEdit(inbox.Request{Op: inbox.OpEdit, Number: archived.Number, Title: &title}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range before.Tasks {
+		if c.ID == archived.ID && c.Title != "Archived" {
+			t.Errorf("the edit changed a card an earlier snapshot holds: %q", c.Title)
+		}
+	}
+	again, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := again.state.ByNumber(archived.Number); got == nil || got.Title != title {
+		t.Errorf("the edit was lost: %+v", got)
+	}
+}
+
+func TestImportSkipsAnArchivedCardsSessionAndReview(t *testing.T) {
+	_, e, _, _ := archivedBoard(t)
+	if n := e.ImportSessions([]claude.Found{{SessionID: "sid-1", Cwd: e.Root}}); n != 0 {
+		t.Errorf("imported %d sessions for an archived card's agent", n)
+	}
+	if got := e.withoutReviewing("me", []gh.Found{{URL: archivedPR}}, nil); len(got) != 0 {
+		t.Errorf("withoutReviewing = %+v, want the archived card's PR left out", got)
+	}
+	if added := e.ImportReviews([]ReviewPR{{Found: gh.Found{URL: archivedPR, Number: 7}}}); len(added) != 0 {
+		t.Errorf("imported %d reviews for an archived card's PR", len(added))
+	}
+	if !e.claimed(archivedPR) {
+		t.Error("an archived card's PR counts as unclaimed")
+	}
+}
+
+func TestReadOnlyLookupsLeaveArchivedCardsArchived(t *testing.T) {
+	_, e, _, archived := archivedBoard(t)
+	e.LiveSession(archived.ID)
+	e.ExternalAttach(archived.ID)
+	if len(e.state.Archive) != 1 {
+		t.Errorf("a read-only lookup thawed the card: archive %+v", e.state.Archive)
+	}
+}
+
+func TestTheNewestCardIsLastInTheSnapshot(t *testing.T) {
+	_, e, _, _ := archivedBoard(t)
+	added := e.CreateTask("Newest", "")
+	if tasks := e.Snapshot().Tasks; tasks[len(tasks)-1].ID != added.ID {
+		t.Errorf("the last card is %q, want the newest", tasks[len(tasks)-1].Title)
 	}
 }

@@ -568,3 +568,77 @@ func TestNoArchiveFileWithoutArchivedCards(t *testing.T) {
 		t.Error("archive.json was written with nothing archived")
 	}
 }
+
+func TestArchiveSurvivesAMissingStateFile(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := &State{NextNumber: 4, Tasks: []*Task{archivedCard("a", 3)}}
+	s.Freeze(func(group []*Task) bool { return true })
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	dir := Dir("/x/repo")
+	if err := os.Remove(stateFile(dir)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load("/x/repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Archive) != 1 || got.NextNumber != 4 {
+		t.Fatalf("Archive = %+v, NextNumber = %d, want the archived card and 4", got.Archive, got.NextNumber)
+	}
+
+	if err := os.Remove(archiveFile(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := got.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(archiveFile(dir)) {
+		t.Error("a deleted archive.json was not rewritten")
+	}
+}
+
+func TestAFailedSaveNeverLosesAMovingCard(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	dir := Dir("/x/repo")
+	s := &State{NextNumber: 2, Tasks: []*Task{archivedCard("a", 1)}}
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	inBothOrEither := func(when string) {
+		t.Helper()
+		got, err := Load("/x/repo")
+		if err != nil || got.ByNumber(1) == nil {
+			t.Fatalf("%s: the card was lost: %+v, %v", when, got, err)
+		}
+	}
+
+	s.Freeze(func([]*Task) bool { return true })
+	os.MkdirAll(archiveFile(dir)+".tmp", 0o755)
+	if err := s.Save("/x/repo"); err == nil {
+		t.Fatal("Save wrote archive.json over a directory")
+	}
+	inBothOrEither("a failed freeze")
+	os.Remove(archiveFile(dir) + ".tmp")
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := Load("/x/repo"); len(got.Tasks) != 0 || len(got.Archive) != 1 {
+		t.Fatalf("after the retry Tasks = %+v, Archive = %+v", got.Tasks, got.Archive)
+	}
+
+	s.Thaw("a")
+	os.MkdirAll(stateFile(dir)+".tmp", 0o755)
+	if err := s.Save("/x/repo"); err == nil {
+		t.Fatal("Save wrote state.json over a directory")
+	}
+	inBothOrEither("a failed thaw")
+	os.Remove(stateFile(dir) + ".tmp")
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := Load("/x/repo"); len(got.Tasks) != 1 || len(got.Archive) != 0 {
+		t.Fatalf("after the retry Tasks = %+v, Archive = %+v", got.Tasks, got.Archive)
+	}
+}

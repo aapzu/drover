@@ -201,16 +201,16 @@ func (e *Engine) Snapshot() Snapshot {
 		busy[id.(string)] = what.(string)
 		return true
 	})
-	tasks := make([]*store.Task, len(e.state.Tasks), len(e.state.Tasks)+len(e.state.Archive))
+	// Archived cards never change, so the snapshot shares them. They go first
+	// so the newest card stays last.
+	tasks := slices.Grow(slices.Clone(e.state.Archive), len(e.state.Tasks))
 	live := map[string]string{}
-	for i, t := range e.state.Tasks {
-		tasks[i] = t.Clone()
+	for _, t := range e.state.Tasks {
+		tasks = append(tasks, t.Clone())
 		if name, ok := e.liveSession(t); ok {
 			live[t.ID] = name
 		}
 	}
-	// Archived cards never change, so the snapshot can share them.
-	tasks = append(tasks, e.state.Archive...)
 	snap := Snapshot{Board: e.board, BoardFound: e.boardFound, Tasks: tasks, Busy: busy, Live: live, Running: e.runningCount(), MaxConcurrent: e.limit(), RepoURL: e.repoURL, At: time.Now(), Version: version}
 	if checkTouched {
 		e.checkVersion(snap)
@@ -310,6 +310,17 @@ func (e *Engine) find(id string) *store.Task {
 	if t := e.state.Thaw(id); t != nil {
 		e.touch()
 		return t
+	}
+	return nil
+}
+
+// peek returns the card id without thawing it, for lookups that change
+// nothing. Called with mu held.
+func (e *Engine) peek(id string) *store.Task {
+	for t := range e.state.All() {
+		if t.ID == id {
+			return t
+		}
 	}
 	return nil
 }
@@ -2072,7 +2083,7 @@ func (e *Engine) Send(id, text string) error {
 func (e *Engine) LiveSession(id string) (string, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	card := e.find(id)
+	card := e.peek(id)
 	if card == nil {
 		return "", false
 	}
@@ -2100,7 +2111,7 @@ func (e *Engine) liveSession(card *store.Task) (string, bool) {
 func (e *Engine) ExternalAttach(id string) (*exec.Cmd, bool) {
 	var owner *store.Task
 	e.mu.Lock()
-	if card := e.find(id); card != nil {
+	if card := e.peek(id); card != nil {
 		owner = e.owner(card)
 	}
 	e.mu.Unlock()

@@ -423,24 +423,26 @@ type archive struct {
 }
 
 func Load(root string) (*State, error) {
-	data, err := os.ReadFile(stateFile(Dir(root)))
-	if errors.Is(err, os.ErrNotExist) {
-		return &State{NextNumber: 1}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
 	s := &State{}
-	if err := json.Unmarshal(data, s); err != nil {
+	data, err := os.ReadFile(stateFile(Dir(root)))
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
 		return nil, err
+	default:
+		if err := json.Unmarshal(data, s); err != nil {
+			return nil, err
+		}
+		s.savedFile = stateFile(Dir(root))
+		s.saved, _ = json.Marshal(s)
 	}
-	if s.NextNumber < 1 {
-		s.NextNumber = 1
-	}
-	s.savedFile = stateFile(Dir(root))
-	s.saved, _ = json.Marshal(s)
 	if err := s.loadArchive(Dir(root)); err != nil {
 		return nil, err
+	}
+	// Without state.json, numbering must still continue past archived cards.
+	s.NextNumber = max(s.NextNumber, 1)
+	for t := range s.All() {
+		s.NextNumber = max(s.NextNumber, t.Number+1)
 	}
 	return s, nil
 }
@@ -474,7 +476,8 @@ func (s *State) loadArchive(dir string) error {
 // Save writes atomically so a crash never leaves a truncated state file. It
 // skips state.json when nothing changed since the last Save to the same file,
 // and archive.json unless Archive changed. Of the two, the file that gained a
-// card is written first, so a crash between them never loses one.
+// card is written first, so a crash between them never loses one; at worst an
+// archived card thawed and deleted in one save comes back archived.
 func (s *State) Save(root string) error {
 	dir := Dir(root)
 	if s.archiveFirst {
@@ -498,7 +501,7 @@ func (s *State) Save(root string) error {
 
 func (s *State) saveArchive(dir string) error {
 	file := archiveFile(dir)
-	if !s.archiveDirty && (file == s.archiveFile || len(s.Archive) == 0) {
+	if !s.archiveDirty && (len(s.Archive) == 0 || file == s.archiveFile && exists(file)) {
 		return nil
 	}
 	data, err := json.Marshal(archive{Tasks: s.Archive})
