@@ -324,6 +324,14 @@ const ProfilePattern = `[a-z][a-z0-9_-]*`
 
 var profileName = regexp.MustCompile(`^` + ProfilePattern + `$`)
 
+// LayoutFile holds a board's layout in its state directory.
+const LayoutFile = "ui.json"
+
+// ProfileEnv is the environment a tmux session needs to reach this board. It
+// is set even on the main board: a session otherwise inherits the profile of
+// whichever board started the tmux server.
+func ProfileEnv() map[string]string { return map[string]string{ProfileVar: Profile()} }
+
 // Profile is the selected profile, or "" for the project's main board.
 func Profile() string { return os.Getenv(ProfileVar) }
 

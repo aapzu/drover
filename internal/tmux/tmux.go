@@ -18,8 +18,6 @@ import (
 	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
-
-	"github.com/aapzu/drover/internal/store"
 )
 
 // Socket names the private tmux server; DROVER_TMUX_SOCKET overrides it.
@@ -171,9 +169,6 @@ func NewAgentSession(name, dir string, argv []string, env map[string]string) err
 
 func newSessionArgs(name, dir string, argv []string, env map[string]string) []string {
 	args := []string{"new-session", "-d", "-s", name, "-c", dir, "-x", "220", "-y", "60"}
-	// Set even when empty: sessions otherwise inherit the profile of whichever
-	// board started the tmux server.
-	args = append(args, "-e", store.ProfileVar+"="+store.Profile())
 	for k, v := range env {
 		args = append(args, "-e", k+"="+v)
 	}

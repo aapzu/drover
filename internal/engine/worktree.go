@@ -38,7 +38,7 @@ func (e *Engine) Shell(id string) (string, error) {
 	if shell == "" {
 		shell = "sh"
 	}
-	return name, tmux.NewSession(name, dir, []string{shell}, nil)
+	return name, tmux.NewSession(name, dir, []string{shell}, store.ProfileEnv())
 }
 
 // UpdateFromBase fetches the card's base branch, or uses the local one

@@ -22,7 +22,7 @@ func InitProfile(root string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	for _, name := range []string{FileName, "ui.json"} {
+	for _, name := range []string{FileName, store.LayoutFile} {
 		data, err := os.ReadFile(filepath.Join(store.MainDir(root), name))
 		if errors.Is(err, os.ErrNotExist) {
 			continue

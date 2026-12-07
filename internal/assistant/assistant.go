@@ -59,7 +59,7 @@ func SessionName(root string) string {
 	return tmux.SafeName(filepath.Base(store.Dir(root))) + "-assistant"
 }
 
-func SessionID(root string) string {
+func sessionID(root string) string {
 	id, _ := loadID(root)
 	return id
 }
@@ -260,7 +260,7 @@ func launch(root, exe string, board *config.Board) error {
 	}
 	args := argv(exe, root, id, resume, systemPrompt(exe, root, board), board)
 	name := SessionName(root)
-	return newSession(name, root, append([]string{"claude"}, args...), nil)
+	return newSession(name, root, append([]string{"claude"}, args...), store.ProfileEnv())
 }
 
 func Restart(root, exe string, board *config.Board) error {

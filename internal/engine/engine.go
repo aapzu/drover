@@ -1958,6 +1958,7 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch claude.La
 		"DROVER_TASK_ID":     t.ID,
 		"DROVER_TASK_NUMBER": fmt.Sprint(t.Number),
 		"DROVER_TASK_TITLE":  t.Title,
+		store.ProfileVar:     store.Profile(),
 	}
 	e.mu.Unlock()
 	launch.SystemPrompt = claude.BoardPrompt(e.exe)
