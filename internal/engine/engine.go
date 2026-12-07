@@ -9,8 +9,10 @@
 package engine
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -62,6 +64,8 @@ type Engine struct {
 
 	mu         sync.Mutex
 	state      *store.State
+	dirty      bool
+	lastSave   time.Time
 	board      *config.Board
 	boardFound bool
 	boardStamp string
@@ -202,14 +206,59 @@ func (e *Engine) setBusy(id, what string) {
 	e.busy.Store(id, what)
 }
 
+// saveBackstop bounds how long a change made without touch stays unsaved,
+// such as a transcript scan's offset.
+const saveBackstop = 30 * time.Second
+
+// checkTouched makes track panic when fn changed the state without touch.
+// Tests turn it on.
+var checkTouched = false
+
 // with runs fn under mu and persists the state afterwards.
 func (e *Engine) with(fn func()) {
+	e.track(func() {
+		fn()
+		e.touch()
+	})
+}
+
+// track runs fn under mu and persists the state if fn called touch, or
+// earlier code did, or the last save is older than saveBackstop.
+func (e *Engine) track(fn func()) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var before []byte
+	if checkTouched && !e.dirty {
+		before, _ = json.Marshal(e.state)
+	}
+	fn()
+	if before != nil && !e.dirty {
+		if after, _ := json.Marshal(e.state); !bytes.Equal(before, after) {
+			panic("engine: state changed without touch")
+		}
+	}
+	if !e.dirty && time.Since(e.lastSave) < saveBackstop {
+		return
+	}
+	if err := e.state.Save(e.Root); err != nil {
+		e.notify("save failed: %v", err)
+		return
+	}
+	e.dirty = false
+	e.lastSave = time.Now()
+}
+
+// touch marks the state as changed, so the next with or track saves it.
+// Called with mu held.
+func (e *Engine) touch() { e.dirty = true }
+
+// later runs fn under mu and leaves the save to the next tick, so a burst of
+// background updates is saved once.
+func (e *Engine) later(fn func()) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	fn()
-	if err := e.state.Save(e.Root); err != nil {
-		e.notify("save failed: %v", err)
-	}
+	e.touch()
 }
 
 func (e *Engine) find(id string) *store.Task {
@@ -715,6 +764,7 @@ func (e *Engine) archiveStale(now time.Time) func() {
 		}
 		if now.Sub(t.UpdatedAt) > after {
 			t.Archived = true
+			e.touch()
 			t.AddLog("Archived after " + e.board.ArchiveDoneAfter + " in Done")
 			owners = append(owners, e.owner(t).ID)
 		}
@@ -864,6 +914,7 @@ func (e *Engine) stopOrDefer(owner *store.Task) {
 	if busy {
 		sess.StopPending = true
 		sess.RespawnPending = false
+		e.touch()
 		wait = stopWait(sess)
 	}
 	e.mu.Unlock()
@@ -1017,6 +1068,7 @@ func (e *Engine) SuspendAll() []Handoff {
 			if s.Started {
 				h.SessionID = s.AgentSessionID
 				s.HandedOff = true
+				e.touch()
 			}
 			out = append(out, h)
 		}
@@ -1481,12 +1533,12 @@ func (e *Engine) activate(card *store.Task, col, from config.Column, message str
 	interrupt := busy && mode == "plan" && sess.PermissionMode != "plan" && !sess.RespawnPending
 	waits := changed && !busy && !later && restarts(sess, col, mode, worktree) && waitsForBackground(sess, mode)
 	name := ""
-	if waits {
+	if waits || busy {
 		sess.RespawnPending = true
+		e.touch()
 	}
 	if busy {
 		name = sess.Tmux
-		sess.RespawnPending = true
 	}
 	e.mu.Unlock()
 	if stale != "" {
@@ -1599,6 +1651,7 @@ func (e *Engine) moveIntoWorktree(cardID string) {
 	e.mu.Lock()
 	if s := owner.Sessions[key]; s != nil && s.Status == store.StatusRunning && settingsDiffer(s, cur, e.board.PermissionMode(cur), e.dirOf(owner)) {
 		s.RespawnPending = true
+		e.touch()
 		idle = s.Activity == store.ActivityIdle || s.Activity == store.ActivityStarting
 	}
 	e.mu.Unlock()
@@ -1810,6 +1863,7 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch claude.La
 	s.Cwd = worktree
 	s.ClearSchedules()
 	s.SpawnedAt = time.Now()
+	e.touch()
 	env := map[string]string{
 		"DROVER_TASK_ID":     t.ID,
 		"DROVER_TASK_NUMBER": fmt.Sprint(t.Number),
@@ -1867,6 +1921,7 @@ func (e *Engine) sendPending(t *store.Task, key string, p store.Pending) {
 	name := s.Tmux
 	if !ready {
 		s.Pending = append(s.Pending, p)
+		e.touch()
 		e.mu.Unlock()
 		return
 	}
@@ -1875,6 +1930,7 @@ func (e *Engine) sendPending(t *store.Task, key string, p store.Pending) {
 	s.TurnInVisit = true
 	s.TurnEndRow = p.Row
 	s.UpdatedAt = time.Now()
+	e.touch()
 	e.mu.Unlock()
 
 	defer e.lockTyping(name)()

@@ -111,8 +111,9 @@ func (sc Schedule) grace() time.Duration {
 // ExpireSchedules drops the one-shot schedules that missed their run, and moves
 // recurring ones past it. A schedule that is due while the agent works waits
 // until the agent has been quiet for the grace period, since Claude Code only
-// runs it between turns.
-func (s *Session) ExpireSchedules(now time.Time) {
+// runs it between turns. It reports whether any schedule changed.
+func (s *Session) ExpireSchedules(now time.Time) bool {
+	changed := false
 	s.dropSchedules(func(sc *Schedule) bool {
 		late := sc.NextAt
 		if s.UpdatedAt.After(late) {
@@ -121,8 +122,10 @@ func (s *Session) ExpireSchedules(now time.Time) {
 		if now.Before(late.Add(overdueGrace)) || now.Before(late.Add(sc.grace())) {
 			return false
 		}
+		changed = true
 		return !sc.advance(now)
 	})
+	return changed
 }
 
 // ClearSchedules drops every schedule, for an agent whose process ended.

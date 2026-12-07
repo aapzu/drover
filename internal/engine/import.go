@@ -208,11 +208,15 @@ func (e *Engine) pollExternal() []func() {
 			continue
 		}
 		l, ok := live[s.AgentSessionID]
-		if ok {
+		if !ok {
+			if l, ok = byPID[s.PID]; ok {
+				// /clear keeps the process but starts a new conversation id.
+				s.AgentSessionID = l.SessionID
+				e.touch()
+			}
+		} else if s.PID != l.PID {
 			s.PID = l.PID
-		} else if l, ok = byPID[s.PID]; ok {
-			// /clear keeps the process but starts a new conversation id.
-			s.AgentSessionID = l.SessionID
+			e.touch()
 		}
 		if !ok {
 			// The registry is Claude Code's internal file and may be mid-write,
@@ -222,6 +226,7 @@ func (e *Engine) pollExternal() []func() {
 				continue
 			}
 			s.Status, s.Activity = store.StatusSuspended, store.ActivityIdle
+			e.touch()
 			refreshReply(s)
 			t.AddLog("Agent exited in its own terminal; press r to resume it on the board")
 			e.notify("#%d exited in its terminal. Press r to resume it here.", t.Number)
@@ -231,10 +236,14 @@ func (e *Engine) pollExternal() []func() {
 		if l.Busy() {
 			activity = store.ActivityThinking
 		}
+		if s.Activity == activity {
+			continue
+		}
 		if s.Activity == store.ActivityThinking && activity == store.ActivityIdle {
 			refreshReply(s)
 		}
 		s.Activity = activity
+		e.touch()
 	}
 	return out
 }
