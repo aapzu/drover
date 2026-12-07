@@ -25,8 +25,14 @@ import (
 // card in the first column per title.
 func realModel(t testing.TB, titles ...string) Model {
 	t.Helper()
+	return realModelIn(t, t.TempDir(), titles...)
+}
+
+// realModelIn is realModel on the project at root.
+func realModelIn(t testing.TB, root string, titles ...string) Model {
+	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	eng, err := engine.New(t.TempDir())
+	eng, err := engine.New(root)
 	if err != nil {
 		t.Fatal(err)
 	}

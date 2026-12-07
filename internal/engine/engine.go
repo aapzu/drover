@@ -62,11 +62,11 @@ type Engine struct {
 	settingsMu       sync.Mutex
 	settings         map[string]cachedSettings
 
-	// version goes up whenever what Snapshot returns may have changed.
 	version atomic.Uint64
-	// lastVersion and lastSnapshot are what checkVersion compares against.
-	lastVersion  uint64
-	lastSnapshot []byte
+	checked struct {
+		version uint64
+		data    []byte
+	}
 
 	mu         sync.Mutex
 	state      *store.State
@@ -224,10 +224,10 @@ func (e *Engine) checkVersion(snap Snapshot) {
 		Tasks      []*store.Task
 		Busy       map[string]string
 	}{snap.Board, snap.BoardFound, snap.Tasks, snap.Busy})
-	if snap.Version == e.lastVersion && e.lastSnapshot != nil && !bytes.Equal(data, e.lastSnapshot) {
+	if snap.Version == e.checked.version && e.checked.data != nil && !bytes.Equal(data, e.checked.data) {
 		panic("engine: snapshot changed without a version bump")
 	}
-	e.lastVersion, e.lastSnapshot = snap.Version, data
+	e.checked.version, e.checked.data = snap.Version, data
 }
 
 func (e *Engine) setBusy(id, what string) {

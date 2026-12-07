@@ -106,13 +106,12 @@ type sessionStartedMsg struct {
 }
 
 type Model struct {
-	eng      *engine.Engine
-	snap     engine.Snapshot
-	focused  string
-	attached string
-	branch   string
-	snapBusy bool
-	// snapAsked is when a tick last asked the engine for a snapshot.
+	eng       *engine.Engine
+	snap      engine.Snapshot
+	focused   string
+	attached  string
+	branch    string
+	snapBusy  bool
 	snapAsked time.Time
 
 	startingReview bool

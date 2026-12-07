@@ -96,39 +96,36 @@ func main() {
 	}
 }
 
-// startProfile writes a CPU profile to path until the returned func is called;
-// an empty path profiles nothing.
-func startProfile(path string) (func(), error) {
-	if path == "" {
-		return func() {}, nil
+// startProfile writes a CPU profile to cpuPath, and the allocations made, to
+// memPath, until the returned func is called; an empty path skips that profile.
+func startProfile(cpuPath, memPath string) (func(), error) {
+	stop := func() {}
+	if cpuPath != "" {
+		f, err := os.Create(cpuPath)
+		if err != nil {
+			return nil, fmt.Errorf("DROVER_PPROF: %w", err)
+		}
+		if err := pprof.StartCPUProfile(f); err != nil {
+			f.Close()
+			return nil, fmt.Errorf("DROVER_PPROF: %w", err)
+		}
+		stop = func() { pprof.StopCPUProfile(); f.Close() }
 	}
-	f, err := os.Create(path)
-	if err != nil {
-		return nil, fmt.Errorf("DROVER_PPROF: %w", err)
+	if memPath != "" {
+		f, err := os.Create(memPath)
+		if err != nil {
+			stop()
+			return nil, fmt.Errorf("DROVER_MEMPROFILE: %w", err)
+		}
+		stopCPU := stop
+		stop = func() {
+			stopCPU()
+			runtime.GC()
+			pprof.Lookup("allocs").WriteTo(f, 0)
+			f.Close()
+		}
 	}
-	if err := pprof.StartCPUProfile(f); err != nil {
-		f.Close()
-		return nil, fmt.Errorf("DROVER_PPROF: %w", err)
-	}
-	return func() { pprof.StopCPUProfile(); f.Close() }, nil
-}
-
-// writeAllocs writes the allocations made since the start to path; an empty
-// path writes nothing.
-func writeAllocs(path string) {
-	if path == "" {
-		return
-	}
-	f, err := os.Create(path)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "DROVER_MEMPROFILE: %v\n", err)
-		return
-	}
-	defer f.Close()
-	runtime.GC()
-	if err := pprof.Lookup("allocs").WriteTo(f, 0); err != nil {
-		fmt.Fprintf(os.Stderr, "DROVER_MEMPROFILE: %v\n", err)
-	}
+	return stop, nil
 }
 
 func run(dir string) error {
@@ -138,12 +135,11 @@ func run(dir string) error {
 	if _, err := exec.LookPath("claude"); err != nil {
 		return fmt.Errorf("the claude CLI must be on PATH: %w", err)
 	}
-	stopProfile, err := startProfile(os.Getenv("DROVER_PPROF"))
+	stopProfile, err := startProfile(os.Getenv("DROVER_PPROF"), os.Getenv("DROVER_MEMPROFILE"))
 	if err != nil {
 		return err
 	}
 	defer stopProfile()
-	defer writeAllocs(os.Getenv("DROVER_MEMPROFILE"))
 	root, err := projectRoot(dir)
 	if err != nil {
 		return err

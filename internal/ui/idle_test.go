@@ -5,9 +5,6 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-
-	"github.com/aapzu/drover/internal/engine"
 	"github.com/aapzu/drover/internal/store"
 )
 
@@ -16,7 +13,6 @@ import (
 func idleModel(tb testing.TB) Model {
 	tb.Helper()
 	tb.Setenv("XDG_STATE_HOME", tb.TempDir())
-	tb.Setenv("XDG_CONFIG_HOME", tb.TempDir())
 	root := tb.TempDir()
 	state := &store.State{NextNumber: 241}
 	for i := range 240 {
@@ -30,13 +26,7 @@ func idleModel(tb testing.TB) Model {
 	if err := state.Save(root); err != nil {
 		tb.Fatal(err)
 	}
-	eng, err := engine.New(root)
-	if err != nil {
-		tb.Fatal(err)
-	}
-	m := New(eng)
-	m, _ = update(m, tea.WindowSizeMsg{Width: 200, Height: 50})
-	return m
+	return realModelIn(tb, root)
 }
 
 // idleTick is one tick of the board, with the snapshot it asked for applied.
