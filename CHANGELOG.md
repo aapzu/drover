@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.31.8](https://github.com/aapzu/drover/compare/v0.31.7...v0.31.8) - 2026-12-07
+
+- The board no longer stalls when it has many cards with open PRs
+
 ## [0.31.7](https://github.com/aapzu/drover/compare/v0.31.6...v0.31.7) - 2026-12-05
 
 - Stop split mouse reports from being typed into agents ([#218](https://github.com/aapzu/drover/pull/218))
