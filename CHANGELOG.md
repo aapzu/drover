@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.31.11](https://github.com/aapzu/drover/compare/v0.31.10...v0.31.11) - 2026-12-07
+
+- Sending a message with s resumes a suspended agent first, also when it is one of several selected cards
+
 ## [0.31.10](https://github.com/aapzu/drover/compare/v0.31.9...v0.31.10) - 2026-12-07
 
 - An idle board uses less CPU: drover saves its state only when something changed, instead of re-encoding it every 400 ms.
