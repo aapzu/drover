@@ -3465,3 +3465,48 @@ func TestPlanExitIntoAnInheritingColumnResumesInTheApprovedMode(t *testing.T) {
 		t.Errorf("the session should still inherit its mode, got %q", s.PermissionMode)
 	}
 }
+
+func TestOwnsWorktreeKeepsProfilesApart(t *testing.T) {
+	root := "/r"
+	dir := filepath.Join(root, ".drover", "worktrees")
+	main, profile := filepath.Join(dir, "drover-1"), filepath.Join(dir, "drover-review-1")
+	e := &Engine{Root: root, board: &config.Board{}}
+
+	t.Setenv(store.ProfileVar, "")
+	if worktreeFolder(1) != "drover-1" || !e.ownsWorktree(main) || e.ownsWorktree(profile) {
+		t.Errorf("main board: folder %s, owns main %v, owns profile's %v", worktreeFolder(1), e.ownsWorktree(main), e.ownsWorktree(profile))
+	}
+	t.Setenv(store.ProfileVar, "review")
+	if worktreeFolder(1) != "drover-review-1" || e.ownsWorktree(main) || !e.ownsWorktree(profile) {
+		t.Errorf("profile: folder %s, owns main's %v, owns profile %v", worktreeFolder(1), e.ownsWorktree(main), e.ownsWorktree(profile))
+	}
+	if e.ownsWorktree(filepath.Join(dir, "drover-other-1")) {
+		t.Error("profile owns another profile's worktree")
+	}
+}
+
+func TestOwnsWorktreeKeepsProfilesApartInAConfiguredDir(t *testing.T) {
+	root := "/r"
+	dir := filepath.Join(root, ".claude", "worktrees")
+	e := &Engine{Root: root, board: &config.Board{WorktreesDir: ".claude/worktrees"}}
+	t.Setenv(store.ProfileVar, "review")
+	for path, want := range map[string]bool{
+		filepath.Join(dir, "drover-review-1"):   true,
+		filepath.Join(dir, "drover-1"):          false,
+		filepath.Join(dir, "drover-review-2-5"): false,
+	} {
+		if got := e.ownsWorktree(path); got != want {
+			t.Errorf("ownsWorktree(%s) = %v, want %v", path, got, want)
+		}
+	}
+	for path, want := range map[string]bool{
+		filepath.Join(dir, "drover-1"):                   true,
+		filepath.Join(dir, "drover-other-3"):             true,
+		filepath.Join(dir, "feat"):                       false,
+		filepath.Join(root, ".drover", "worktrees", "x"): true,
+	} {
+		if got := e.madeByABoard(path); got != want {
+			t.Errorf("madeByABoard(%s) = %v, want %v", path, got, want)
+		}
+	}
+}

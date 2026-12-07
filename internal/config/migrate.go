@@ -20,6 +20,9 @@ const (
 // when it wrote it. The result is not validated here: a file that doesn't
 // load is reported by the next Load.
 func MigrateRepoFiles(root string) (string, error) {
+	if err := InitProfile(root); err != nil {
+		return "", err
+	}
 	dest := ProjectPath(root)
 	if _, err := os.Stat(dest); err == nil {
 		return "", nil

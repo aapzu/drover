@@ -117,6 +117,9 @@ func (m Model) renderHeader() string {
 		}
 	}
 	left := bold.Render(" ▦ drover") + "  " + m.eng.ProjectName
+	if p := store.Profile(); p != "" {
+		left += dim.Render(" · ") + p
+	}
 	if m.branch != "" {
 		left += dim.Render(" on ") + m.branch
 	}

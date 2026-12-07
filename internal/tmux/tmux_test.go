@@ -818,3 +818,14 @@ func TestWaitStable(t *testing.T) {
 		t.Error("WaitStable on a missing session is not an error")
 	}
 }
+
+func TestNewSessionPassesTheProfileOn(t *testing.T) {
+	t.Setenv("DROVER_PROFILE", "")
+	if args := strings.Join(newSessionArgs("s", "/d", []string{"sh"}, nil), " "); !strings.Contains(args, "-e DROVER_PROFILE= ") {
+		t.Errorf("main board session doesn't clear the profile: %s", args)
+	}
+	t.Setenv("DROVER_PROFILE", "review")
+	if args := strings.Join(newSessionArgs("s", "/d", []string{"sh"}, nil), " "); !strings.Contains(args, "-e DROVER_PROFILE=review") {
+		t.Errorf("profile not passed on: %s", args)
+	}
+}

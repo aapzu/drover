@@ -766,6 +766,8 @@ drover rm 4
 drover ask "which cards are waiting on review?"
 ```
 
+- Put `--profile <name>` first (`drover --profile review list`) to reach a
+  [profile's](#profiles) board.
 - Cards are addressed by the number `list` shows (`4`; quote it as `'#4'` if you
   write the `#`). Columns are ids or names. A prompt of `-` is read from stdin.
 - Without `--force`, `rm` fails when the card's worktree has uncommitted
@@ -908,6 +910,20 @@ default. A key a file leaves out keeps the value from below; `columns`,
 `prFlow` and `reviewFlow` are taken whole from the highest config that sets
 them. The project directory is keyed by the repo's absolute path, so moving
 the repo leaves its project config behind, as it does its tasks.
+
+### Profiles
+
+To run a second board on the same repo, start it with a profile:
+`drover --profile review` (or set `DROVER_PROFILE=review`). A profile has its
+own cards, settings and layout in `<repo>-<hash>+<profile>/` next to the main
+board's state directory. The first time it opens, it copies the main board's
+`config.json` and `ui.json`; after that the two boards are configured
+separately. Its worktrees are named `drover-<profile>-<N>`, so they never
+clash with the main board's `drover-<N>`. Agents, card shells and the
+assistant inherit the profile, so `drover move` and `drover list` run inside
+them reach the board they belong to; elsewhere, put `--profile <name>` before
+the command. Each board counts `maxConcurrent` on its own, and the same PR or
+issue can be imported on both.
 
 Older versions read `drover.json` and `drover.local.json` from the repo root.
 The first time a repo with either opens and has no project config, drover

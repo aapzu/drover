@@ -15,6 +15,7 @@ import (
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/store"
+	"github.com/google/uuid"
 )
 
 var realHasTranscript = hasTranscript
@@ -1171,5 +1172,24 @@ func TestAskGivesUpOnACancelledContext(t *testing.T) {
 	}
 	if SessionID(root) != "" {
 		t.Error("a question that never ran started a conversation")
+	}
+}
+
+func TestAllSessionIDsCoversEveryBoard(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	root := t.TempDir()
+	main, profile := uuid.NewString(), uuid.NewString()
+	t.Setenv(store.ProfileVar, "")
+	os.MkdirAll(store.Dir(root), 0o755)
+	if err := save(root, main); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(store.ProfileVar, "review")
+	os.MkdirAll(store.Dir(root), 0o755)
+	if err := save(root, profile); err != nil {
+		t.Fatal(err)
+	}
+	if got := AllSessionIDs(root); !slices.Equal(got, []string{main, profile}) {
+		t.Errorf("AllSessionIDs = %v, want %v", got, []string{main, profile})
 	}
 }

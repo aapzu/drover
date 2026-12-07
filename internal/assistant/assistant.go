@@ -64,6 +64,17 @@ func SessionID(root string) string {
 	return id
 }
 
+// AllSessionIDs are the side panel conversations of every board of the project.
+func AllSessionIDs(root string) []string {
+	var ids []string
+	for _, dir := range store.BoardDirs(root) {
+		if id, _ := loadIDFrom(dir); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 // running reports whether the project's side panel has a Claude session, which
 // lasts until Claude exits or the board that created it quits, hidden or not.
 func running(root string) bool { return hasSession(SessionName(root)) }
@@ -486,8 +497,10 @@ func describeColumns(b *config.Board) string {
 	return strings.Join(lines, "\n")
 }
 
-func loadID(root string) (string, error) {
-	data, err := os.ReadFile(sessionPath(root))
+func loadID(root string) (string, error) { return loadIDFrom(store.Dir(root)) }
+
+func loadIDFrom(dir string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(dir, sessionFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}

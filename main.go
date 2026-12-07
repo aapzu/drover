@@ -4,11 +4,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -19,6 +21,7 @@ import (
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/engine"
 	"github.com/aapzu/drover/internal/gitx"
+	"github.com/aapzu/drover/internal/store"
 	"github.com/aapzu/drover/internal/tmux"
 	"github.com/aapzu/drover/internal/ui"
 )
@@ -27,6 +30,8 @@ const usage = `drover: a kanban board for AI coding agents, in your terminal.
 
 Usage:
   drover [project-dir]          open the board for a git repository (default: .)
+  drover --profile <name> ...   use a second board for the same repository, seeded
+                                with the main board's settings (or set DROVER_PROFILE)
   drover version                print the version (also --version, -v)
   drover update [--check]       install the latest release (--check only looks)
   drover hook <file>            internal: record a Claude Code hook event
@@ -39,7 +44,11 @@ directory. Agents run in tmux and keep running after you quit.
 ` + cliUsage
 
 func main() {
-	args := os.Args[1:]
+	args, err := selectProfile(os.Args[1:])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "drover:", err)
+		os.Exit(1)
+	}
 	if len(args) > 0 && args[0] == "hook" {
 		if len(args) == 2 {
 			claude.RecordHook(args[1], os.Stdin)
@@ -159,6 +168,28 @@ func restartSelf(exe string) error {
 	fmt.Print(ui.ExtendedKeysOff)
 	err := syscall.Exec(exe, os.Args, os.Environ())
 	return fmt.Errorf("updated, but can't restart; start drover again to use it: %w", err)
+}
+
+// selectProfile takes a leading --profile <name> off args and sets
+// DROVER_PROFILE from it, so the board's agents and commands inherit it.
+func selectProfile(args []string) ([]string, error) {
+	var name string
+	switch {
+	case len(args) > 0 && strings.HasPrefix(args[0], "--profile="):
+		name, args = strings.TrimPrefix(args[0], "--profile="), args[1:]
+	case len(args) > 1 && args[0] == "--profile":
+		name, args = args[1], args[2:]
+	case len(args) > 0 && args[0] == "--profile":
+	default:
+		return args, store.CheckProfile(store.Profile())
+	}
+	if name == "" {
+		return nil, errors.New("--profile needs a name")
+	}
+	if err := store.CheckProfile(name); err != nil {
+		return nil, err
+	}
+	return args, os.Setenv(store.ProfileVar, name)
 }
 
 // migrateConfig imports a repo's old drover.json files before a command reads
