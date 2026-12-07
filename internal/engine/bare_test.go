@@ -17,7 +17,7 @@ import (
 	"github.com/aapzu/drover/internal/store"
 )
 
-func bareEngine(t *testing.T) *Engine {
+func bareEngine(t testing.TB) *Engine {
 	t.Helper()
 	isolateTmux(t)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())

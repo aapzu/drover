@@ -126,7 +126,7 @@ func desktopNotified(prefix string) []string {
 // isolateTmux points tmux at a socket of this test run, so no test touches
 // your own sessions, and records desktop notifications instead of sending them.
 // The record starts empty for each test.
-func isolateTmux(t *testing.T) {
+func isolateTmux(t testing.TB) {
 	t.Helper()
 	testSetup.Do(func() {
 		tmux.Socket = fmt.Sprintf("kt-test-%d", os.Getpid())
