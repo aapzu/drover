@@ -43,11 +43,13 @@ type Engine struct {
 	ProjectName          string
 	PRPollInterval       time.Duration
 	ReleaseFetchInterval time.Duration
-	exe                  string
-	isRepo               bool
-	repoURL              string
-	linear               *linear.Client
-	lastPoll             time.Time
+	// InboxHeld is set when the caller holds the board lock for Run.
+	InboxHeld bool
+	exe       string
+	isRepo    bool
+	repoURL   string
+	linear    *linear.Client
+	lastPoll  time.Time
 
 	lastPRPoll       time.Time
 	lastReleaseFetch time.Time
@@ -121,6 +123,11 @@ func New(root string) (*Engine, error) {
 	state, err := store.Load(root)
 	if err != nil {
 		return nil, fmt.Errorf("load task state: %w", err)
+	}
+	if state.Freeze(cold) > 0 {
+		if err := state.Save(root); err != nil {
+			return nil, fmt.Errorf("move archived cards to archive.json: %w", err)
+		}
 	}
 	e := &Engine{
 		Root:                 root,
@@ -200,10 +207,13 @@ func (e *Engine) Snapshot() Snapshot {
 		busy[id.(string)] = what.(string)
 		return true
 	})
-	tasks := make([]*store.Task, len(e.state.Tasks))
+	// Archived cards never change, so the snapshot shares them, first so the
+	// newest card stays last.
+	tasks := make([]*store.Task, 0, len(e.state.Archive)+len(e.state.Tasks))
+	tasks = append(tasks, e.state.Archive...)
 	live := map[string]string{}
-	for i, t := range e.state.Tasks {
-		tasks[i] = t.Clone()
+	for _, t := range e.state.Tasks {
+		tasks = append(tasks, t.Clone())
 		if name, ok := e.liveSession(t); ok {
 			live[t.ID] = name
 		}
@@ -297,13 +307,50 @@ func (e *Engine) later(fn func()) {
 	e.touch()
 }
 
+// find returns the card id, thawing it when it is archived. Called with mu held.
 func (e *Engine) find(id string) *store.Task {
+	if t := e.active(id); t != nil {
+		return t
+	}
+	if t := e.state.Thaw(id); t != nil {
+		e.touch()
+		return t
+	}
+	return nil
+}
+
+// active returns the card id unless it is archived, for lookups that change
+// nothing and have nothing to do with archived cards. Called with mu held.
+func (e *Engine) active(id string) *store.Task {
 	for _, t := range e.state.Tasks {
 		if t.ID == id {
 			return t
 		}
 	}
 	return nil
+}
+
+// byNumber returns card #n, thawing it when it is archived. Called with mu held.
+func (e *Engine) byNumber(n int) *store.Task {
+	if t := e.state.ByNumber(n); t != nil {
+		return e.find(t.ID)
+	}
+	return nil
+}
+
+// cold reports whether a group can move to the archive: every card archived,
+// no worktree left and no agent that may still run. Freeze only runs at
+// startup, before background work holds any card it could still change.
+func cold(group []*store.Task) bool {
+	if group[0].WorktreePath != "" || agentRunning(group[0]) {
+		return false
+	}
+	for _, t := range group {
+		if !t.Archived {
+			return false
+		}
+	}
+	return true
 }
 
 func (e *Engine) lockTask(id string) func() {
@@ -2036,7 +2083,7 @@ func (e *Engine) Send(id, text string) error {
 func (e *Engine) LiveSession(id string) (string, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	card := e.find(id)
+	card := e.active(id)
 	if card == nil {
 		return "", false
 	}
@@ -2064,7 +2111,7 @@ func (e *Engine) liveSession(card *store.Task) (string, bool) {
 func (e *Engine) ExternalAttach(id string) (*exec.Cmd, bool) {
 	var owner *store.Task
 	e.mu.Lock()
-	if card := e.find(id); card != nil {
+	if card := e.active(id); card != nil {
 		owner = e.owner(card)
 	}
 	e.mu.Unlock()

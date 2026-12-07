@@ -9,6 +9,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"iter"
 	"os"
 	"path/filepath"
 	"slices"
@@ -44,9 +46,27 @@ const MainSession = "main"
 type State struct {
 	NextNumber int     `json:"nextNumber"`
 	Tasks      []*Task `json:"tasks"`
+	// HasArchive is set once archive.json holds cards, so Load can tell a lost
+	// archive.json from one that was never written.
+	HasArchive bool `json:"hasArchive,omitempty"`
+	// Archive is kept in archive.json. Its cards never change in place: Thaw
+	// moves copies back to Tasks first.
+	Archive []*Task `json:"-"`
+	// thawed keeps the archived records of thawed cards in archive.json until
+	// state.json holds the card or it was deleted, so no failed or interleaved
+	// write can leave a card in neither file.
+	thawed []*Task
 
-	savedFile string
-	saved     []byte
+	savedFile    string
+	saved        []byte
+	archiveFile  string
+	archiveDirty bool
+	// archiveFirst writes archive.json before state.json: Archive gained cards.
+	archiveFirst bool
+	// syncState makes the next Save write state.json durably before dropping
+	// cards it holds from archive.json, even when it is unchanged: it may not
+	// have reached the disk yet.
+	syncState bool
 }
 
 type Task struct {
@@ -266,14 +286,74 @@ func find(tasks []*Task, id string) *Task {
 }
 
 // ByNumber returns the card numbered n, or nil. Quick tasks are never found,
-// so neither the CLI nor the assistant can reach one.
+// so neither the CLI nor the assistant can reach one. It finds archived cards
+// too, which must be thawed before they change.
 func (s *State) ByNumber(n int) *Task {
-	for _, t := range s.Tasks {
+	for t := range s.All() {
 		if t.Number == n && !t.Quick {
 			return t
 		}
 	}
 	return nil
+}
+
+// All yields the active cards, then the archived ones.
+func (s *State) All() iter.Seq[*Task] {
+	return func(yield func(*Task) bool) {
+		for _, t := range s.Tasks {
+			if !yield(t) {
+				return
+			}
+		}
+		for _, t := range s.Archive {
+			if !yield(t) {
+				return
+			}
+		}
+	}
+}
+
+// Freeze moves every group that cold accepts from Tasks to Archive. cold gets
+// the owner followed by its members. It must only run at startup, before
+// anything is thawed, or archive.json would hold a card twice.
+func (s *State) Freeze(cold func(group []*Task) bool) int {
+	before := len(s.Archive)
+	for _, t := range s.Tasks {
+		if Owner(s.Tasks, t) != t {
+			continue
+		}
+		if group := Members(s.Tasks, t); cold(group) {
+			s.Archive = append(s.Archive, group...)
+		}
+	}
+	moved := s.Archive[before:]
+	if len(moved) == 0 {
+		return 0
+	}
+	s.Tasks = slices.DeleteFunc(s.Tasks, func(t *Task) bool { return slices.Contains(moved, t) })
+	s.archiveDirty, s.archiveFirst = true, true
+	return len(moved)
+}
+
+// Thaw moves the archived card id back to Tasks with the rest of its group,
+// as copies, and returns its copy; nil when id is not archived.
+func (s *State) Thaw(id string) *Task {
+	t := find(s.Archive, id)
+	if t == nil {
+		return nil
+	}
+	group := Members(s.Archive, Owner(s.Archive, t))
+	var thawed *Task
+	for _, a := range group {
+		c := a.Clone()
+		s.Tasks = append(s.Tasks, c)
+		if a == t {
+			thawed = c
+		}
+	}
+	s.Archive = slices.DeleteFunc(s.Archive, func(a *Task) bool { return slices.Contains(group, a) })
+	s.thawed = append(s.thawed, group...)
+	return thawed
 }
 
 // Owner returns the task that holds t's sessions and worktree.
@@ -331,49 +411,167 @@ func XDGDir(env string, fallback ...string) string {
 
 func stateFile(dir string) string { return filepath.Join(dir, "state.json") }
 
+func archiveFile(dir string) string { return filepath.Join(dir, "archive.json") }
+
+type archive struct {
+	Tasks []*Task `json:"tasks"`
+}
+
 func Load(root string) (*State, error) {
-	data, err := os.ReadFile(stateFile(Dir(root)))
-	if errors.Is(err, os.ErrNotExist) {
-		return &State{NextNumber: 1}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
 	s := &State{}
-	if err := json.Unmarshal(data, s); err != nil {
+	data, err := os.ReadFile(stateFile(Dir(root)))
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return nil, err
+	default:
+		if err := json.Unmarshal(data, s); err != nil {
+			return nil, err
+		}
+		s.savedFile = stateFile(Dir(root))
+		s.saved, _ = json.Marshal(s)
+	}
+	if err := s.loadArchive(Dir(root)); err != nil {
 		return nil, err
 	}
-	if s.NextNumber < 1 {
-		s.NextNumber = 1
+	s.NextNumber = max(s.NextNumber, 1)
+	for t := range s.All() {
+		s.NextNumber = max(s.NextNumber, t.Number+1)
 	}
-	s.savedFile = stateFile(Dir(root))
-	s.saved, _ = json.Marshal(s)
 	return s, nil
 }
 
-// Save writes atomically so a crash never leaves a truncated state file. It
-// skips the write when nothing changed since the last Save to the same file.
+// loadArchive reads archive.json, dropping cards that state.json also holds,
+// which a crash between the two writes leaves behind.
+func (s *State) loadArchive(dir string) error {
+	file := archiveFile(dir)
+	data, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) && s.HasArchive {
+		return fmt.Errorf("%s is missing, but state.json says archived cards were saved there; restore it, or create it containing {\"tasks\":[]} to start without them", file)
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var a archive
+	if err := json.Unmarshal(data, &a); err != nil {
+		return fmt.Errorf("archived cards in %s can't be read (%w); fix the file, or replace it with {\"tasks\":[]} to start without them", file, err)
+	}
+	s.archiveFile = file
+	for _, t := range a.Tasks {
+		if find(s.Tasks, t.ID) != nil {
+			s.archiveDirty, s.syncState = true, true
+			continue
+		}
+		s.Archive = append(s.Archive, t)
+	}
+	return nil
+}
+
+// Save writes atomically so a crash never leaves a truncated state file. Of
+// state.json and archive.json, the one that gained a card is written first, so
+// a crash between them never loses one.
 func (s *State) Save(root string) error {
 	dir := Dir(root)
+	s.HasArchive = len(s.Archive)+len(s.thawed) > 0
+	if s.archiveFirst || s.HasArchive && archiveFile(dir) != s.archiveFile {
+		if err := s.saveArchive(dir); err != nil {
+			return err
+		}
+	}
 	data, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
 	file := stateFile(dir)
-	if file == s.savedFile && bytes.Equal(data, s.saved) {
-		if _, err := os.Stat(file); err == nil {
+	if s.syncState {
+		if err := writeDurable(file, data); err != nil {
+			return err
+		}
+		s.savedFile, s.saved, s.syncState = file, data, false
+	} else if file != s.savedFile || !bytes.Equal(data, s.saved) || !exists(file) {
+		if err := writeFile(file, data); err != nil {
+			return err
+		}
+		s.savedFile, s.saved = file, data
+	}
+	s.dropDeletedThawed()
+	return s.saveArchive(dir)
+}
+
+// dropDeletedThawed forgets the archived records of thawed cards that were
+// since deleted. Called once state.json no longer holds them.
+func (s *State) dropDeletedThawed() {
+	n := len(s.thawed)
+	s.thawed = slices.DeleteFunc(s.thawed, func(t *Task) bool { return find(s.Tasks, t.ID) == nil })
+	if len(s.thawed) != n {
+		s.archiveDirty = true
+	}
+}
+
+func (s *State) saveArchive(dir string) error {
+	file := archiveFile(dir)
+	archived := slices.Concat(s.Archive, s.thawed)
+	if !s.archiveDirty {
+		if len(archived) == 0 || file == s.archiveFile && exists(file) {
 			return nil
 		}
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	data, err := json.Marshal(archive{Tasks: archived})
+	if err != nil {
+		return err
+	}
+	if err := writeDurable(file, data); err != nil {
+		return err
+	}
+	s.archiveFile, s.archiveDirty, s.archiveFirst = file, false, false
+	return nil
+}
+
+func writeFile(file string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return err
 	}
 	if err := os.WriteFile(file+".tmp", data, 0o644); err != nil {
 		return err
 	}
+	return os.Rename(file+".tmp", file)
+}
+
+// writeDurable is writeFile synced to disk, rename included, so a later write
+// of state.json can't reach the disk before it after a power loss.
+func writeDurable(file string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(file+".tmp", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
 	if err := os.Rename(file+".tmp", file); err != nil {
 		return err
 	}
-	s.savedFile, s.saved = file, data
-	return nil
+	d, err := os.Open(filepath.Dir(file))
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+func exists(file string) bool {
+	_, err := os.Stat(file)
+	return err == nil
 }

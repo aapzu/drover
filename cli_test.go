@@ -633,3 +633,27 @@ func TestAddReviewNeedsAReviewLane(t *testing.T) {
 		t.Error("a rejected command should not queue a request")
 	}
 }
+
+func TestListJSONIncludesArchivedCards(t *testing.T) {
+	root := project(t)
+	s, err := store.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Tasks = append(s.Tasks, &store.Task{ID: "old", Number: 3, Title: "Shipped", ColumnID: "done", Archived: true})
+	s.Freeze(func(group []*store.Task) bool { return group[0].Archived })
+	if err := s.Save(root); err != nil {
+		t.Fatal(err)
+	}
+	out := stdout(t, func() { err = cmdList(root, []string{"--json"}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cards []card
+	if err := json.Unmarshal([]byte(out), &cards); err != nil {
+		t.Fatalf("list --json = %q: %v", out, err)
+	}
+	if !slices.ContainsFunc(cards, func(c card) bool { return c.Number == 3 && c.Title == "Shipped" }) {
+		t.Errorf("list --json left out the card in archive.json: %+v", cards)
+	}
+}

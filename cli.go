@@ -219,7 +219,7 @@ func cmdList(root string, args []string) error {
 	if err != nil {
 		return err
 	}
-	cards := buildCards(board, state.Tasks)
+	cards := buildCards(board, slices.Collect(state.All()))
 	if *asJSON {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
