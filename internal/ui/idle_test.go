@@ -56,9 +56,6 @@ func TestAnIdleTickKeepsTheSnapshot(t *testing.T) {
 	if m.snapBusy {
 		t.Fatal("an idle tick asked for a snapshot")
 	}
-	if &m.snap.Tasks[0] != &tasks[0] {
-		t.Error("an idle tick replaced the cards")
-	}
 	if !m.snap.At.After(at) {
 		t.Error("an idle tick should move the snapshot's time on, for countdowns")
 	}

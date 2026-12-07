@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"runtime/pprof"
 	"syscall"
 
@@ -124,6 +125,7 @@ func writeAllocs(path string) {
 		return
 	}
 	defer f.Close()
+	runtime.GC()
 	if err := pprof.Lookup("allocs").WriteTo(f, 0); err != nil {
 		fmt.Fprintf(os.Stderr, "DROVER_MEMPROFILE: %v\n", err)
 	}

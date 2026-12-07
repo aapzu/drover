@@ -64,6 +64,9 @@ type Engine struct {
 
 	// version goes up whenever what Snapshot returns may have changed.
 	version atomic.Uint64
+	// lastVersion and lastSnapshot are what checkVersion compares against.
+	lastVersion  uint64
+	lastSnapshot []byte
 
 	mu         sync.Mutex
 	state      *store.State
@@ -205,7 +208,26 @@ func (e *Engine) Snapshot() Snapshot {
 			live[t.ID] = name
 		}
 	}
-	return Snapshot{Board: e.board, BoardFound: e.boardFound, Tasks: tasks, Busy: busy, Live: live, Running: e.runningCount(), MaxConcurrent: e.limit(), RepoURL: e.repoURL, At: time.Now(), Version: version}
+	snap := Snapshot{Board: e.board, BoardFound: e.boardFound, Tasks: tasks, Busy: busy, Live: live, Running: e.runningCount(), MaxConcurrent: e.limit(), RepoURL: e.repoURL, At: time.Now(), Version: version}
+	if checkTouched {
+		e.checkVersion(snap)
+	}
+	return snap
+}
+
+// checkVersion panics when snap differs from the last snapshot of the same
+// version: a change was made without touch.
+func (e *Engine) checkVersion(snap Snapshot) {
+	data, _ := json.Marshal(struct {
+		Board      *config.Board
+		BoardFound bool
+		Tasks      []*store.Task
+		Busy       map[string]string
+	}{snap.Board, snap.BoardFound, snap.Tasks, snap.Busy})
+	if snap.Version == e.lastVersion && e.lastSnapshot != nil && !bytes.Equal(data, e.lastSnapshot) {
+		panic("engine: snapshot changed without a version bump")
+	}
+	e.lastVersion, e.lastSnapshot = snap.Version, data
 }
 
 func (e *Engine) setBusy(id, what string) {

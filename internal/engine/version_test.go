@@ -39,3 +39,17 @@ func TestVersionChangesOnlyWithTheSnapshot(t *testing.T) {
 		}
 	}
 }
+
+func TestSnapshotCatchesAChangeWithoutAVersionBump(t *testing.T) {
+	e := idleBoard(t, 1)
+	e.Snapshot()
+	e.mu.Lock()
+	e.state.Tasks[0].Title = "renamed"
+	e.mu.Unlock()
+	defer func() {
+		if recover() == nil {
+			t.Fatal("no panic")
+		}
+	}()
+	e.Snapshot()
+}
