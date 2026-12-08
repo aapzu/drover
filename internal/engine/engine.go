@@ -971,17 +971,31 @@ func (e *Engine) startColumn(t *store.Task) (config.Column, error) {
 
 // Suspend stops the task's agents but keeps their conversations to resume.
 func (e *Engine) Suspend(id string) {
+	if err := e.suspend(id); errors.Is(err, errNoRunningAgent) {
+		e.notify("%v", err)
+	}
+}
+
+var errNoRunningAgent = errors.New("no running agent")
+
+// suspend is Suspend that reports a task with nothing to stop as
+// errNoRunningAgent, and one left running in another terminal as an error.
+func (e *Engine) suspend(id string) error {
 	t, owner, unlock := e.lockGroup(id)
 	defer unlock()
 	if t == nil {
-		return
+		return errors.New("task not found")
 	}
 	stopped, leftRunning := e.stopSessions(owner, "", store.StatusSuspended)
-	if stopped > 0 {
+	switch {
+	case stopped > 0:
 		e.logf(t, "Agent suspended")
-	} else if !leftRunning {
-		e.notify("#%d has no running agent", t.Number)
+	case leftRunning:
+		return fmt.Errorf("#%d still runs in another terminal; exit it there", t.Number)
+	default:
+		return fmt.Errorf("#%d has %w", t.Number, errNoRunningAgent)
 	}
+	return nil
 }
 
 // Handoff is an agent SuspendAll stopped. SessionID is the conversation to

@@ -375,7 +375,7 @@ func rules(exe string) (allow, deny []string) {
 	}
 	deny = append(deny, "Edit", "Write", "NotebookEdit")
 	for _, bin := range []string{claude.ShellQuote(exe), exe} {
-		for _, sub := range []string{"list", "move", "add", "edit", "rm"} {
+		for _, sub := range []string{"list", "move", "add", "edit", "rm", "suspend", "resume"} {
 			allow = append(allow, fmt.Sprintf("Bash(%s %s *)", bin, sub), fmt.Sprintf("Bash(%s %s)", bin, sub))
 		}
 		deny = append(deny, fmt.Sprintf("Bash(%s rm *-force*)", bin))
@@ -411,7 +411,8 @@ func systemPrompt(exe, root string, board *config.Board) string {
 		"`" + cmd + " move <number> <column>` moves a card; columns are ids or names, and an unknown one is refused with the valid ones. " +
 		"`add <title> [-p prompt] [-c column]`, `edit <number> [--title t] [--prompt p]` and `rm <number>` change cards. " +
 		"`add` puts the card in the first column and starts no agent: its `agent` reads `not started` until the user starts one. " +
-		"A move into an agent column starts an agent, and into a column without one stops it.\n" +
+		"A move into an agent column starts an agent, and into a column without one stops it. " +
+		"`suspend <number>` stops a card's agent but keeps its conversation, and `resume <number>` starts or resumes it in place without moving the card.\n" +
 		"Change the board only when asked. Before `rm`, say what you are about to do and wait for the user to agree. " +
 		"`rm` refuses while the worktree has uncommitted changes; " +
 		"report that instead of working around it, and never pass --force.\n" +

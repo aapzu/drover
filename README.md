@@ -763,6 +763,8 @@ drover add "Review PR 123" --review
 drover move 4 "In review"
 drover edit 4 --title "Fix signup" --prompt "…"
 drover rm 4
+drover suspend 4
+drover resume 4
 drover ask "which cards are waiting on review?"
 ```
 
@@ -784,11 +786,15 @@ drover ask "which cards are waiting on review?"
 - With no board open, the change is queued and applied the next time one opens.
   Errors then show up on the board, not in your shell. `list` reads the saved
   state, so it shows applied changes only.
-- `list`, `add`, `move`, `edit`, `rm` and `ask` are commands, so a directory
-  with one of those names needs `./`.
-- `list` shows each card's Claude session id before its issue and PR. It is
-  blank until the agent has recorded a conversation, because `claude --resume`
-  can't open the id before then.
+- `suspend` stops a card's agent and keeps its conversation, like `S`; it fails
+  when no agent is running. `resume` starts or resumes the agent of the card's
+  column in place, like `enter`, without moving the card.
+- `list`, `add`, `move`, `edit`, `rm`, `suspend`, `resume` and `ask` are
+  commands, so a directory with one of those names needs `./`.
+- `list` shows each card's agent state after its column, and its Claude session
+  id before its issue and PR. The session id is blank until the agent has
+  recorded a conversation, because `claude --resume` can't open the id before
+  then.
 - `list --json` also gives each card's `branch`, `worktree`, `agent` state
   (`not started`, `working`, `idle`, `needs you`, `starting`, `queued`,
   `suspended`, `exited`) and Claude `session` id, left out when empty. Cards

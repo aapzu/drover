@@ -29,6 +29,8 @@ const cliUsage = `Change the board from outside it:
   drover move <number> <column>
   drover edit <number> [--title t] [--prompt p]
   drover rm <number> [--force]
+  drover suspend <number>                   stop a card's agent, keeping its conversation
+  drover resume <number>                    start or resume a card's agent in place
   drover ask [--new] <question>             ask the board's assistant, which can move cards
 
 Cards are addressed by the number list shows. Columns are ids or names. A
@@ -44,12 +46,14 @@ var ask = assistant.Ask
 var waitForBoard = 2 * time.Minute
 
 var cliCommands = map[string]func(root string, args []string) error{
-	"list": cmdList,
-	"add":  cmdAdd,
-	"move": cmdMove,
-	"edit": cmdEdit,
-	"rm":   cmdRemove,
-	"ask":  cmdAsk,
+	"list":    cmdList,
+	"add":     cmdAdd,
+	"move":    cmdMove,
+	"edit":    cmdEdit,
+	"rm":      cmdRemove,
+	"suspend": cmdSuspend,
+	"resume":  cmdResume,
+	"ask":     cmdAsk,
 }
 
 // parseArgs parses flags wherever they appear among args and returns the
@@ -231,7 +235,7 @@ func cmdList(root string, args []string) error {
 		if title == "" {
 			title = "(untitled)"
 		}
-		fmt.Fprintf(w, "#%d\t%s\t%s\t%s\t%s\n", c.Number, c.Column, title, c.Session, c.ref())
+		fmt.Fprintf(w, "#%d\t%s\t%s\t%s\t%s\t%s\n", c.Number, c.Column, c.Agent, title, c.Session, c.ref())
 	}
 	return w.Flush()
 }
@@ -433,6 +437,38 @@ func cmdRemove(root string, args []string) error {
 	return send(root, inbox.Request{Op: inbox.OpRemove, Number: n, Force: *force}, func(r inbox.Result) string {
 		return fmt.Sprintf("Deleted #%d", r.Number)
 	})
+}
+
+func cmdSuspend(root string, args []string) error {
+	n, err := cardArg("suspend", args)
+	if err != nil {
+		return err
+	}
+	return send(root, inbox.Request{Op: inbox.OpSuspend, Number: n}, func(r inbox.Result) string {
+		return fmt.Sprintf("Suspended #%d", r.Number)
+	})
+}
+
+func cmdResume(root string, args []string) error {
+	n, err := cardArg("resume", args)
+	if err != nil {
+		return err
+	}
+	return send(root, inbox.Request{Op: inbox.OpResume, Number: n}, func(r inbox.Result) string {
+		return fmt.Sprintf("Resumed #%d (%s)", r.Number, r.Column)
+	})
+}
+
+// cardArg parses the single card number of command name.
+func cardArg(name string, args []string) (int, error) {
+	rest, err := parseArgs(flag.NewFlagSet(name, flag.ContinueOnError), args)
+	if err != nil {
+		return 0, err
+	}
+	if len(rest) != 1 {
+		return 0, fmt.Errorf("usage: drover %s <number>", name)
+	}
+	return parseNumber(rest[0])
 }
 
 func cmdAsk(root string, args []string) error {

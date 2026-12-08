@@ -17,10 +17,12 @@ import (
 )
 
 const (
-	OpAdd    = "add"
-	OpMove   = "move"
-	OpEdit   = "edit"
-	OpRemove = "rm"
+	OpAdd     = "add"
+	OpMove    = "move"
+	OpEdit    = "edit"
+	OpRemove  = "rm"
+	OpSuspend = "suspend"
+	OpResume  = "resume"
 )
 
 // staleAfter is how long an unclaimed result or leftover temp file is kept, for
