@@ -265,6 +265,29 @@ func TestStopSessionsLeavesAConversationRunningInYourOwnTerminal(t *testing.T) {
 	}
 }
 
+func TestSuspendReportsAnAgentItCouldNotStop(t *testing.T) {
+	e := bareEngine(t)
+	card := &store.Task{ID: "a", Number: 5, Sessions: map[string]*store.Session{
+		store.MainSession: {Status: store.StatusExternal, AgentSessionID: "sid-here", PID: os.Getpid()},
+	}}
+	e.state.Tasks = []*store.Task{card}
+
+	if err := e.suspend(card.ID); err == nil || !strings.Contains(err.Error(), "#5 still has an agent the board could not stop") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestSuspendWithoutARunningAgentSaysSo(t *testing.T) {
+	e := bareEngine(t)
+	e.state.Tasks = []*store.Task{{ID: "a", Number: 5}}
+
+	e.Suspend("a")
+
+	if got := notice(e); !strings.Contains(got, "#5 has no running agent") {
+		t.Errorf("notice = %q", got)
+	}
+}
+
 func TestAnImportedSessionWhoseDirectoryIsGoneCannotGetAWorktree(t *testing.T) {
 	e := bareEngine(t)
 	e.isRepo = true

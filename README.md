@@ -788,7 +788,8 @@ drover ask "which cards are waiting on review?"
   state, so it shows applied changes only.
 - `suspend` stops a card's agent and keeps its conversation, like `S`; it fails
   when no agent is running. `resume` starts or resumes the agent of the card's
-  column in place, like `enter`, without moving the card.
+  column in place, like `enter`, without moving the card. When every agent
+  slot is taken it says the agent is queued.
 - `list`, `add`, `move`, `edit`, `rm`, `suspend`, `resume` and `ask` are
   commands, so a directory with one of those names needs `./`.
 - `list` shows each card's agent state after its column, and its Claude session

@@ -248,9 +248,14 @@ func (e *Engine) inboxResume(r inbox.Request) (inbox.Result, error) {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if t := e.find(id); t != nil {
-		col, _, _ := e.board.Column(t.ColumnID)
-		res.Column = col.Name
+	t := e.find(id)
+	if t == nil {
+		return res, fmt.Errorf("no card #%d", r.Number)
+	}
+	col, _, _ := e.board.Column(t.ColumnID)
+	res.Column = col.Name
+	if s := e.owner(t).AgentSession(); s != nil && s.Status == store.StatusQueued {
+		res.Queued = true
 	}
 	return res, nil
 }

@@ -52,6 +52,7 @@ type Result struct {
 	Number int    `json:"number,omitempty"`
 	Title  string `json:"title,omitempty"`
 	Column string `json:"column,omitempty"`
+	Queued bool   `json:"queued,omitempty"`
 	Error  string `json:"error,omitempty"`
 }
 

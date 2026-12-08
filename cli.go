@@ -455,6 +455,9 @@ func cmdResume(root string, args []string) error {
 		return err
 	}
 	return send(root, inbox.Request{Op: inbox.OpResume, Number: n}, func(r inbox.Result) string {
+		if r.Queued {
+			return fmt.Sprintf("Queued #%d (%s): every agent slot is taken, so it starts when one frees up", r.Number, r.Column)
+		}
 		return fmt.Sprintf("Resumed #%d (%s)", r.Number, r.Column)
 	})
 }

@@ -979,7 +979,7 @@ func (e *Engine) Suspend(id string) {
 var errNoRunningAgent = errors.New("no running agent")
 
 // suspend is Suspend that reports a task with nothing to stop as
-// errNoRunningAgent, and one left running in another terminal as an error.
+// errNoRunningAgent, and an agent it could not stop as an error.
 func (e *Engine) suspend(id string) error {
 	t, owner, unlock := e.lockGroup(id)
 	defer unlock()
@@ -987,12 +987,13 @@ func (e *Engine) suspend(id string) error {
 		return errors.New("task not found")
 	}
 	stopped, leftRunning := e.stopSessions(owner, "", store.StatusSuspended)
-	switch {
-	case stopped > 0:
+	if stopped > 0 {
 		e.logf(t, "Agent suspended")
+	}
+	switch {
 	case leftRunning:
-		return fmt.Errorf("#%d still runs in another terminal; exit it there", t.Number)
-	default:
+		return fmt.Errorf("#%d still has an agent the board could not stop; see its log", t.Number)
+	case stopped == 0:
 		return fmt.Errorf("#%d has %w", t.Number, errNoRunningAgent)
 	}
 	return nil
