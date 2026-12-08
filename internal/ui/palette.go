@@ -85,6 +85,13 @@ var paletteCommands = []paletteCommand{
 	{"Quit", "q"},
 }
 
+func (m Model) runPaletteCommand(c paletteCommand) (tea.Model, tea.Cmd) {
+	if c.key == "" {
+		return paletteActions[c.name](m)
+	}
+	return m.updateBoard(keyPress(c.key))
+}
+
 func keyPress(key string) tea.KeyMsg {
 	switch key {
 	case "enter":
@@ -163,11 +170,7 @@ func (m Model) updatePalette(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m.openCard(cards[m.paletteSel])
 		}
 		m.mode = modeBoard
-		c := matches[m.paletteSel-len(cards)]
-		if c.key == "" {
-			return paletteActions[c.name](m)
-		}
-		return m.updateBoard(keyPress(c.key))
+		return m.runPaletteCommand(matches[m.paletteSel-len(cards)])
 	}
 	before := m.paletteInput.Value()
 	var cmd tea.Cmd

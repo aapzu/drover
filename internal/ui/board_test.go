@@ -577,15 +577,12 @@ func TestEveryPaletteCommandDoesSomethingOnTheBoard(t *testing.T) {
 		return fmt.Sprintf("%v|%q|%+v|%v|%d|%d|%v", m.mode, m.flash, m.prefs, m.col, len(m.busy), m.previewScroll, m.assist.open)
 	}
 	for _, c := range paletteCommands {
-		if c.key == "" {
-			continue
-		}
 		t.Run(c.name, func(t *testing.T) {
 			m := paletteSetup(t, c.key)
 			before := state(m)
-			next, cmd := m.updateBoard(keyPress(c.key))
+			next, cmd := m.runPaletteCommand(c)
 			if after := state(next.(Model)); after == before && cmd == nil {
-				t.Errorf("pressing %q on the board did nothing", c.key)
+				t.Errorf("running %q on the board did nothing", c.name)
 			}
 		})
 	}

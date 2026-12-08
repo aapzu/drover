@@ -49,11 +49,3 @@ func TestChangelogCloses(t *testing.T) {
 		t.Errorf("esc left mode %v, want the board", got)
 	}
 }
-
-func TestEveryKeylessPaletteCommandHasAnAction(t *testing.T) {
-	for _, c := range paletteCommands {
-		if c.key == "" && paletteActions[c.name] == nil {
-			t.Errorf("%q has neither a key nor an action", c.name)
-		}
-	}
-}

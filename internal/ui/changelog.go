@@ -30,17 +30,16 @@ func (m Model) renderChangelog() string {
 		line = strings.TrimRight(line, " \r")
 		switch {
 		case strings.HasPrefix(line, "## "):
-			heading := strings.TrimPrefix(line, "## ")
-			installed := false
-			if h := releaseHeading.FindStringSubmatch(line); h != nil {
-				heading = h[1]
-				if h[2] != "" {
-					heading += "  " + dim.Render(h[2])
-				}
-				installed = h[1] == strings.TrimPrefix(m.version, "v")
+			h := releaseHeading.FindStringSubmatch(line)
+			if h == nil {
+				lines = append(lines, "", bold.Render(strings.TrimPrefix(line, "## ")))
+				continue
 			}
-			heading = bold.Render(heading)
-			if installed {
+			heading := bold.Render(h[1])
+			if h[2] != "" {
+				heading += "  " + dim.Render(h[2])
+			}
+			if h[1] == strings.TrimPrefix(m.version, "v") {
 				heading += "  " + lipgloss.NewStyle().Foreground(accent).Render("(installed)")
 			}
 			lines = append(lines, "", heading)

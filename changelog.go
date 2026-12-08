@@ -5,6 +5,8 @@ import (
 	"io/fs"
 	"regexp"
 	"strings"
+
+	"github.com/aapzu/drover/internal/update"
 )
 
 //go:embed CHANGELOG.md
@@ -13,10 +15,8 @@ var changelog string
 //go:embed changelog.d
 var changelogFragments embed.FS
 
-var (
-	releaseVersion = regexp.MustCompile(`^v?(\d+\.\d+\.\d+)$`)
-	bulletMarker   = regexp.MustCompile(`^[-*]\s+`)
-)
+// bulletMarker is the bullet scripts/changelog.sh strips from fragment lines.
+var bulletMarker = regexp.MustCompile(`^[-*]\s+`)
 
 // changelogText is CHANGELOG.md with the notes of the changes it doesn't list
 // yet. A release binary is built before its own section is added to
@@ -51,11 +51,12 @@ func withFragments(changelog string, fragments []string, version string) string 
 		return changelog
 	}
 	heading := "## Unreleased"
-	if v := releaseVersion.FindStringSubmatch(version); v != nil {
-		if strings.Contains(changelog, "## ["+v[1]+"]") {
+	if update.Releasable(version) {
+		v := strings.TrimPrefix(version, "v")
+		if strings.Contains(changelog, "## ["+v+"]") {
 			return changelog
 		}
-		heading = "## [" + v[1] + "]"
+		heading = "## [" + v + "]"
 	}
 	section := heading + "\n\n" + strings.Join(bullets, "\n") + "\n\n"
 	if i := strings.Index(changelog, "## ["); i >= 0 {
