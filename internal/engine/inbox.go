@@ -78,6 +78,10 @@ func (e *Engine) applyRequest(p inbox.Pending) (res inbox.Result) {
 		res, err = e.inboxEdit(r)
 	case inbox.OpRemove:
 		res, err = e.inboxRemove(r)
+	case inbox.OpSuspend:
+		res, err = e.inboxSuspend(r)
+	case inbox.OpResume:
+		res, err = e.inboxResume(r)
 	default:
 		err = fmt.Errorf("unknown request %q", r.Op)
 	}
@@ -222,6 +226,38 @@ func (e *Engine) inboxRemove(r inbox.Request) (inbox.Result, error) {
 		return res, fmt.Errorf("#%d's worktree has uncommitted changes; use --force to delete it", r.Number)
 	}
 	return res, e.DeleteTask(id)
+}
+
+func (e *Engine) inboxSuspend(r inbox.Request) (inbox.Result, error) {
+	res := inbox.Result{Number: r.Number}
+	id, err := e.taskID(r.Number)
+	if err != nil {
+		return res, err
+	}
+	return res, e.suspend(id)
+}
+
+func (e *Engine) inboxResume(r inbox.Request) (inbox.Result, error) {
+	res := inbox.Result{Number: r.Number}
+	id, err := e.taskID(r.Number)
+	if err != nil {
+		return res, err
+	}
+	if err := e.Start(id); err != nil {
+		return res, err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	t := e.find(id)
+	if t == nil {
+		return res, fmt.Errorf("no card #%d", r.Number)
+	}
+	col, _, _ := e.board.Column(t.ColumnID)
+	res.Column = col.Name
+	if s := e.owner(t).AgentSession(); s != nil && s.Status == store.StatusQueued {
+		res.Queued = true
+	}
+	return res, nil
 }
 
 func (e *Engine) firstColumn() config.Column {

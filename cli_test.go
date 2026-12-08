@@ -400,6 +400,9 @@ func TestCommandsSendTheRequestAndConfirm(t *testing.T) {
 		"edit both":        {cmdEdit, []string{"1", "--prompt", "now", "--title", "Fix it"}, "", inbox.Result{Number: 1}, inbox.Request{Op: inbox.OpEdit, Number: 1, Title: &title, Prompt: &prompt}, "Updated #1\n"},
 		"remove":           {cmdRemove, []string{"2"}, "", inbox.Result{Number: 2}, inbox.Request{Op: inbox.OpRemove, Number: 2}, "Deleted #2\n"},
 		"remove and force": {cmdRemove, []string{"2", "--force"}, "", inbox.Result{Number: 2}, inbox.Request{Op: inbox.OpRemove, Number: 2, Force: true}, "Deleted #2\n"},
+		"suspend":          {cmdSuspend, []string{"#1"}, "", inbox.Result{Number: 1}, inbox.Request{Op: inbox.OpSuspend, Number: 1}, "Suspended #1\n"},
+		"resume":           {cmdResume, []string{"1"}, "", inbox.Result{Number: 1, Column: "Executing"}, inbox.Request{Op: inbox.OpResume, Number: 1}, "Resumed #1 (Executing)\n"},
+		"resume queued":    {cmdResume, []string{"1"}, "", inbox.Result{Number: 1, Column: "Executing", Queued: true}, inbox.Request{Op: inbox.OpResume, Number: 1}, "Queued #1 (Executing): every agent slot is taken, so it starts when one frees up\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := project(t)
@@ -445,6 +448,12 @@ func TestCommandsRejectBadInputBeforeSending(t *testing.T) {
 		"remove without a number":    {cmdRemove, nil, "", "usage: drover rm"},
 		"remove a bad number":        {cmdRemove, []string{"x"}, "", `"x" is not a card number`},
 		"remove an unknown card":     {cmdRemove, []string{"9"}, "", "no card #9"},
+		"suspend without a number":   {cmdSuspend, nil, "", "usage: drover suspend"},
+		"suspend two cards":          {cmdSuspend, []string{"1", "2"}, "", "usage: drover suspend"},
+		"suspend an unknown card":    {cmdSuspend, []string{"9"}, "", "no card #9"},
+		"resume without a number":    {cmdResume, nil, "", "usage: drover resume"},
+		"resume a bad number":        {cmdResume, []string{"x"}, "", `"x" is not a card number`},
+		"resume an unknown card":     {cmdResume, []string{"9"}, "", "no card #9"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := project(t)
@@ -571,6 +580,9 @@ func TestListPrintsTheCards(t *testing.T) {
 	}
 	if got := strings.Fields(lines[1]); !slices.Equal(got[len(got)-2:], []string{"sess-1", "DX-1"}) || strings.Contains(lines[0], "sess") {
 		t.Errorf("list should show the session between the title and the issue: %q", out)
+	}
+	if got := strings.Fields(lines[1]); got[2] != "idle" {
+		t.Errorf("list should show the agent state after the column: %q", lines[1])
 	}
 }
 
