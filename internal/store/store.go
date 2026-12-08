@@ -115,6 +115,7 @@ type Session struct {
 	LastReply          string    `json:"lastReply,omitempty"`
 	Summary            string    `json:"summary,omitempty"`
 	AsksYou            bool      `json:"asksYou,omitempty"`
+	ReplyTurn          int       `json:"replyTurn,omitempty"`
 	// Imported sessions came from outside the board; PID and TranscriptPath
 	// track them while they run in another terminal.
 	Imported  bool `json:"imported,omitempty"`
@@ -139,6 +140,12 @@ type Session struct {
 
 // HasBackground reports whether the session's background tasks are still running.
 func (s *Session) HasBackground() bool { return len(s.Background) > 0 }
+
+// ClearAsksYou drops the flag and outdates any summary still being made.
+func (s *Session) ClearAsksYou() {
+	s.AsksYou = false
+	s.ReplyTurn++
+}
 
 // WaitingForYou reports whether the agent is done and its last reply waits
 // for your answer or approval.

@@ -144,6 +144,16 @@ func (e *Engine) takeTurnEndRow(owner *store.Task, sessKey string) string {
 	return row
 }
 
+// truncateReply caps reply at about 4000 runes like truncatePrompt, but keeps
+// its end, where a question for you usually is.
+func truncateReply(reply string) string {
+	const head, tail = 1000, 3000
+	if runes := []rune(reply); len(runes) > head+tail {
+		return string(runes[:head]) + "\n…\n" + string(runes[len(runes)-tail:])
+	}
+	return reply
+}
+
 // truncatePrompt caps prompt at 4000 runes so the Haiku calls stay small.
 func truncatePrompt(prompt string) string {
 	if runes := []rune(prompt); len(runes) > 4000 {
@@ -382,11 +392,11 @@ func runShell(ctx context.Context, dir, script string, env []string, timeout, wa
 
 // summarize sets the card's one-line summary of a finished reply. A summary
 // that finishes after the session replied again is dropped.
-func (e *Engine) summarize(taskID, key, reply string) {
+func (e *Engine) summarize(taskID, key, reply string, turn int) {
 	if strings.TrimSpace(reply) == "" {
 		return
 	}
-	summary, asksYou, err := claude.Summarize(e.stopping, e.Root, truncatePrompt(reply))
+	summary, asksYou, err := claude.Summarize(e.stopping, e.Root, truncateReply(reply))
 	if err == nil && summary == "" {
 		err = errors.New("empty answer")
 	}
@@ -404,7 +414,7 @@ func (e *Engine) summarize(taskID, key, reply string) {
 		if t := e.find(taskID); t != nil && t.Sessions[key] != nil && t.Sessions[key].LastReply == reply {
 			s := t.Sessions[key]
 			s.Summary = summary
-			s.AsksYou = asksYou && s.Activity == store.ActivityIdle
+			s.AsksYou = asksYou && s.ReplyTurn == turn
 		}
 	})
 }

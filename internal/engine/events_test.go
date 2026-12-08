@@ -150,10 +150,10 @@ func TestConsumeEventsTracksTheAgentsActivity(t *testing.T) {
 			activity: store.ActivityIdle,
 		},
 		"clear starts a new conversation": {
-			session: &store.Session{Activity: store.ActivityThinking, TurnInVisit: true, TurnEndRow: "Row"}, line: `{"hook_event_name":"SessionStart","source":"clear"}`,
+			session: &store.Session{Activity: store.ActivityThinking, TurnInVisit: true, TurnEndRow: "Row", AsksYou: true}, line: `{"hook_event_name":"SessionStart","source":"clear"}`,
 			activity: store.ActivityIdle,
 			check: func(t *testing.T, _ *store.Task, s *store.Session) {
-				if s.TurnInVisit || s.TurnEndRow != "" {
+				if s.TurnInVisit || s.TurnEndRow != "" || s.AsksYou || s.ReplyTurn != 1 {
 					t.Errorf("clear kept the old turn: %+v", s)
 				}
 			},
@@ -259,10 +259,10 @@ func TestConsumeEventsTracksTheAgentsActivity(t *testing.T) {
 			},
 		},
 		"a failed turn goes idle and holds the queue": {
-			session: &store.Session{Activity: store.ActivityThinking, TurnInVisit: true, TurnEndRow: "Row", Pending: []store.Pending{{Text: "next"}}},
+			session: &store.Session{Activity: store.ActivityThinking, TurnInVisit: true, TurnEndRow: "Row", AsksYou: true, Pending: []store.Pending{{Text: "next"}}},
 			line:    `{"hook_event_name":"StopFailure","error":"rate_limit"}`, activity: store.ActivityIdle,
 			check: func(t *testing.T, task *store.Task, s *store.Session) {
-				if !s.Started || s.TurnInVisit || s.TurnEndRow != "" || len(s.Pending) != 1 || !hasLog(task, "Turn failed: rate_limit; 1 queued message(s) held") {
+				if !s.Started || s.TurnInVisit || s.TurnEndRow != "" || s.AsksYou || s.ReplyTurn != 1 || len(s.Pending) != 1 || !hasLog(task, "Turn failed: rate_limit; 1 queued message(s) held") {
 					t.Errorf("after the failure: %+v, log %v", s, task.Log)
 				}
 			},

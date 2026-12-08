@@ -79,6 +79,18 @@ func TestHeaderCountsAnAgentWaitingForYouAsNeedingYou(t *testing.T) {
 	}
 }
 
+func TestHeaderCountsAPollingAgentAsPolling(t *testing.T) {
+	m := testModel(120, 40, 1, 1)
+	m.snap.Tasks[0].Sessions = map[string]*store.Session{store.MainSession: {Status: store.StatusRunning, Activity: store.ActivityIdle, AsksYou: true,
+		Schedules: []store.Schedule{{ID: "w", Wakeup: true, NextAt: time.Now().Add(time.Hour)}}}}
+	m.eng = realModel(t).eng
+
+	got := ansi.Strip(m.renderHeader())
+	if !strings.Contains(got, "1 polling") || strings.Contains(got, "need you") {
+		t.Errorf("header = %q, want the polling agent under polling, not need you", got)
+	}
+}
+
 func TestColumnSummaryDescribesTheColumnsAgent(t *testing.T) {
 	tests := []struct {
 		name string
