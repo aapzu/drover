@@ -409,3 +409,23 @@ func TestBoardHoldsTheLockWhileRunning(t *testing.T) {
 		t.Error("the lock outlived Run")
 	}
 }
+
+func TestABoardServesTheInboxUnderItsCallersLock(t *testing.T) {
+	root, _ := setupProject(t)
+	release, ok := inbox.Hold(root)
+	if !ok {
+		t.Fatal("could not hold the lock")
+	}
+	defer release()
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.InboxHeld = true
+	runEngine(t, e)
+
+	id, _ := inbox.Send(root, inbox.Request{Op: inbox.OpAdd, Title: ptr("Mine")})
+	if res, ok, _ := inbox.Wait(root, id, 5*time.Second, nil); !ok || res.Error != "" {
+		t.Fatalf("the board didn't apply the request: %+v, %v", res, ok)
+	}
+}

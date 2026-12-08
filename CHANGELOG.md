@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.31.13](https://github.com/aapzu/drover/compare/v0.31.12...v0.31.13) - 2026-12-07
+
+- Boards with many archived cards stay fast: archived cards move to archive.json at startup, so saving and refreshing the board only touch active cards. A second drover on the same project now refuses to start instead of overwriting the first one's state.
+
 ## [0.31.12](https://github.com/aapzu/drover/compare/v0.31.11...v0.31.12) - 2026-12-07
 
 - An idle board no longer copies every card several times a second, so it allocates and garbage-collects far less

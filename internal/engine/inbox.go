@@ -91,7 +91,7 @@ func (e *Engine) applyRequest(p inbox.Pending) (res inbox.Result) {
 func (e *Engine) taskID(number int) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	t := e.state.ByNumber(number)
+	t := e.byNumber(number)
 	if t == nil {
 		return "", fmt.Errorf("no card #%d", number)
 	}
@@ -189,7 +189,7 @@ func (e *Engine) inboxMove(r inbox.Request) (inbox.Result, error) {
 func (e *Engine) inboxEdit(r inbox.Request) (res inbox.Result, err error) {
 	res.Number = r.Number
 	e.with(func() {
-		t := e.state.ByNumber(r.Number)
+		t := e.byNumber(r.Number)
 		if t == nil {
 			err = fmt.Errorf("no card #%d", r.Number)
 			return

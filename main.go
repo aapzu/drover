@@ -23,6 +23,7 @@ import (
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/engine"
 	"github.com/aapzu/drover/internal/gitx"
+	"github.com/aapzu/drover/internal/inbox"
 	"github.com/aapzu/drover/internal/store"
 	"github.com/aapzu/drover/internal/tmux"
 	"github.com/aapzu/drover/internal/ui"
@@ -153,10 +154,17 @@ func run(dir string) error {
 	if err != nil {
 		return err
 	}
+	// A second board would save its own copy of the state over the first's.
+	release, ok := inbox.Hold(root)
+	if !ok {
+		return errors.New("drover is already open for this project; switch to that window or close it first")
+	}
+	defer release()
 	eng, err := engine.New(root)
 	if err != nil {
 		return err
 	}
+	eng.InboxHeld = true
 	ctx, cancel := context.WithCancel(context.Background())
 	stopped := make(chan struct{})
 	go func() { eng.Run(ctx); close(stopped) }()
