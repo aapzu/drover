@@ -47,6 +47,9 @@ does the same from the shell, and `drover update --check` only reports.
 Local builds and `go install` of a commit never check; `go install ...@latest` does, and `U` replaces that binary too. Turn the check off with
 `disableUpdateCheck` or `DROVER_NO_UPDATE_CHECK=1`.
 
+To see what each release changed, press `ctrl+k` and pick "Changelog". It shows
+the notes built into your binary, so it lists releases up to the one you have.
+
 ## Use
 
 ```sh
