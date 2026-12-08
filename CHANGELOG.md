@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.34.0](https://github.com/aapzu/drover/compare/v0.33.0...v0.34.0) - 2026-12-08
+
+- PR cards show `⚠ conflicts` when their PR conflicts with its base, and in the `fix` review mode the agent is sent to resolve them.
+
 ## [0.33.0](https://github.com/aapzu/drover/compare/v0.32.0...v0.33.0) - 2026-12-08
 
 - New `drover suspend` and `drover resume` commands stop and resume a card's agent, and `drover list` shows each card's agent state
