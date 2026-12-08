@@ -18,8 +18,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -387,25 +387,71 @@ func (e *Engine) worktreesDir() string {
 
 // worktreeFolderPrefix marks the folders the board creates, so a shared
 // directory such as .claude/worktrees can also hold other tools' worktrees.
-const worktreeFolderPrefix = "drover-"
+func worktreeFolderPrefix() string {
+	if p := store.Profile(); p != "" {
+		return "drover-" + p + "-"
+	}
+	return "drover-"
+}
 
-// ownsWorktree reports whether path is under the default worktrees directory
-// or a drover-<N> folder of the configured one.
-func (e *Engine) ownsWorktree(path string) bool {
+func worktreeFolder(number int) string {
+	return fmt.Sprintf("%s%d", worktreeFolderPrefix(), number)
+}
+
+// boardWorktree matches a folder made by one of the project's boards, with
+// the board's profile, if any, and the card number.
+var boardWorktree = regexp.MustCompile(`^drover-(?:(` + store.ProfilePattern + `)-)?([0-9]+)$`)
+
+// folderBoard is the profile of the board that made folder, "" for the main
+// board; ok is false when no board made it.
+func folderBoard(folder string) (profile string, ok bool) {
+	m := boardWorktree.FindStringSubmatch(folder)
+	if m == nil {
+		return "", false
+	}
+	return m[1], true
+}
+
+// madeByABoard reports whether path is in a worktree that this or another of
+// the project's boards made.
+func (e *Engine) madeByABoard(path string) bool {
 	if claude.Within(filepath.Join(e.Root, config.DefaultWorktreesDir), path) {
 		return true
 	}
-	rel, err := filepath.Rel(e.worktreesDir(), path)
-	if err != nil || !filepath.IsLocal(rel) {
-		return false
-	}
-	folder, _, _ := strings.Cut(rel, string(filepath.Separator))
-	number, ok := strings.CutPrefix(folder, worktreeFolderPrefix)
+	folder, ok := worktreeSubfolder(e.worktreesDir(), path)
 	if !ok {
 		return false
 	}
-	_, err = strconv.ParseUint(number, 10, 64)
-	return err == nil
+	_, ok = folderBoard(folder)
+	return ok
+}
+
+// ownsWorktree reports whether path is in one of this board's folders of the
+// configured worktrees directory, or, for the main board, anywhere under the
+// default one except in a profile's folders.
+func (e *Engine) ownsWorktree(path string) bool {
+	if folder, ok := worktreeSubfolder(filepath.Join(e.Root, config.DefaultWorktreesDir), path); ok {
+		profile, made := folderBoard(folder)
+		if made && profile == store.Profile() || !made && store.Profile() == "" {
+			return true
+		}
+	}
+	folder, ok := worktreeSubfolder(e.worktreesDir(), path)
+	if !ok {
+		return false
+	}
+	profile, made := folderBoard(folder)
+	return made && profile == store.Profile()
+}
+
+// worktreeSubfolder is the folder of dir that path is in.
+func worktreeSubfolder(dir, path string) (string, bool) {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", false
+	}
+	folder, _, _ := strings.Cut(rel, string(filepath.Separator))
+	return folder, true
 }
 
 // ReloadBoard picks up a settings change straight away rather than on the next tick.
@@ -631,7 +677,7 @@ func (e *Engine) discardCard(t, owner *store.Task) error {
 	branch, unrecorded := t.Branch, ""
 	base, defaultBase := t.BaseBranch, e.board.DefaultBaseBranch
 	if t.WorktreePath == "" && e.isRepo {
-		folder := filepath.Join(e.board.WorktreesPath(e.Root), fmt.Sprintf("%s%d", worktreeFolderPrefix, t.Number))
+		folder := filepath.Join(e.board.WorktreesPath(e.Root), worktreeFolder(t.Number))
 		if _, err := os.Stat(filepath.Join(folder, ".git")); err == nil {
 			unrecorded, branch = folder, gitx.BranchName(t.Title, t.ID)
 		}
@@ -1239,7 +1285,7 @@ func (e *Engine) ensureWorktree(t *store.Task, col config.Column, busyID string)
 		branch = gitx.BranchName(title, id)
 	}
 	e.setBusy(busyID, "creating worktree")
-	path, err = gitx.CreateWorktree(e.Root, e.worktreesDir(), fmt.Sprintf("%s%d", worktreeFolderPrefix, number), branch, resolved)
+	path, err = gitx.CreateWorktree(e.Root, e.worktreesDir(), worktreeFolder(number), branch, resolved)
 	if err == nil {
 		if board.LinkUntracked {
 			err = gitx.LinkFiles(e.Root, path, e.worktreesDir(), board.LinkFiles, board.LinkExclude)
@@ -1959,6 +2005,7 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch claude.La
 		"DROVER_TASK_ID":     t.ID,
 		"DROVER_TASK_NUMBER": fmt.Sprint(t.Number),
 		"DROVER_TASK_TITLE":  t.Title,
+		store.ProfileVar:     store.Profile(),
 	}
 	e.mu.Unlock()
 	launch.SystemPrompt = claude.BoardPrompt(e.exe)
@@ -1966,7 +2013,7 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch claude.La
 		launch.SystemPrompt = claude.QuickPrompt
 	}
 	tmux.Kill(name)
-	if err := tmux.NewAgentSession(name, worktree, launch.Argv(), env); err != nil {
+	if err := newAgentSession(name, worktree, launch.Argv(), env); err != nil {
 		e.with(func() {
 			s.Status = store.StatusExited
 			s.Activity = store.ActivityIdle

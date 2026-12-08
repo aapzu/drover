@@ -836,3 +836,50 @@ func TestApprovedReviewIsPolledFromDone(t *testing.T) {
 	r.gh("OPEN", "bbb", approval)
 	waitForAll(t, e, "new commits to bring the card back to Reviewing", func(tasks []*store.Task) bool { return reviewCard(tasks).ColumnID == "reviewing" })
 }
+
+func TestDiscoverSessionsSkipsOtherBoardsSessions(t *testing.T) {
+	root, _ := setupProject(t)
+	writeBoard(root, []byte(`{"worktreesDir":".claude/worktrees"}`))
+	claudeDir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeDir)
+	os.MkdirAll(filepath.Join(claudeDir, "sessions"), 0o755)
+	register := func(id, cwd string) {
+		agent := exec.Command("sleep", "60")
+		if err := agent.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { agent.Process.Kill(); agent.Wait() })
+		path := filepath.Join(claudeDir, "sessions", fmt.Sprintf("%d.json", agent.Process.Pid))
+		entry, _ := json.Marshal(claude.Live{PID: agent.Process.Pid, SessionID: id, Cwd: cwd, Status: "busy"})
+		os.WriteFile(path, entry, 0o644)
+	}
+	const (
+		inWorktree = "11111111-1111-4111-8111-111111111111"
+		onCard     = "22222222-2222-4222-8222-222222222222"
+		assistant  = "33333333-3333-4333-8333-333333333333"
+		other      = "44444444-4444-4444-8444-444444444444"
+	)
+	worktree := filepath.Join(root, ".claude", "worktrees", "drover-review-1")
+	os.MkdirAll(worktree, 0o755)
+	register(inWorktree, worktree)
+	register(onCard, root)
+	register(assistant, root)
+	register(other, root)
+
+	profile := store.MainDir(root) + "+review"
+	os.MkdirAll(profile, 0o755)
+	state, _ := json.Marshal(store.State{NextNumber: 2, Tasks: []*store.Task{{
+		ID: "card", Number: 1, Sessions: map[string]*store.Session{store.MainSession: {Key: store.MainSession, AgentSessionID: onCard}},
+	}}})
+	os.WriteFile(filepath.Join(profile, "state.json"), state, 0o644)
+	os.WriteFile(filepath.Join(profile, "assistant-session"), []byte(assistant+"\n"), 0o644)
+
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, _ := e.DiscoverSessions(40)
+	if len(found) != 1 || found[0].SessionID != other {
+		t.Errorf("found %+v, want only %s", found, other)
+	}
+}

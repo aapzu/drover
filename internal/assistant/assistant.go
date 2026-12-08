@@ -59,9 +59,20 @@ func SessionName(root string) string {
 	return tmux.SafeName(filepath.Base(store.Dir(root))) + "-assistant"
 }
 
-func SessionID(root string) string {
+func sessionID(root string) string {
 	id, _ := loadID(root)
 	return id
+}
+
+// AllSessionIDs are the side panel conversations of every board of the project.
+func AllSessionIDs(root string) []string {
+	var ids []string
+	for _, dir := range store.BoardDirs(root) {
+		if id, _ := loadIDFrom(dir); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // running reports whether the project's side panel has a Claude session, which
@@ -249,7 +260,7 @@ func launch(root, exe string, board *config.Board) error {
 	}
 	args := argv(exe, root, id, resume, systemPrompt(exe, root, board), board)
 	name := SessionName(root)
-	return newSession(name, root, append([]string{"claude"}, args...), nil)
+	return newSession(name, root, append([]string{"claude"}, args...), store.ProfileEnv())
 }
 
 func Restart(root, exe string, board *config.Board) error {
@@ -486,8 +497,10 @@ func describeColumns(b *config.Board) string {
 	return strings.Join(lines, "\n")
 }
 
-func loadID(root string) (string, error) {
-	data, err := os.ReadFile(sessionPath(root))
+func loadID(root string) (string, error) { return loadIDFrom(store.Dir(root)) }
+
+func loadIDFrom(dir string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(dir, sessionFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}

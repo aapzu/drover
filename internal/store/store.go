@@ -13,6 +13,7 @@ import (
 	"iter"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"time"
 
@@ -393,8 +394,52 @@ func Home() string {
 	return filepath.Join(XDGDir("XDG_STATE_HOME", ".local", "state"), "drover")
 }
 
-// Dir is the project's state directory, keyed by its root path.
+// ProfileVar names the environment variable that selects a profile: a second
+// board for the same project, with its own cards and settings.
+const ProfileVar = "DROVER_PROFILE"
+
+// ProfilePattern is the form of a profile's name.
+const ProfilePattern = `[a-z][a-z0-9_-]*`
+
+var profileName = regexp.MustCompile(`^` + ProfilePattern + `$`)
+
+// LayoutFile holds a board's layout in its state directory.
+const LayoutFile = "ui.json"
+
+// ProfileEnv is the environment a tmux session needs to reach this board. It
+// is set even on the main board: a session otherwise inherits the profile of
+// whichever board started the tmux server.
+func ProfileEnv() map[string]string { return map[string]string{ProfileVar: Profile()} }
+
+// Profile is the selected profile, or "" for the project's main board.
+func Profile() string { return os.Getenv(ProfileVar) }
+
+// CheckProfile rejects a profile name that can't be part of a directory name.
+func CheckProfile(name string) error {
+	if name != "" && !profileName.MatchString(name) {
+		return fmt.Errorf("invalid profile %q: start with a lowercase letter and use only lowercase letters, digits, - and _", name)
+	}
+	return nil
+}
+
+// Dir is the state directory of the selected profile's board.
 func Dir(root string) string {
+	if p := Profile(); p != "" {
+		return MainDir(root) + "+" + p
+	}
+	return MainDir(root)
+}
+
+// BoardDirs are the state directories of the project's main board and of
+// every profile's board.
+func BoardDirs(root string) []string {
+	main := MainDir(root)
+	profiles, _ := filepath.Glob(main + "+*")
+	return append([]string{main}, profiles...)
+}
+
+// MainDir is the project's main board's state directory, keyed by its root path.
+func MainDir(root string) string {
 	sum := sha256.Sum256([]byte(root))
 	return filepath.Join(Home(), filepath.Base(root)+"-"+hex.EncodeToString(sum[:4]))
 }
@@ -417,9 +462,12 @@ type archive struct {
 	Tasks []*Task `json:"tasks"`
 }
 
-func Load(root string) (*State, error) {
+func Load(root string) (*State, error) { return LoadDir(Dir(root)) }
+
+// LoadDir loads the board kept in the state directory dir.
+func LoadDir(dir string) (*State, error) {
 	s := &State{}
-	data, err := os.ReadFile(stateFile(Dir(root)))
+	data, err := os.ReadFile(stateFile(dir))
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
@@ -428,10 +476,10 @@ func Load(root string) (*State, error) {
 		if err := json.Unmarshal(data, s); err != nil {
 			return nil, err
 		}
-		s.savedFile = stateFile(Dir(root))
+		s.savedFile = stateFile(dir)
 		s.saved, _ = json.Marshal(s)
 	}
-	if err := s.loadArchive(Dir(root)); err != nil {
+	if err := s.loadArchive(dir); err != nil {
 		return nil, err
 	}
 	s.NextNumber = max(s.NextNumber, 1)

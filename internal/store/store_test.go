@@ -20,6 +20,36 @@ func TestDirIsPerRoot(t *testing.T) {
 	}
 }
 
+func TestDirIsPerProfile(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", "/state")
+	t.Setenv(ProfileVar, "")
+	main := Dir("/x/repo")
+	t.Setenv(ProfileVar, "review")
+	if got := Dir("/x/repo"); got != main+"+review" || MainDir("/x/repo") != main {
+		t.Fatalf("Dir = %s, MainDir = %s, main board = %s", got, MainDir("/x/repo"), main)
+	}
+}
+
+func TestProfileEnvClearsTheProfileOnTheMainBoard(t *testing.T) {
+	t.Setenv(ProfileVar, "")
+	if got := ProfileEnv(); !reflect.DeepEqual(got, map[string]string{ProfileVar: ""}) {
+		t.Errorf("ProfileEnv = %v", got)
+	}
+}
+
+func TestCheckProfile(t *testing.T) {
+	for _, name := range []string{"", "review", "a1", "my_board-2"} {
+		if err := CheckProfile(name); err != nil {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	for _, name := range []string{"1", "Review", "../x", "a/b", "a b", "-a"} {
+		if CheckProfile(name) == nil {
+			t.Errorf("%q accepted", name)
+		}
+	}
+}
+
 func TestAgentSessionPrefersMainThenAnyRunning(t *testing.T) {
 	main := &Session{Key: MainSession, Status: StatusSuspended}
 	other := &Session{Key: "other", Status: StatusRunning}

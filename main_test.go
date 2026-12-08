@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -179,5 +180,34 @@ func TestHookGateReturnsAtOnceWithoutAGate(t *testing.T) {
 	}
 	if d := time.Since(start); d > 10*time.Second {
 		t.Errorf("hook-gate held the agent for %s though no gate was open", d)
+	}
+}
+
+func TestSelectProfile(t *testing.T) {
+	for _, tc := range []struct {
+		args, want []string
+		env        string
+		profile    string
+		wantErr    bool
+	}{
+		{args: []string{"list"}, want: []string{"list"}, env: "review", profile: "review"},
+		{args: []string{"--profile", "other"}, want: []string{}, env: "review", profile: "other"},
+		{args: []string{"list"}, env: "Bad", wantErr: true},
+		{args: []string{"list"}, want: []string{"list"}},
+		{args: []string{"--profile", "review", "list"}, want: []string{"list"}, profile: "review"},
+		{args: []string{"--profile=review"}, want: []string{}, profile: "review"},
+		{args: []string{"--profile"}, wantErr: true},
+		{args: []string{"--profile="}, wantErr: true},
+		{args: []string{"--profile", "../x"}, wantErr: true},
+	} {
+		t.Setenv("DROVER_PROFILE", tc.env)
+		got, err := selectProfile(tc.args)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("%v: err = %v", tc.args, err)
+			continue
+		}
+		if !tc.wantErr && (!slices.Equal(got, tc.want) || os.Getenv("DROVER_PROFILE") != tc.profile) {
+			t.Errorf("%v: args %v, profile %q", tc.args, got, os.Getenv("DROVER_PROFILE"))
+		}
 	}
 }
