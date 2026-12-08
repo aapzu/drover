@@ -170,7 +170,7 @@ func (f *PRFlow) ChangesMessage() string {
 // FixesConflicts reports whether merge conflicts on a PR send its agent to
 // resolve them, which only the fix mode does.
 func (f *PRFlow) FixesConflicts() bool {
-	return f != nil && !f.Proposes() && !f.Off()
+	return !f.Proposes() && !f.Off()
 }
 
 type Column struct {

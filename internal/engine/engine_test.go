@@ -1612,104 +1612,10 @@ func TestPRCardFollowsReviewMergeAndRelease(t *testing.T) {
 	})
 }
 
-func TestChangesRequestedProposesWithoutFixing(t *testing.T) {
-	root, log := setupProject(t)
-	writeBoard(root, []byte(`{
-  "columns": [
-    {"id":"backlog","name":"Backlog"},
-    {"id":"exec","name":"Executing","autoSpawn":true},
-    {"id":"review","name":"In review"},
-    {"id":"done","name":"Done","role":"done"}
-  ],
-  "prFlow": {"opened": "review", "changesRequested": "exec"}
-}`))
-	bin := strings.SplitN(os.Getenv("PATH"), string(os.PathListSeparator), 2)[0]
-	os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\ncat \"$FAKE_GH\"\n"), 0o755)
-	ghFile := filepath.Join(filepath.Dir(root), "gh.json")
-	t.Setenv("FAKE_GH", ghFile)
-	pr := func(head, reviews string) {
-		os.WriteFile(ghFile, []byte(fmt.Sprintf(`{"title":"PR one","headRefName":"one","state":"OPEN","headRefOid":%q,
-		  "reviewDecision":"","latestReviews":[%s],"mergeCommit":null}`, head, reviews)), 0o644)
-	}
-	pr("aaa", "")
-	e, err := New(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.PRPollInterval = 200 * time.Millisecond
-	runEngine(t, e)
-
-	task := e.CreateTask("Auth", "ONEPR")
-	if err := e.Move(task.ID, "exec", MoveOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, e, "the PR to ship to In review", func(t *store.Task) bool { return t.ColumnID == "review" })
-
-	review := `{"state":"CHANGES_REQUESTED","submittedAt":"2026-10-19T10:00:00Z"}`
-	pr("aaa", review)
-	waitFor(t, e, "the card to go back to Executing", func(t *store.Task) bool { return t.ColumnID == "exec" })
-	waitFor(t, e, "the proposal message", func(*store.Task) bool {
-		data, _ := os.ReadFile(log)
-		return strings.Contains(string(data), "Don't change anything")
-	})
-	if !hasLog(e.Snapshot().Tasks[0], "propose fixes") {
-		t.Error("the card's log doesn't say the agent was asked to propose")
-	}
-	pr("bbb", review)
-	pollRounds(t, e, 1)
-	if c := e.Snapshot().Tasks[0]; c.ColumnID != "exec" {
-		t.Errorf("card went to %s after a push the proposal didn't ask for", c.ColumnID)
-	}
-}
-
-func TestChangesRequestedOffLeavesTheCardAlone(t *testing.T) {
-	root, log := setupProject(t)
-	writeBoard(root, []byte(`{
-  "columns": [
-    {"id":"backlog","name":"Backlog"},
-    {"id":"exec","name":"Executing","autoSpawn":true},
-    {"id":"review","name":"In review"},
-    {"id":"done","name":"Done","role":"done"}
-  ],
-  "prFlow": {"opened": "review", "changesRequested": "exec", "changesRequestedMode": "off"}
-}`))
-	bin := strings.SplitN(os.Getenv("PATH"), string(os.PathListSeparator), 2)[0]
-	os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\ncat \"$FAKE_GH\"\n"), 0o755)
-	ghFile := filepath.Join(filepath.Dir(root), "gh.json")
-	t.Setenv("FAKE_GH", ghFile)
-	pr := func(reviews string) {
-		os.WriteFile(ghFile, []byte(fmt.Sprintf(`{"title":"PR one","headRefName":"one","state":"OPEN","headRefOid":"aaa",
-		  "reviewDecision":"","latestReviews":[%s],"mergeCommit":null}`, reviews)), 0o644)
-	}
-	pr("")
-	e, err := New(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.PRPollInterval = 200 * time.Millisecond
-	runEngine(t, e)
-
-	task := e.CreateTask("Auth", "ONEPR")
-	if err := e.Move(task.ID, "exec", MoveOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, e, "the PR to ship to In review", func(t *store.Task) bool { return t.ColumnID == "review" })
-
-	pr(`{"state":"CHANGES_REQUESTED","submittedAt":"2026-10-19T10:00:00Z"}`)
-	waitFor(t, e, "the review to be logged", func(t *store.Task) bool { return hasLog(t, "Changes requested on PR") })
-	pollRounds(t, e, 1)
-	if c := e.Snapshot().Tasks[0]; c.ColumnID != "review" {
-		t.Errorf("card went to %s though changes mode is off", c.ColumnID)
-	}
-	if data, _ := os.ReadFile(log); strings.Contains(string(data), "got review comments") {
-		t.Errorf("agent was told about the review though changes mode is off:\n%s", data)
-	}
-}
-
-// conflictRig ships a card's PR to In review on a board in the given
+// prFlowRig ships a card's PR to In review on a board in the given
 // changesRequestedMode, and returns the engine, the agent's log and a setter
-// for the PR's head and mergeable state.
-func conflictRig(t *testing.T, mode string) (*Engine, string, func(head, mergeable string)) {
+// for the PR's head, mergeable state and reviews.
+func prFlowRig(t *testing.T, mode string) (*Engine, string, func(head, mergeable, reviews string)) {
 	root, log := setupProject(t)
 	writeBoard(root, []byte(fmt.Sprintf(`{
   "columns": [
@@ -1724,11 +1630,11 @@ func conflictRig(t *testing.T, mode string) (*Engine, string, func(head, mergeab
 	os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\ncat \"$FAKE_GH\"\n"), 0o755)
 	ghFile := filepath.Join(filepath.Dir(root), "gh.json")
 	t.Setenv("FAKE_GH", ghFile)
-	pr := func(head, mergeable string) {
+	pr := func(head, mergeable, reviews string) {
 		os.WriteFile(ghFile, []byte(fmt.Sprintf(`{"title":"PR one","headRefName":"one","state":"OPEN","headRefOid":%q,
-		  "mergeable":%q,"reviewDecision":"","latestReviews":[],"mergeCommit":null}`, head, mergeable)), 0o644)
+		  "mergeable":%q,"reviewDecision":"","latestReviews":[%s],"mergeCommit":null}`, head, mergeable, reviews)), 0o644)
 	}
-	pr("aaa", "MERGEABLE")
+	pr("aaa", "MERGEABLE", "")
 	e, err := New(root)
 	if err != nil {
 		t.Fatal(err)
@@ -1746,15 +1652,47 @@ func conflictRig(t *testing.T, mode string) (*Engine, string, func(head, mergeab
 	return e, log, pr
 }
 
+func TestChangesRequestedProposesWithoutFixing(t *testing.T) {
+	e, log, pr := prFlowRig(t, "")
+	review := `{"state":"CHANGES_REQUESTED","submittedAt":"2026-10-19T10:00:00Z"}`
+	pr("aaa", "MERGEABLE", review)
+	waitFor(t, e, "the card to go back to Executing", func(t *store.Task) bool { return t.ColumnID == "exec" })
+	waitFor(t, e, "the proposal message", func(*store.Task) bool {
+		data, _ := os.ReadFile(log)
+		return strings.Contains(string(data), "Don't change anything")
+	})
+	if !hasLog(e.Snapshot().Tasks[0], "propose fixes") {
+		t.Error("the card's log doesn't say the agent was asked to propose")
+	}
+	pr("bbb", "MERGEABLE", review)
+	pollRounds(t, e, 1)
+	if c := e.Snapshot().Tasks[0]; c.ColumnID != "exec" {
+		t.Errorf("card went to %s after a push the proposal didn't ask for", c.ColumnID)
+	}
+}
+
+func TestChangesRequestedOffLeavesTheCardAlone(t *testing.T) {
+	e, log, pr := prFlowRig(t, "off")
+	pr("aaa", "MERGEABLE", `{"state":"CHANGES_REQUESTED","submittedAt":"2026-10-19T10:00:00Z"}`)
+	waitFor(t, e, "the review to be logged", func(t *store.Task) bool { return hasLog(t, "Changes requested on PR") })
+	pollRounds(t, e, 1)
+	if c := e.Snapshot().Tasks[0]; c.ColumnID != "review" {
+		t.Errorf("card went to %s though changes mode is off", c.ColumnID)
+	}
+	if data, _ := os.ReadFile(log); strings.Contains(string(data), "got review comments") {
+		t.Errorf("agent was told about the review though changes mode is off:\n%s", data)
+	}
+}
+
 func TestConflictsInFixModeSendTheAgentToResolveThem(t *testing.T) {
-	e, log, pr := conflictRig(t, "fix")
-	pr("aaa", "UNKNOWN")
+	e, log, pr := prFlowRig(t, "fix")
+	pr("aaa", "UNKNOWN", "")
 	pollRounds(t, e, 1)
 	if c := e.Snapshot().Tasks[0]; c.ColumnID != "review" || c.PR.Mergeable != "MERGEABLE" {
 		t.Fatalf("an unknown mergeable state changed the card: %s %+v", c.ColumnID, c.PR)
 	}
 
-	pr("aaa", "CONFLICTING")
+	pr("aaa", "CONFLICTING", "")
 	waitFor(t, e, "the card to go to Executing to fix the conflicts", func(t *store.Task) bool {
 		s := t.Sessions[store.MainSession]
 		return t.ColumnID == "exec" && t.PR.FixFrom == "aaa" && s.Activity == store.ActivityIdle && len(s.Pending) == 0
@@ -1763,12 +1701,12 @@ func TestConflictsInFixModeSendTheAgentToResolveThem(t *testing.T) {
 		t.Errorf("agent wasn't told about the conflicts:\n%s", data)
 	}
 
-	pr("bbb", "MERGEABLE")
+	pr("bbb", "MERGEABLE", "")
 	waitFor(t, e, "the card back in review after the push", func(t *store.Task) bool {
 		return t.ColumnID == "review" && t.PR.FixFrom == "" && t.PR.Mergeable == "MERGEABLE"
 	})
 
-	pr("bbb", "CONFLICTING")
+	pr("bbb", "CONFLICTING", "")
 	waitFor(t, e, "the new conflicts to send the card back", func(t *store.Task) bool { return t.ColumnID == "exec" })
 	if err := e.Move(e.Snapshot().Tasks[0].ID, "review", MoveOptions{}); err != nil {
 		t.Fatal(err)
@@ -1780,8 +1718,8 @@ func TestConflictsInFixModeSendTheAgentToResolveThem(t *testing.T) {
 }
 
 func TestConflictsInProposeModeOnlyMarkTheCard(t *testing.T) {
-	e, log, pr := conflictRig(t, "propose")
-	pr("aaa", "CONFLICTING")
+	e, log, pr := prFlowRig(t, "propose")
+	pr("aaa", "CONFLICTING", "")
 	waitFor(t, e, "the conflicts to be logged", func(t *store.Task) bool { return hasLog(t, "has merge conflicts") })
 	pollRounds(t, e, 1)
 	if c := e.Snapshot().Tasks[0]; c.ColumnID != "review" || c.PR.Mergeable != "CONFLICTING" {

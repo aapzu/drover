@@ -672,7 +672,7 @@ func (m Model) cardRef(t *store.Task) string {
 		case t.PR.Review:
 			badge = reviewBadge(t.PR)
 		case t.PR.Mergeable == "CONFLICTING":
-			badge = alert.Render("⚠ conflicts") + " "
+			badge = conflictsBadge()
 		case t.PR.InMergeQueue:
 			badge = thinking.Render("⇉ queued") + " "
 		case t.PR.AutoMerge:
@@ -698,7 +698,7 @@ func reviewBadge(pr *store.PR) string {
 	case pr.MyReview == "DISMISSED":
 		return alert.Render("✗ approval dismissed") + " "
 	case pr.MyReview == "APPROVED" && pr.Mergeable == "CONFLICTING":
-		return alert.Render("⚠ conflicts") + " "
+		return conflictsBadge()
 	case pr.MyReview == "APPROVED":
 		return idle.Render("✓ you approved") + " "
 	case pr.MyReview == "CHANGES_REQUESTED":
@@ -708,6 +708,8 @@ func reviewBadge(pr *store.PR) string {
 	}
 	return ""
 }
+
+func conflictsBadge() string { return alert.Render("⚠ conflicts") + " " }
 
 // summaryLine is the session's one-line summary, or a blank row until it has one.
 func summaryLine(s *store.Session, width int) string {
