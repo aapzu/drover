@@ -2,6 +2,46 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.33.0](https://github.com/aapzu/drover/compare/v0.32.0...v0.33.0) - 2026-12-08
+
+- New `drover suspend` and `drover resume` commands stop and resume a card's agent, and `drover list` shows each card's agent state
+
+## [0.32.0](https://github.com/aapzu/drover/compare/v0.31.13...v0.32.0) - 2026-12-08
+
+- Run a second board for the same repo with `drover --profile <name>`, seeded with the main board's settings
+
+## [0.31.13](https://github.com/aapzu/drover/compare/v0.31.12...v0.31.13) - 2026-12-07
+
+- Boards with many archived cards stay fast: archived cards move to archive.json at startup, so saving and refreshing the board only touch active cards. A second drover on the same project now refuses to start instead of overwriting the first one's state.
+
+## [0.31.12](https://github.com/aapzu/drover/compare/v0.31.11...v0.31.12) - 2026-12-07
+
+- An idle board no longer copies every card several times a second, so it allocates and garbage-collects far less
+
+## [0.31.11](https://github.com/aapzu/drover/compare/v0.31.10...v0.31.11) - 2026-12-07
+
+- Sending a message with s resumes a suspended agent first, also when it is one of several selected cards
+
+## [0.31.10](https://github.com/aapzu/drover/compare/v0.31.9...v0.31.10) - 2026-12-07
+
+- An idle board uses less CPU: drover saves its state only when something changed, instead of re-encoding it every 400 ms.
+
+## [0.31.9](https://github.com/aapzu/drover/compare/v0.31.8...v0.31.9) - 2026-12-07
+
+- Scrolling fast in live mode no longer types pieces of mouse reports into the agent.
+
+## [0.31.8](https://github.com/aapzu/drover/compare/v0.31.7...v0.31.8) - 2026-12-07
+
+- The board no longer stalls when it has many cards with open PRs
+
+## [0.31.7](https://github.com/aapzu/drover/compare/v0.31.6...v0.31.7) - 2026-12-05
+
+- Stop split mouse reports from being typed into agents ([#218](https://github.com/aapzu/drover/pull/218))
+
+## [0.31.6](https://github.com/aapzu/drover/compare/v0.31.5...v0.31.6) - 2026-12-05
+
+- Drover uses much less CPU when idle, scrolling the live view or dragging a card, and `DROVER_PPROF=<file>` writes a CPU profile
+
 ## [0.31.5](https://github.com/aapzu/drover/compare/v0.31.4...v0.31.5) - 2026-12-04
 
 - Stop mouse-scroll reports leaking into agent input ([#216](https://github.com/aapzu/drover/pull/216))
@@ -97,6 +137,8 @@ Release notes are generated from the files in `changelog.d/`; see its README.
 - Agents that were already polling are found from their conversation, even if they set up their runs before drover noticed them
 
 - Fixed stray `<65;…M` text appearing in an agent's input while scrolling
+
+- Scrolling fast no longer types pieces of mouse sequences such as `<65;80;47M` into the assistant or a live agent
 
 ## [0.22.0](https://github.com/aapzu/drover/compare/v0.21.1...v0.22.0) - 2026-11-27
 

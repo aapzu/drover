@@ -59,9 +59,20 @@ func SessionName(root string) string {
 	return tmux.SafeName(filepath.Base(store.Dir(root))) + "-assistant"
 }
 
-func SessionID(root string) string {
+func sessionID(root string) string {
 	id, _ := loadID(root)
 	return id
+}
+
+// AllSessionIDs are the side panel conversations of every board of the project.
+func AllSessionIDs(root string) []string {
+	var ids []string
+	for _, dir := range store.BoardDirs(root) {
+		if id, _ := loadIDFrom(dir); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // running reports whether the project's side panel has a Claude session, which
@@ -249,7 +260,7 @@ func launch(root, exe string, board *config.Board) error {
 	}
 	args := argv(exe, root, id, resume, systemPrompt(exe, root, board), board)
 	name := SessionName(root)
-	return newSession(name, root, append([]string{"claude"}, args...), nil)
+	return newSession(name, root, append([]string{"claude"}, args...), store.ProfileEnv())
 }
 
 func Restart(root, exe string, board *config.Board) error {
@@ -375,7 +386,7 @@ func rules(exe string) (allow, deny []string) {
 	}
 	deny = append(deny, "Edit", "Write", "NotebookEdit")
 	for _, bin := range []string{claude.ShellQuote(exe), exe} {
-		for _, sub := range []string{"list", "move", "add", "edit", "rm"} {
+		for _, sub := range []string{"list", "move", "add", "edit", "rm", "suspend", "resume"} {
 			allow = append(allow, fmt.Sprintf("Bash(%s %s *)", bin, sub), fmt.Sprintf("Bash(%s %s)", bin, sub))
 		}
 		deny = append(deny, fmt.Sprintf("Bash(%s rm *-force*)", bin))
@@ -411,7 +422,8 @@ func systemPrompt(exe, root string, board *config.Board) string {
 		"`" + cmd + " move <number> <column>` moves a card; columns are ids or names, and an unknown one is refused with the valid ones. " +
 		"`add <title> [-p prompt] [-c column]`, `edit <number> [--title t] [--prompt p]` and `rm <number>` change cards. " +
 		"`add` puts the card in the first column and starts no agent: its `agent` reads `not started` until the user starts one. " +
-		"A move into an agent column starts an agent, and into a column without one stops it.\n" +
+		"A move into an agent column starts an agent, and into a column without one stops it. " +
+		"`suspend <number>` stops a card's agent but keeps its conversation, and `resume <number>` starts or resumes it in place without moving the card.\n" +
 		"Change the board only when asked. Before `rm`, say what you are about to do and wait for the user to agree. " +
 		"`rm` refuses while the worktree has uncommitted changes; " +
 		"report that instead of working around it, and never pass --force.\n" +
@@ -486,8 +498,10 @@ func describeColumns(b *config.Board) string {
 	return strings.Join(lines, "\n")
 }
 
-func loadID(root string) (string, error) {
-	data, err := os.ReadFile(sessionPath(root))
+func loadID(root string) (string, error) { return loadIDFrom(store.Dir(root)) }
+
+func loadIDFrom(dir string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(dir, sessionFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}

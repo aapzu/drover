@@ -763,9 +763,13 @@ drover add "Review PR 123" --review
 drover move 4 "In review"
 drover edit 4 --title "Fix signup" --prompt "…"
 drover rm 4
+drover suspend 4
+drover resume 4
 drover ask "which cards are waiting on review?"
 ```
 
+- Put `--profile <name>` first (`drover --profile review list`) to reach a
+  [profile's](#profiles) board.
 - Cards are addressed by the number `list` shows (`4`; quote it as `'#4'` if you
   write the `#`). Columns are ids or names. A prompt of `-` is read from stdin.
 - Without `--force`, `rm` fails when the card's worktree has uncommitted
@@ -784,11 +788,16 @@ drover ask "which cards are waiting on review?"
 - With no board open, the change is queued and applied the next time one opens.
   Errors then show up on the board, not in your shell. `list` reads the saved
   state, so it shows applied changes only.
-- `list`, `add`, `move`, `edit`, `rm` and `ask` are commands, so a directory
-  with one of those names needs `./`.
-- `list` shows each card's Claude session id before its issue and PR. It is
-  blank until the agent has recorded a conversation, because `claude --resume`
-  can't open the id before then.
+- `suspend` stops a card's agent and keeps its conversation, like `S`; it fails
+  when no agent is running. `resume` starts or resumes the agent of the card's
+  column in place, like `enter`, without moving the card. When every agent
+  slot is taken it says the agent is queued.
+- `list`, `add`, `move`, `edit`, `rm`, `suspend`, `resume` and `ask` are
+  commands, so a directory with one of those names needs `./`.
+- `list` shows each card's agent state after its column, and its Claude session
+  id before its issue and PR. The session id is blank until the agent has
+  recorded a conversation, because `claude --resume` can't open the id before
+  then.
 - `list --json` also gives each card's `branch`, `worktree`, `agent` state
   (`not started`, `working`, `idle`, `needs you`, `waiting for you`,
   `starting`, `queued`, `suspended`, `exited`) and Claude `session` id, left
@@ -909,6 +918,20 @@ default. A key a file leaves out keeps the value from below; `columns`,
 them. The project directory is keyed by the repo's absolute path, so moving
 the repo leaves its project config behind, as it does its tasks.
 
+### Profiles
+
+To run a second board on the same repo, start it with a profile:
+`drover --profile review` (or set `DROVER_PROFILE=review`). A profile has its
+own cards, settings and layout in `<repo>-<hash>+<profile>/` next to the main
+board's state directory. The first time it opens, it copies the main board's
+`config.json` and `ui.json`; after that the two boards are configured
+separately. Its worktrees are named `drover-<profile>-<N>`, so they never
+clash with the main board's `drover-<N>`. Agents, card shells and the
+assistant inherit the profile, so `drover move` and `drover list` run inside
+them reach the board they belong to; elsewhere, put `--profile <name>` before
+the command. Each board counts `maxConcurrent` on its own, and the same PR or
+issue can be imported on both.
+
 Older versions read `drover.json` and `drover.local.json` from the repo root.
 The first time a repo with either opens and has no project config, drover
 copies them into it: `drover.json` as is, then `drover.local.json` on top.
@@ -923,6 +946,10 @@ The repo files are never read again or deleted; remove them yourself.
   running after you quit; the session the panel opened does not, once that
   board quits or its terminal closes. Automations only run while the board is
   open. Events that arrive while it's closed are processed when you reopen it.
+- `DROVER_PPROF=/tmp/drover.pprof drover` writes a CPU profile until you quit;
+  read it with `go tool pprof -top $(which drover) /tmp/drover.pprof`.
+  `DROVER_MEMPROFILE=/tmp/drover.mprof` writes the allocations made until you
+  quit; read it with `go tool pprof -sample_index=alloc_space -top …`.
 - Only Claude Code is supported. Issues import from Linear or GitHub, as `issueTracker` says.
 
 ## Releases

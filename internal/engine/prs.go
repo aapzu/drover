@@ -170,8 +170,7 @@ func (e *Engine) attachBranchPR(id, branch string) bool {
 	defer unlock()
 	attached := false
 	e.with(func() {
-		if card == nil || card.PR != nil || !agentIdle(card) ||
-			slices.ContainsFunc(e.state.Tasks, func(o *store.Task) bool { return o.PR != nil && o.PR.URL == found.URL }) {
+		if card == nil || card.PR != nil || !agentIdle(card) || e.claimed(found.URL) {
 			return
 		}
 		card.PR = &store.PR{URL: found.URL, Number: found.Number, Title: found.Title, Author: found.Author.Login}
@@ -181,6 +180,17 @@ func (e *Engine) attachBranchPR(id, branch string) bool {
 		attached = true
 	})
 	return attached
+}
+
+// claimed reports whether any card, archived ones included, has the PR at url.
+// Called with mu held.
+func (e *Engine) claimed(url string) bool {
+	for t := range e.state.All() {
+		if t.PR != nil && t.PR.URL == url {
+			return true
+		}
+	}
+	return false
 }
 
 // noteBranchPRLookup logs a failed branch lookup on the card once per distinct
@@ -329,7 +339,7 @@ func (e *Engine) scanTranscripts(scans []prScan) (split int) {
 		return 0
 	}
 	var ship []*store.Task
-	e.with(func() {
+	e.later(func() {
 		before := len(e.state.Tasks)
 		for _, r := range results {
 			t := e.find(r.owner)
@@ -402,7 +412,7 @@ func (e *Engine) refreshPR(id string) {
 	}
 	var step prMove
 	confirmed := false
-	e.with(func() {
+	e.later(func() {
 		pr := card.PR
 		if err != nil {
 			e.prError(card, err)
@@ -459,7 +469,7 @@ func (e *Engine) checkRelease(id, ref string) {
 		return
 	}
 	var step prMove
-	e.with(func() {
+	e.later(func() {
 		pr := card.PR
 		if err != nil {
 			e.prError(card, err)

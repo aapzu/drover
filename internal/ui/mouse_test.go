@@ -696,3 +696,35 @@ func TestForwardedDragKeepsItsSessionAndStopsWhenLiveModeEnds(t *testing.T) {
 		t.Errorf("release job = %+v, drag %v", job, m.drag.kind)
 	}
 }
+
+func TestAFastFlickDropsTheCardWhereTheButtonIsReleased(t *testing.T) {
+	m := mouseModel(t)
+	y := firstCardY(m)
+	m, _ = update(m, mousePress(5, y))
+	m, cmd := update(m, mouseRelease(45, y))
+	if cmd == nil || m.col != 1 || m.busy["c0-t0"].column != "c1" {
+		t.Fatalf("release without motion: cmd nil %v col %d busy %+v", cmd == nil, m.col, m.busy["c0-t0"])
+	}
+
+	m = mouseModel(t)
+	m, _ = update(m, mousePress(5, y))
+	m, _ = update(m, mouseMotion(10, y))
+	m, cmd = update(m, mouseRelease(45, y))
+	if cmd == nil || m.col != 1 || m.busy["c0-t0"].column != "c1" {
+		t.Fatalf("release after stale motion: cmd nil %v col %d busy %+v", cmd == nil, m.col, m.busy["c0-t0"])
+	}
+}
+
+func TestReleasingADividerAppliesTheFinalPosition(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	m := mouseModel(t)
+	l := m.layout()
+	m.drag = dragState{kind: dragPreview}
+	y := l.bodyY + l.boardH/2
+	m, _ = update(m, mouseMotion(5, y+3))
+	got := m.prefs.PreviewHeight
+	m, _ = update(m, mouseRelease(5, y))
+	if m.prefs.PreviewHeight == got || m.prefs.PreviewHeight != clamp(l.bodyY+l.bodyH-y, minPreviewHeight, l.bodyH-minBoardHeight) {
+		t.Errorf("PreviewHeight = %d after a release at %d, was %d", m.prefs.PreviewHeight, y, got)
+	}
+}

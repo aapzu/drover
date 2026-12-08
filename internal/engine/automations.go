@@ -141,6 +141,7 @@ func (e *Engine) takeTurnEndRow(owner *store.Task, sessKey string) string {
 	}
 	row := s.TurnEndRow
 	s.TurnEndRow = ""
+	e.touch()
 	return row
 }
 
@@ -262,6 +263,7 @@ func (e *Engine) flushPending(t *store.Task, key string) {
 	}
 	next := s.Pending[0]
 	s.Pending = s.Pending[1:]
+	e.touch()
 	e.mu.Unlock()
 	e.sendPending(t, key, next)
 }

@@ -186,6 +186,9 @@ func TestCLIRequestErrorsComeBackAndChangeNothing(t *testing.T) {
 		"unknown op":     {inbox.Request{Op: "explode"}, "unknown request"},
 		"blank edit":     {inbox.Request{Op: inbox.OpEdit, Number: 1, Title: ptr(" ")}, "needs a title"},
 		"edit missing":   {inbox.Request{Op: inbox.OpEdit, Number: 9, Title: ptr("x")}, "no card #9"},
+		"suspend idle":   {inbox.Request{Op: inbox.OpSuspend, Number: 1}, "#1 has no running agent"},
+		"suspend gone":   {inbox.Request{Op: inbox.OpSuspend, Number: 9}, "no card #9"},
+		"resume gone":    {inbox.Request{Op: inbox.OpResume, Number: 9}, "no card #9"},
 	} {
 		if res := ask(t, root, tc.req); !strings.Contains(res.Error, tc.want) {
 			t.Errorf("%s: error = %q, want %q", name, res.Error, tc.want)
@@ -193,6 +196,42 @@ func TestCLIRequestErrorsComeBackAndChangeNothing(t *testing.T) {
 	}
 	if tasks := e.Snapshot().Tasks; len(tasks) != 1 || tasks[0].ColumnID != "planning" {
 		t.Errorf("failed requests changed the board: %+v", tasks)
+	}
+}
+
+func TestCLISuspendAndResume(t *testing.T) {
+	e, root := running(t)
+	ask(t, root, inbox.Request{Op: inbox.OpAdd, Title: ptr("Fix login"), Column: "executing"})
+	waitNotBusy(t, e)
+	status := func() store.SessionStatus { return cardNumbered(e, 1).Sessions[store.MainSession].Status }
+	if got := status(); got != store.StatusRunning {
+		t.Fatalf("status after add = %s, want running", got)
+	}
+
+	if res := ask(t, root, inbox.Request{Op: inbox.OpSuspend, Number: 1}); res.Error != "" {
+		t.Fatalf("suspend = %+v", res)
+	}
+	if got := status(); got != store.StatusSuspended {
+		t.Fatalf("status after suspend = %s, want suspended", got)
+	}
+
+	if res := ask(t, root, inbox.Request{Op: inbox.OpResume, Number: 1}); res.Error != "" || res.Column != "Executing" {
+		t.Fatalf("resume = %+v", res)
+	}
+	waitNotBusy(t, e)
+	if got := status(); got != store.StatusRunning {
+		t.Errorf("status after resume = %s, want running", got)
+	}
+	if c := cardNumbered(e, 1); c.ColumnID != "exec" {
+		t.Errorf("resume moved the card to %s", c.ColumnID)
+	}
+}
+
+func TestCLIResumeRefusesACardInDone(t *testing.T) {
+	_, root := running(t)
+	ask(t, root, inbox.Request{Op: inbox.OpAdd, Title: ptr("Shipped"), Column: "done"})
+	if res := ask(t, root, inbox.Request{Op: inbox.OpResume, Number: 1}); !strings.Contains(res.Error, "to start an agent") {
+		t.Errorf("resume in done = %+v", res)
 	}
 }
 
@@ -407,5 +446,25 @@ func TestBoardHoldsTheLockWhileRunning(t *testing.T) {
 	<-done
 	if inbox.Running(root) {
 		t.Error("the lock outlived Run")
+	}
+}
+
+func TestABoardServesTheInboxUnderItsCallersLock(t *testing.T) {
+	root, _ := setupProject(t)
+	release, ok := inbox.Hold(root)
+	if !ok {
+		t.Fatal("could not hold the lock")
+	}
+	defer release()
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.InboxHeld = true
+	runEngine(t, e)
+
+	id, _ := inbox.Send(root, inbox.Request{Op: inbox.OpAdd, Title: ptr("Mine")})
+	if res, ok, _ := inbox.Wait(root, id, 5*time.Second, nil); !ok || res.Error != "" {
+		t.Fatalf("the board didn't apply the request: %+v, %v", res, ok)
 	}
 }

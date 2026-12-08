@@ -102,17 +102,16 @@ func TestExpireSchedules(t *testing.T) {
 	s.ApplySchedule(claude.ScheduleCall{ID: "once", Cron: "5 10 * * *", Prompt: "x", NextAt: base.Add(5 * time.Minute)})
 	s.ApplySchedule(claude.ScheduleCall{ID: "c", Cron: "*/5 * * * *", Prompt: "poll", Recurring: true, NextAt: base.Add(5 * time.Minute)})
 
-	s.ExpireSchedules(base.Add(time.Minute + overdueGrace/2))
-	if len(s.Schedules) != 3 {
+	if s.ExpireSchedules(base.Add(time.Minute+overdueGrace/2)) || len(s.Schedules) != 3 {
 		t.Fatalf("schedules = %v, want all kept within the grace period", ids(s))
 	}
-	s.ExpireSchedules(base.Add(time.Minute + overdueGrace + time.Second))
-	if got := ids(s); !slices.Equal(got, []string{"c", "once"}) {
+	changed := s.ExpireSchedules(base.Add(time.Minute + overdueGrace + time.Second))
+	if got := ids(s); !changed || !slices.Equal(got, []string{"c", "once"}) {
 		t.Fatalf("schedules = %v, want the missed wakeup dropped", got)
 	}
-	s.ExpireSchedules(base.Add(5*time.Minute + overdueGrace + time.Second))
+	changed = s.ExpireSchedules(base.Add(5*time.Minute + overdueGrace + time.Second))
 	next, _ := s.NextSchedule()
-	if got := ids(s); !slices.Equal(got, []string{"c"}) || !next.NextAt.Equal(base.Add(10*time.Minute)) {
+	if got := ids(s); !changed || !slices.Equal(got, []string{"c"}) || !next.NextAt.Equal(base.Add(10*time.Minute)) {
 		t.Errorf("schedules = %v, next %v; want the cron moved on and the one-shot dropped", got, next.NextAt)
 	}
 }
