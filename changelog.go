@@ -13,7 +13,10 @@ var changelog string
 //go:embed changelog.d
 var changelogFragments embed.FS
 
-var releaseVersion = regexp.MustCompile(`^v?(\d+\.\d+\.\d+)$`)
+var (
+	releaseVersion = regexp.MustCompile(`^v?(\d+\.\d+\.\d+)$`)
+	bulletMarker   = regexp.MustCompile(`^[-*]\s+`)
+)
 
 // changelogText is CHANGELOG.md with the notes of the changes it doesn't list
 // yet. A release binary is built before its own section is added to
@@ -38,8 +41,7 @@ func withFragments(changelog string, fragments []string, version string) string 
 	var bullets []string
 	for _, f := range fragments {
 		for line := range strings.SplitSeq(f, "\n") {
-			line = strings.TrimSpace(line)
-			line = strings.TrimSpace(strings.TrimLeft(line, "-*"))
+			line = bulletMarker.ReplaceAllString(strings.TrimSpace(line), "")
 			if line != "" {
 				bullets = append(bullets, "- "+line)
 			}
