@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.35.0](https://github.com/aapzu/drover/compare/v0.34.0...v0.35.0) - 2026-12-08
+
+- Cards show "waiting for you" when the agent's last reply asks you for an answer or approval, in any column.
+
 ## [0.34.0](https://github.com/aapzu/drover/compare/v0.33.0...v0.34.0) - 2026-12-08
 
 - PR cards show `⚠ conflicts` when their PR conflicts with its base, and in the `fix` review mode the agent is sent to resolve them.
