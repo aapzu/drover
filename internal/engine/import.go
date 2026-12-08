@@ -54,6 +54,19 @@ func (e *Engine) DiscoverSessions(limit int) (found []claude.Found, more bool) {
 		}
 	}
 	e.mu.Unlock()
+	for _, dir := range store.BoardDirs(e.Root) {
+		if dir == store.Dir(e.Root) {
+			continue
+		}
+		// A board that can't be read only loses its say in what is offered.
+		if other, err := store.LoadDir(dir); err == nil {
+			for t := range other.All() {
+				for _, s := range t.Sessions {
+					skip[s.AgentSessionID] = true
+				}
+			}
+		}
+	}
 	for _, id := range assistant.AllSessionIDs(e.Root) {
 		skip[id] = true
 	}

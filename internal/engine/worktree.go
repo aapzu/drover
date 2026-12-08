@@ -11,6 +11,12 @@ import (
 	"github.com/aapzu/drover/internal/tmux"
 )
 
+// Swapped in tests, to see what a session is started with.
+var (
+	newAgentSession = tmux.NewAgentSession
+	newShellSession = tmux.NewSession
+)
+
 // shellName is the tmux session of the shell you open on the owner's card.
 func (e *Engine) shellName(owner *store.Task) string { return e.tmuxName(owner) + "-sh" }
 
@@ -38,7 +44,7 @@ func (e *Engine) Shell(id string) (string, error) {
 	if shell == "" {
 		shell = "sh"
 	}
-	return name, tmux.NewSession(name, dir, []string{shell}, store.ProfileEnv())
+	return name, newShellSession(name, dir, []string{shell}, store.ProfileEnv())
 }
 
 // UpdateFromBase fetches the card's base branch, or uses the local one

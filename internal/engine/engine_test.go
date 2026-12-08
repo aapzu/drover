@@ -3529,6 +3529,13 @@ func TestOwnsWorktreeKeepsProfilesApart(t *testing.T) {
 	if e.ownsWorktree(filepath.Join(dir, "drover-other-1")) {
 		t.Error("profile owns another profile's worktree")
 	}
+	if e.ownsWorktree(filepath.Join(dir, "feat")) {
+		t.Error("profile owns a hand-made worktree in the default dir")
+	}
+	t.Setenv(store.ProfileVar, "")
+	if !e.ownsWorktree(filepath.Join(dir, "feat")) {
+		t.Error("main board doesn't own a hand-made worktree in the default dir")
+	}
 }
 
 func TestOwnsWorktreeKeepsProfilesApartInAConfiguredDir(t *testing.T) {
@@ -3545,6 +3552,11 @@ func TestOwnsWorktreeKeepsProfilesApartInAConfiguredDir(t *testing.T) {
 			t.Errorf("ownsWorktree(%s) = %v, want %v", path, got, want)
 		}
 	}
+	t.Setenv(store.ProfileVar, "")
+	if !e.ownsWorktree(filepath.Join(dir, "drover-1")) || e.ownsWorktree(filepath.Join(dir, "drover-review-1")) {
+		t.Error("main board: wrong ownership in the configured dir")
+	}
+	t.Setenv(store.ProfileVar, "review")
 	for path, want := range map[string]bool{
 		filepath.Join(dir, "drover-1"):                   true,
 		filepath.Join(dir, "drover-other-3"):             true,

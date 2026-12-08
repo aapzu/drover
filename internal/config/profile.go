@@ -16,8 +16,10 @@ func InitProfile(root string) error {
 		return nil
 	}
 	dir := store.Dir(root)
-	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
-		return err
+	for _, name := range []string{FileName, store.LayoutFile, "state.json"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err

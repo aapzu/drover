@@ -462,9 +462,12 @@ type archive struct {
 	Tasks []*Task `json:"tasks"`
 }
 
-func Load(root string) (*State, error) {
+func Load(root string) (*State, error) { return LoadDir(Dir(root)) }
+
+// LoadDir loads the board kept in the state directory dir.
+func LoadDir(dir string) (*State, error) {
 	s := &State{}
-	data, err := os.ReadFile(stateFile(Dir(root)))
+	data, err := os.ReadFile(stateFile(dir))
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
@@ -473,10 +476,10 @@ func Load(root string) (*State, error) {
 		if err := json.Unmarshal(data, s); err != nil {
 			return nil, err
 		}
-		s.savedFile = stateFile(Dir(root))
+		s.savedFile = stateFile(dir)
 		s.saved, _ = json.Marshal(s)
 	}
-	if err := s.loadArchive(Dir(root)); err != nil {
+	if err := s.loadArchive(dir); err != nil {
 		return nil, err
 	}
 	s.NextNumber = max(s.NextNumber, 1)

@@ -30,6 +30,13 @@ func TestDirIsPerProfile(t *testing.T) {
 	}
 }
 
+func TestProfileEnvClearsTheProfileOnTheMainBoard(t *testing.T) {
+	t.Setenv(ProfileVar, "")
+	if got := ProfileEnv(); !reflect.DeepEqual(got, map[string]string{ProfileVar: ""}) {
+		t.Errorf("ProfileEnv = %v", got)
+	}
+}
+
 func TestCheckProfile(t *testing.T) {
 	for _, name := range []string{"", "review", "a1", "my_board-2"} {
 		if err := CheckProfile(name); err != nil {

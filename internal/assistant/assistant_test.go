@@ -1196,15 +1196,17 @@ func TestAllSessionIDsCoversEveryBoard(t *testing.T) {
 }
 
 func TestStartPassesTheProfileOn(t *testing.T) {
-	root := newRoot(t)
-	stubTranscript(t, false, nil)
-	t.Setenv(store.ProfileVar, "review")
-	os.MkdirAll(store.Dir(root), 0o755)
-	p := fakePanel(t)
-	if _, err := Start(root, "/bin/drover", &config.Board{}); err != nil {
-		t.Fatal(err)
-	}
-	if got := p.envs[0][store.ProfileVar]; got != "review" {
-		t.Errorf("%s = %q, want review", store.ProfileVar, got)
+	for _, profile := range []string{"", "review"} {
+		root := newRoot(t)
+		stubTranscript(t, false, nil)
+		t.Setenv(store.ProfileVar, profile)
+		os.MkdirAll(store.Dir(root), 0o755)
+		p := fakePanel(t)
+		if _, err := Start(root, "/bin/drover", &config.Board{}); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := p.envs[0][store.ProfileVar]; !ok || got != profile {
+			t.Errorf("%s = %q (set: %v), want %q", store.ProfileVar, got, ok, profile)
+		}
 	}
 }
