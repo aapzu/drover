@@ -211,7 +211,10 @@ func (e *Engine) pollExternal() []func() {
 		path := s.TranscriptPath
 		out = append(out, func() {
 			reply := claude.LastAssistantText(path)
-			e.with(func() { s.LastReply, s.Summary = reply, "" })
+			e.with(func() {
+				s.LastReply, s.Summary = reply, ""
+				s.ClearAsksYou()
+			})
 		})
 	}
 	for _, t := range e.state.Tasks {

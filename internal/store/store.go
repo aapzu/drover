@@ -138,6 +138,8 @@ type Session struct {
 	Pending            []Pending `json:"pending,omitempty"`
 	LastReply          string    `json:"lastReply,omitempty"`
 	Summary            string    `json:"summary,omitempty"`
+	AsksYou            bool      `json:"asksYou,omitempty"`
+	ReplyTurn          int       `json:"replyTurn,omitempty"`
 	// Imported sessions came from outside the board; PID and TranscriptPath
 	// track them while they run in another terminal.
 	Imported  bool `json:"imported,omitempty"`
@@ -162,6 +164,18 @@ type Session struct {
 
 // HasBackground reports whether the session's background tasks are still running.
 func (s *Session) HasBackground() bool { return len(s.Background) > 0 }
+
+// ClearAsksYou drops the flag and outdates any summary still being made.
+func (s *Session) ClearAsksYou() {
+	s.AsksYou = false
+	s.ReplyTurn++
+}
+
+// WaitingForYou reports whether the agent is done and its last reply waits
+// for your answer or approval.
+func (s *Session) WaitingForYou() bool {
+	return s.Status == StatusRunning && s.Activity == ActivityIdle && s.AsksYou && !s.HasBackground() && !s.Polling()
+}
 
 // MovedFrom reports whether the agent was launched somewhere other than dir.
 func (s *Session) MovedFrom(dir string) bool { return s.Cwd != "" && s.Cwd != dir }

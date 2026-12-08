@@ -21,7 +21,11 @@ import (
 
 const fakeClaude = `#!/bin/sh
 if [ "$1" = "-p" ]; then
-  case "$*" in *ALWAYS*) echo YES;; *ASKS_ME*) echo YES;; *"Write a title"*) printf '%s\n' "$FAKE_TITLE";; *) echo NO;; esac
+  case "$*" in
+    *"Answer on two lines"*ASKS_ME*) printf 'YES\nAsks which branch\n';;
+    *"Answer on two lines"*) printf 'NO\nDid the work\n';;
+    *ALWAYS*) echo YES;; *ASKS_ME*) echo YES;; *"Write a title"*) printf '%s\n' "$FAKE_TITLE";; *) echo NO;;
+  esac
   exit 0
 fi
 settings=""; sid=""; prompt=""
