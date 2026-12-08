@@ -343,8 +343,8 @@ func (e *Engine) migrateTodo() {
 			moved++
 			drop := false
 			if drives {
-				_, leftRunning := e.stopSessions(owner, "", store.StatusSuspended)
-				drop = !leftRunning
+				_, err := e.stopSessions(owner, "", store.StatusSuspended)
+				drop = err == nil
 			}
 			e.with(func() {
 				if drop {
@@ -979,24 +979,21 @@ func (e *Engine) Suspend(id string) {
 var errNoRunningAgent = errors.New("no running agent")
 
 // suspend is Suspend that reports a task with nothing to stop as
-// errNoRunningAgent, and an agent it could not stop as an error.
+// errNoRunningAgent, and why an agent could not be stopped as an error.
 func (e *Engine) suspend(id string) error {
 	t, owner, unlock := e.lockGroup(id)
 	defer unlock()
 	if t == nil {
 		return errors.New("task not found")
 	}
-	stopped, leftRunning := e.stopSessions(owner, "", store.StatusSuspended)
+	stopped, err := e.stopSessions(owner, "", store.StatusSuspended)
 	if stopped > 0 {
 		e.logf(t, "Agent suspended")
 	}
-	switch {
-	case leftRunning:
-		return fmt.Errorf("#%d still has an agent the board could not stop; see its log", t.Number)
-	case stopped == 0:
-		return fmt.Errorf("#%d has %w", t.Number, errNoRunningAgent)
+	if err == nil && stopped == 0 {
+		err = fmt.Errorf("#%d has %w", t.Number, errNoRunningAgent)
 	}
-	return nil
+	return err
 }
 
 // Handoff is an agent SuspendAll stopped. SessionID is the conversation to
@@ -1372,8 +1369,8 @@ func (e *Engine) releaseArchived(ownerIDs []string) {
 // board's own panes, and conversations Claude Code moved to a background
 // process whatever the session's status says. A conversation running in your
 // own terminal is left alone and reported. It returns how many sessions it
-// stopped and whether one was left running.
-func (e *Engine) stopSessions(t *store.Task, keep string, status store.SessionStatus) (stopped int, leftRunning bool) {
+// stopped and why any was left running.
+func (e *Engine) stopSessions(t *store.Task, keep string, status store.SessionStatus) (stopped int, err error) {
 	type candidate struct {
 		s           *store.Session
 		lastPID     int
@@ -1414,7 +1411,7 @@ func (e *Engine) stopSessions(t *store.Task, keep string, status store.SessionSt
 		tmux.Stop(name)
 	}
 	if len(candidates) == 0 {
-		return stopped, false
+		return stopped, nil
 	}
 
 	live := claude.Running()
@@ -1428,14 +1425,16 @@ func (e *Engine) stopSessions(t *store.Task, keep string, status store.SessionSt
 		}
 		if !l.Background() && !c.paneStopped {
 			e.logf(t, "Session %s still runs in another terminal (pid %d)", claude.ShortID(id), l.PID)
-			e.notify("#%d still runs in another terminal (pid %d); exit it there", t.Number, l.PID)
-			leftRunning = true
+			left := fmt.Errorf("#%d still runs in another terminal (pid %d); exit it there", t.Number, l.PID)
+			e.notify("%v", left)
+			err = errors.Join(err, left)
 			continue
 		}
-		if err := claude.Terminate(l.PID); err != nil {
-			e.logf(t, "Stopping session %s failed: %v", claude.ShortID(id), err)
-			e.notify("#%d: stopping its agent (pid %d) failed: %v", t.Number, l.PID, err)
-			leftRunning = true
+		if termErr := claude.Terminate(l.PID); termErr != nil {
+			e.logf(t, "Stopping session %s failed: %v", claude.ShortID(id), termErr)
+			left := fmt.Errorf("#%d: stopping its agent (pid %d) failed: %w", t.Number, l.PID, termErr)
+			e.notify("%v", left)
+			err = errors.Join(err, left)
 			continue
 		}
 		if !c.paneStopped {
@@ -1443,7 +1442,7 @@ func (e *Engine) stopSessions(t *store.Task, keep string, status store.SessionSt
 			e.logf(t, "Stopped background session %s", claude.ShortID(id))
 		}
 	}
-	return stopped, leftRunning
+	return stopped, err
 }
 
 // activate makes sure the agent for col is running in the task's worktree, or
