@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.33.0](https://github.com/aapzu/drover/compare/v0.32.0...v0.33.0) - 2026-12-08
+
+- New `drover suspend` and `drover resume` commands stop and resume a card's agent, and `drover list` shows each card's agent state
+
 ## [0.32.0](https://github.com/aapzu/drover/compare/v0.31.13...v0.32.0) - 2026-12-08
 
 - Run a second board for the same repo with `drover --profile <name>`, seeded with the main board's settings
