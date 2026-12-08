@@ -509,6 +509,10 @@ func (e *Engine) prStep(card, owner *store.Task, prevState string, info gh.PR) p
 	if flow == nil {
 		flow = &config.PRFlow{}
 	}
+	if recordMergeable(pr, info) != "CONFLICTING" && info.State == "OPEN" && pr.Mergeable == "CONFLICTING" {
+		card.AddLog(fmt.Sprintf("PR #%d has merge conflicts", pr.Number))
+		e.notify("#%d: PR #%d has merge conflicts", card.Number, pr.Number)
+	}
 	switch at := info.ChangesRequestedAt(); {
 	case info.State == "MERGED" && (prevState != "MERGED" || pr.MergeMovePending || e.strandedMerged(card) && agentIdle(owner)):
 		retry := prevState == "MERGED"
@@ -554,8 +558,13 @@ func (e *Engine) prStep(card, owner *store.Task, prevState string, info gh.PR) p
 	case pr.FixFrom != "" && info.HeadSHA != pr.FixFrom && e.inColumn(card, flow.ChangesRequested) && agentIdle(owner):
 		return prMove{to: e.flowColumn(flow.Opened), onMoved: func() {
 			pr.FixFrom = ""
-			card.AddLog(fmt.Sprintf("Pushed review fixes to PR #%d", pr.Number))
+			card.AddLog(fmt.Sprintf("Pushed fixes to PR #%d", pr.Number))
 		}}
+	case info.State == "OPEN" && info.Mergeable == "CONFLICTING" && pr.ConflictsHead != info.HeadSHA &&
+		flow.FixesConflicts() && e.inColumn(card, flow.Opened):
+		pr.ConflictsHead = info.HeadSHA
+		return prMove{to: e.flowColumn(flow.ChangesRequested), message: config.ConflictsMessage,
+			onMoved: func() { pr.FixFrom = info.HeadSHA }}
 	}
 	return prMove{}
 }
@@ -631,15 +640,13 @@ func (e *Engine) reviewStep(card, owner *store.Task, prevState, prevHead string,
 	if dismissed {
 		pr.MyReview = "DISMISSED"
 	}
+	prevMergeable := recordMergeable(pr, info)
 	stale := ""
 	switch {
 	case dismissed:
 		stale = "your approval was dismissed"
-	case pr.MyReview == "APPROVED" && info.Mergeable == "CONFLICTING" && pr.Mergeable == "MERGEABLE":
+	case pr.MyReview == "APPROVED" && pr.Mergeable == "CONFLICTING" && prevMergeable == "MERGEABLE":
 		stale = "merge conflicts since your approval"
-	}
-	if info.Mergeable == "CONFLICTING" || info.Mergeable == "MERGEABLE" {
-		pr.Mergeable = info.Mergeable
 	}
 	if first {
 		return prMove{}
@@ -683,6 +690,16 @@ func (e *Engine) reviewStep(card, owner *store.Task, prevState, prevHead string,
 		return prMove{to: e.flowColumn(flow.Updated)}
 	}
 	return prMove{}
+}
+
+// recordMergeable keeps the last MERGEABLE or CONFLICTING gh reported for pr,
+// ignoring UNKNOWN, and returns the value it replaced.
+func recordMergeable(pr *store.PR, info gh.PR) (prev string) {
+	prev = pr.Mergeable
+	if info.Mergeable == "CONFLICTING" || info.Mergeable == "MERGEABLE" {
+		pr.Mergeable = info.Mergeable
+	}
+	return prev
 }
 
 // flowColumn resolves a prFlow target; an unset one is the zero column,

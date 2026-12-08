@@ -209,6 +209,9 @@ type PR struct {
 	ReviewedSHA string `json:"reviewedSha,omitempty"`
 	// Mergeable is the last MERGEABLE or CONFLICTING gh reported; empty until seen.
 	Mergeable string `json:"mergeable,omitempty"`
+	// ConflictsHead is the head the agent was last sent to resolve merge
+	// conflicts on.
+	ConflictsHead string `json:"conflictsHead,omitempty"`
 	// ReviewRequested is whether your review was requested at the last check.
 	ReviewRequested bool           `json:"reviewRequested,omitempty"`
 	Error           string         `json:"error,omitempty"`
