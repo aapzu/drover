@@ -386,9 +386,7 @@ func (e *Engine) summarize(taskID, key, reply string) {
 	if strings.TrimSpace(reply) == "" {
 		return
 	}
-	answer, err := claude.AskHaiku(e.stopping, e.Root,
-		"Summarize this coding agent's reply in at most 15 words: what it did, or what it needs from you. Reply with the summary only.\n\n<reply>\n"+truncatePrompt(reply)+"\n</reply>")
-	summary := claude.FirstLine(answer)
+	summary, asksYou, err := claude.Summarize(e.stopping, e.Root, truncatePrompt(reply))
 	if err == nil && summary == "" {
 		err = errors.New("empty answer")
 	}
@@ -404,7 +402,9 @@ func (e *Engine) summarize(taskID, key, reply string) {
 	}
 	e.with(func() {
 		if t := e.find(taskID); t != nil && t.Sessions[key] != nil && t.Sessions[key].LastReply == reply {
-			t.Sessions[key].Summary = summary
+			s := t.Sessions[key]
+			s.Summary = summary
+			s.AsksYou = asksYou && s.Activity == store.ActivityIdle
 		}
 	})
 }

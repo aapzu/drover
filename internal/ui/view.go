@@ -103,7 +103,7 @@ func (m Model) renderHeader() string {
 				continue
 			}
 			switch {
-			case s.Activity == store.ActivityPermission || stuckStarting(s):
+			case s.Activity == store.ActivityPermission || stuckStarting(s) || s.WaitingForYou():
 				attention++
 			case s.Activity == store.ActivityIdle && !s.HasBackground():
 				if s.Polling() {
@@ -468,6 +468,9 @@ func (m Model) status(t *store.Task) string {
 		}
 		if s.Polling() {
 			return idle.Render(m.pollingLabel(s)) + pending
+		}
+		if s.WaitingForYou() {
+			return needsYou.Render("◆ waiting for you") + pending
 		}
 		return idle.Render("● idle") + pending
 	case store.ActivityStarting:

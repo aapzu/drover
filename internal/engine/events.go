@@ -151,6 +151,7 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 			// /clear starts a new conversation without a Stop event.
 			if s.Activity == store.ActivityStarting || ev.Source == "clear" {
 				s.Activity = store.ActivityIdle
+				s.AsksYou = false
 				s.TurnInVisit = false
 				s.TurnEndRow = ""
 				out = append(out, func() { e.flushPending(e.taskByID(taskID), key) })
@@ -160,6 +161,7 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 			s.RunSchedules(ev.Prompt, time.Now())
 			s.Forked = false
 			s.Activity = store.ActivityThinking
+			s.AsksYou = false
 			firstTurn := !s.Started
 			s.Started = true
 			s.TurnInVisit = true
@@ -217,6 +219,7 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 		case "StopFailure":
 			s.HookStops = 0
 			s.Activity = store.ActivityIdle
+			s.AsksYou = false
 			s.Started = true
 			s.TurnInVisit = false
 			s.TurnEndRow = ""
@@ -239,6 +242,7 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 			reply := ev.Reply()
 			s.LastReply = reply
 			s.Summary = ""
+			s.AsksYou = false
 			if ev.StopHookActive {
 				s.HookStops++
 			} else {

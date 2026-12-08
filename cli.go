@@ -293,6 +293,9 @@ func agentState(owner *store.Task, col config.Column) string {
 		if s.HasBackground() {
 			return "background"
 		}
+		if s.WaitingForYou() {
+			return "waiting for you"
+		}
 	}
 	return string(s.Activity)
 }

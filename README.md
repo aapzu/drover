@@ -790,9 +790,9 @@ drover ask "which cards are waiting on review?"
   blank until the agent has recorded a conversation, because `claude --resume`
   can't open the id before then.
 - `list --json` also gives each card's `branch`, `worktree`, `agent` state
-  (`not started`, `working`, `idle`, `needs you`, `starting`, `queued`,
-  `suspended`, `exited`) and Claude `session` id, left out when empty. Cards
-  that share one agent report the same four.
+  (`not started`, `working`, `idle`, `needs you`, `waiting for you`,
+  `starting`, `queued`, `suspended`, `exited`) and Claude `session` id, left
+  out when empty. Cards that share one agent report the same four.
 - `list --json` gives a card's pull request as `pr`: its `url`, `number`,
   `state` (`open`, `merged`, `closed`, or `unknown` until gh has answered),
   `reviewDecision` (`approved` or `changes requested`), `inMergeQueue`,

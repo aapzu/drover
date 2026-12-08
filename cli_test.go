@@ -99,6 +99,7 @@ func TestAgentState(t *testing.T) {
 		"suspended":              {session(store.StatusSuspended, store.ActivityIdle), config.Column{}, "suspended"},
 		"queued":                 {session(store.StatusQueued, store.ActivityStarting), config.Column{}, "queued"},
 		"external working":       {session(store.StatusExternal, store.ActivityThinking), config.Column{}, "working"},
+		"waiting for you":        {&store.Task{Sessions: map[string]*store.Session{store.MainSession: {Status: store.StatusRunning, Activity: store.ActivityIdle, AsksYou: true}}}, config.Column{}, "waiting for you"},
 		"external waiting":       {session(store.StatusExternal, store.ActivityPermission), config.Column{}, "needs you"},
 		"exited":                 {session(store.StatusExited, store.ActivityIdle), config.Column{}, "exited"},
 		"starting":               {session(store.StatusRunning, store.ActivityStarting), config.Column{}, "starting"},

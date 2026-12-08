@@ -232,11 +232,20 @@ func TestConsumeEventsTracksTheAgentsActivity(t *testing.T) {
 			session: &store.Session{Activity: store.ActivityThinking}, line: `{"hook_event_name":"Notification","notification_type":"idle_prompt"}`, activity: store.ActivityThinking,
 		},
 		"the turn ends": {
-			session: &store.Session{Activity: store.ActivityThinking, Summary: "old"}, line: `{"hook_event_name":"Stop","last_assistant_message":"All done."}`,
+			session: &store.Session{Activity: store.ActivityThinking, Summary: "old", AsksYou: true}, line: `{"hook_event_name":"Stop","last_assistant_message":"All done."}`,
 			activity: store.ActivityIdle,
 			check: func(t *testing.T, _ *store.Task, s *store.Session) {
-				if !s.Started || s.LastReply != "All done." || s.Summary != "" {
+				if !s.Started || s.LastReply != "All done." || s.Summary != "" || s.AsksYou {
 					t.Errorf("after the stop: %+v", s)
+				}
+			},
+		},
+		"your answer clears waiting for you": {
+			session: &store.Session{Activity: store.ActivityIdle, AsksYou: true}, line: `{"hook_event_name":"UserPromptSubmit","prompt":"go"}`,
+			activity: store.ActivityThinking,
+			check: func(t *testing.T, _ *store.Task, s *store.Session) {
+				if s.AsksYou {
+					t.Error("still waiting for you after your answer")
 				}
 			},
 		},
