@@ -671,6 +671,8 @@ func (m Model) cardRef(t *store.Task) string {
 		case t.PR.State != "OPEN":
 		case t.PR.Review:
 			badge = reviewBadge(t.PR)
+		case t.PR.Mergeable == "CONFLICTING":
+			badge = alert.Render("⚠ conflicts") + " "
 		case t.PR.InMergeQueue:
 			badge = thinking.Render("⇉ queued") + " "
 		case t.PR.AutoMerge:

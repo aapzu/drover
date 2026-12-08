@@ -127,6 +127,9 @@ const (
 	proposeChangesMessage = readReviewComments + ". Don't change anything, push or reply yet: " +
 		"list each issue with the fix you would make, and ask me which to apply."
 	fixChangesMessage = readReviewComments + ", address them, push, and reply to each."
+	// ConflictsMessage is what the agent is sent when its PR starts conflicting.
+	ConflictsMessage = "PR #{{prNumber}} ({{prUrl}}) has merge conflicts with its base branch. Fetch the base branch, " +
+		"merge it into this branch, resolve the conflicts, run the tests, and push (no force push)."
 )
 
 const afterReview = `test -n "$DROVER_PRREVIEWEDSHA"`
@@ -162,6 +165,12 @@ func (f *PRFlow) ChangesMessage() string {
 		return proposeChangesMessage
 	}
 	return fixChangesMessage
+}
+
+// FixesConflicts reports whether merge conflicts on a PR send its agent to
+// resolve them, which only the fix mode does.
+func (f *PRFlow) FixesConflicts() bool {
+	return f != nil && !f.Proposes() && !f.Off()
 }
 
 type Column struct {

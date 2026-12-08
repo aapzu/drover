@@ -499,6 +499,10 @@ func (e *Engine) prStep(card, owner *store.Task, prevState string, info gh.PR) p
 	if flow == nil {
 		flow = &config.PRFlow{}
 	}
+	conflicted := info.State == "OPEN" && info.Mergeable == "CONFLICTING" && pr.Mergeable != "CONFLICTING"
+	if info.Mergeable == "CONFLICTING" || info.Mergeable == "MERGEABLE" {
+		pr.Mergeable = info.Mergeable
+	}
 	switch at := info.ChangesRequestedAt(); {
 	case info.State == "MERGED" && (prevState != "MERGED" || pr.MergeMovePending || e.strandedMerged(card) && agentIdle(owner)):
 		retry := prevState == "MERGED"
@@ -541,10 +545,17 @@ func (e *Engine) prStep(card, owner *store.Task, prevState string, info gh.PR) p
 					}
 				}}
 		}
+	case conflicted:
+		card.AddLog(fmt.Sprintf("PR #%d has merge conflicts", pr.Number))
+		e.notify("#%d: PR #%d has merge conflicts", card.Number, pr.Number)
+		if e.inColumn(card, flow.Opened) && flow.FixesConflicts() {
+			return prMove{to: e.flowColumn(flow.ChangesRequested), message: config.ConflictsMessage,
+				onMoved: func() { pr.FixFrom = info.HeadSHA }}
+		}
 	case pr.FixFrom != "" && info.HeadSHA != pr.FixFrom && e.inColumn(card, flow.ChangesRequested) && agentIdle(owner):
 		return prMove{to: e.flowColumn(flow.Opened), onMoved: func() {
 			pr.FixFrom = ""
-			card.AddLog(fmt.Sprintf("Pushed review fixes to PR #%d", pr.Number))
+			card.AddLog(fmt.Sprintf("Pushed fixes to PR #%d", pr.Number))
 		}}
 	}
 	return prMove{}
