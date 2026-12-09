@@ -23,7 +23,7 @@ func TestChangelogIsEmbedded(t *testing.T) {
 
 func TestWithFragments(t *testing.T) {
 	const log = "# Changelog\n\nIntro.\n\n## [1.2.0](url) - 2026-01-01\n\n- Old\n"
-	frags := []string{"New thing\n", "- **Other** thing\n\n"}
+	frags := []string{"* New thing\n", "- **Other** thing\n\n"}
 	tests := []struct {
 		name, version, want string
 	}{
@@ -35,6 +35,9 @@ func TestWithFragments(t *testing.T) {
 		if got := withFragments(log, frags, tt.version); got != tt.want {
 			t.Errorf("%s: got\n%q\nwant\n%q", tt.name, got, tt.want)
 		}
+	}
+	if got, want := withFragments("# Changelog\n", []string{"x"}, "dev"), "# Changelog\n\n## Unreleased\n\n- x\n\n"; got != want {
+		t.Errorf("without releases: got %q, want %q", got, want)
 	}
 	if got := withFragments(log, nil, "v1.3.0"); got != log {
 		t.Errorf("no fragments changed the changelog:\n%s", got)
