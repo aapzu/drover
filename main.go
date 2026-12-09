@@ -173,7 +173,8 @@ func run(dir string) error {
 	if term.IsTerminal(os.Stdin.Fd()) {
 		opts = append(opts, tea.WithInput(ui.NewMouseSafeInput(os.Stdin)))
 	}
-	p := tea.NewProgram(ui.New(eng).WithVersion(buildVersion()), opts...)
+	v := buildVersion()
+	p := tea.NewProgram(ui.New(eng).WithVersion(v).WithChangelog(changelogText(v)), opts...)
 	defer fmt.Print(ui.ExtendedKeysOff)
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)

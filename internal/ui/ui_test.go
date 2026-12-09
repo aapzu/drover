@@ -319,6 +319,7 @@ func TestEveryModeRendersWithinTheTerminal(t *testing.T) {
 		{"detail", modeDetail, func(m Model) Model { m.detail.SetContent(m.renderDetail(m.current())); return m }, "#2 second"},
 		{"columns", modeColumns, func(m Model) Model { m = m.openColumns(); return m }, "Columns"},
 		{"usage", modeUsage, func(m Model) Model { m.detail.SetContent(m.renderUsage()); return m }, "Usage and cost"},
+		{"changelog", modeChangelog, func(m Model) Model { m.detail.SetContent(m.renderChangelog()); return m }, "Changelog"},
 		{"live", modeLive, func(m Model) Model { return withLive(m, m.current().ID) }, "LIVE"},
 	}
 	for _, size := range [][2]int{{120, 40}, {80, 24}} {

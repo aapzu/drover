@@ -54,7 +54,7 @@ func (m Model) View() string {
 		body = m.place(bodyHeight, m.renderHelp())
 	case modeImport:
 		body = m.place(bodyHeight, m.renderImport(bodyHeight))
-	case modeDetail, modeUsage:
+	case modeDetail, modeUsage, modeChangelog:
 		body = panelStyle.Width(m.width - 2).Height(bodyHeight - 2).Render(m.detail.View())
 	case modeSchedules:
 		body = panelStyle.Width(m.width-2).Height(bodyHeight-2).Padding(0, 1).Render(m.renderSchedules(m.width-6, bodyHeight-2))
@@ -199,6 +199,7 @@ func (m Model) renderFooter() string {
 		modeReviewLevel: "↑↓ select  enter start  1-5 pick  esc cancel",
 		modeDetail:      "↑↓ scroll  esc close",
 		modeUsage:       "↑↓ scroll  esc close",
+		modeChangelog:   "↑↓ scroll  esc close",
 		modeSchedules:   "↑↓ select  ←→ window  enter go to card  esc close",
 		modeHelp:        "any key closes",
 		modeConfig:      "↑↓ select  enter change/open  / search  x reset  c columns  esc close",

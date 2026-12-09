@@ -37,6 +37,7 @@ const (
 	modeConfirm
 	modeDetail
 	modeUsage
+	modeChangelog
 	modeHelp
 	modeImport
 	modeLive
@@ -163,6 +164,7 @@ type Model struct {
 	flashAt time.Time
 
 	version, updateTag string
+	changelog          string
 	installedTag       string
 	updating           bool
 
@@ -984,7 +986,7 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateConfirm(msg)
 		case modeReviewLevel:
 			return m.updateReviewLevel(msg)
-		case modeDetail, modeUsage:
+		case modeDetail, modeUsage, modeChangelog:
 			return m.updateDetail(msg)
 		case modeConfig:
 			return m.updateConfig(msg)
