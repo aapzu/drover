@@ -106,6 +106,9 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			clickFor := id
 			switch {
 			case msg.Ctrl:
+				if len(m.marked) == 0 && prev != nil && prev.ID != id && m.drag.clickFor == prev.ID {
+					m.setMarked(prev.ID, true)
+				}
 				m.toggleMark(id)
 				if !m.marked[id] {
 					return m, nil
