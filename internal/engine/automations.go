@@ -170,6 +170,9 @@ func moveTarget(board *config.Board, ref string, currentIdx int) (config.Column,
 		}
 		return config.Column{}, false
 	}
+	if currentIdx >= 0 && currentIdx < len(board.Columns) {
+		return board.FindFrom(ref, board.Columns[currentIdx])
+	}
 	return board.Find(ref)
 }
 

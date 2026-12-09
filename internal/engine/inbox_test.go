@@ -468,3 +468,34 @@ func TestABoardServesTheInboxUnderItsCallersLock(t *testing.T) {
 		t.Fatalf("the board didn't apply the request: %+v, %v", res, ok)
 	}
 }
+
+func TestCLIMoveToASharedNameStaysInTheCardsLane(t *testing.T) {
+	root, _ := setupProject(t)
+	writeBoard(root, []byte(`{
+  "columns": [
+    {"id": "planning", "name": "Planning"},
+    {"id": "done", "name": "Done", "role": "done"},
+    {"id": "requested", "name": "Review requested", "lane": "review"},
+    {"id": "review-done", "name": "Done", "role": "done", "lane": "review"}
+  ]
+}`))
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runEngine(t, e)
+	for _, column := range []string{"planning", "requested"} {
+		if res := ask(t, root, inbox.Request{Op: inbox.OpAdd, Title: ptr(column), Column: column}); res.Error != "" {
+			t.Fatalf("add -c %s = %+v", column, res)
+		}
+	}
+	for n, want := range map[int]string{1: "done", 2: "review-done"} {
+		if res := ask(t, root, inbox.Request{Op: inbox.OpMove, Number: n, Column: "Done"}); res.Error != "" {
+			t.Fatalf("move #%d Done = %+v", n, res)
+		}
+		waitNotBusy(t, e)
+		if c := cardNumbered(e, n); c.ColumnID != want {
+			t.Errorf("#%d moved to Done is in %s, want %s", n, c.ColumnID, want)
+		}
+	}
+}

@@ -372,6 +372,21 @@ func TestMoveTarget(t *testing.T) {
 			t.Errorf("%s: moveTarget = %q, %v, want %q", name, col.ID, ok, tc.want)
 		}
 	}
+
+	board = config.Default()
+	_, triage, _ := board.Column("triage")
+	_, exec, _ := board.Column("executing")
+	for name, tc := range map[string]struct {
+		current int
+		want    string
+	}{
+		"from the review lane": {triage, "review-done"},
+		"from the main lane":   {exec, "done"},
+	} {
+		if col, _ := moveTarget(board, "Done", tc.current); col.ID != tc.want {
+			t.Errorf("%s: moveTarget Done = %q, want %q", name, col.ID, tc.want)
+		}
+	}
 }
 
 func TestRenderFillsPlaceholders(t *testing.T) {

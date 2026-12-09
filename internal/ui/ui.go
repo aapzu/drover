@@ -1480,10 +1480,10 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if t != nil {
 			m.mode = modeMove
 			m.modalTask = t.ID
-			_, idx, _ := m.snap.Board.Column(m.columnOf(t))
-			m.moveSel = -1
-			if idx < len(m.moveColumns()) {
-				m.moveSel = max(0, idx)
+			cur := m.columnOf(t)
+			m.moveSel = 0
+			if _, _, ok := m.snap.Board.Column(cur); ok {
+				m.moveSel = slices.IndexFunc(m.moveColumns(), func(c config.Column) bool { return c.ID == cur })
 			}
 		}
 	case "n":
@@ -2005,9 +2005,28 @@ func (m Model) updateSend(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 const maxMoveColumns = 9
 
+// moveColumns are the columns the move picker lists: the lane of the card it
+// was opened for first, then those of the other lane whose names aren't listed
+// yet, so a name both lanes share, like "Done", means the card's own lane.
 func (m Model) moveColumns() []config.Column {
 	cols := m.columns()
-	return cols[:min(len(cols), maxMoveColumns)]
+	var lane string
+	if t := m.task(m.modalTask); t != nil {
+		from, _, _ := m.snap.Board.Column(m.columnOf(t))
+		lane = from.Lane
+	}
+	out := make([]config.Column, 0, len(cols))
+	for _, c := range cols {
+		if c.Lane == lane {
+			out = append(out, c)
+		}
+	}
+	for _, c := range cols {
+		if c.Lane != lane && !slices.ContainsFunc(out, func(o config.Column) bool { return strings.EqualFold(o.Name, c.Name) }) {
+			out = append(out, c)
+		}
+	}
+	return out[:min(len(out), maxMoveColumns)]
 }
 
 func (m Model) updateMove(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -2037,7 +2056,8 @@ func (m Model) updateMove(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if slices.Contains(cards, t) {
-		m.col = m.shownColumn(i)
+		_, idx, _ := m.snap.Board.Column(target.ID)
+		m.col = m.shownColumn(idx)
 		m.selected[target.ID] = t.ID
 	}
 	cmd := m.moveCards(cards, target)

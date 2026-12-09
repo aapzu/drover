@@ -557,6 +557,28 @@ func (b *Board) Find(ref string) (Column, bool) {
 	return Column{}, false
 }
 
+// FindFrom is Find for a card in column from: a name that columns in both
+// lanes share, like "Done", resolves to the one in from's lane.
+func (b *Board) FindFrom(ref string, from Column) (Column, bool) {
+	if c, _, ok := b.Column(ref); ok {
+		return c, true
+	}
+	var first Column
+	found := false
+	for _, c := range b.Columns {
+		if !strings.EqualFold(c.Name, ref) {
+			continue
+		}
+		if c.Lane == from.Lane {
+			return c, true
+		}
+		if !found {
+			first, found = c, true
+		}
+	}
+	return first, found
+}
+
 // PermissionMode is the column's own mode, else the board default, else ""
 // to leave the choice to Claude Code.
 func (b *Board) PermissionMode(c Column) string {

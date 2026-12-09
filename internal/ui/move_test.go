@@ -9,6 +9,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/engine"
 	"github.com/aapzu/drover/internal/store"
 )
@@ -488,5 +489,46 @@ func TestMovePickerEnterAdoptsOrphanCardIntoFirstColumn(t *testing.T) {
 	m = next.(Model)
 	if got := m.busy[m.snap.Tasks[0].ID].column; got != "c0" {
 		t.Errorf("busy column = %q after enter on an orphan card, want the move to c0", got)
+	}
+}
+
+func TestMovePickerListsTheCardsLaneFirst(t *testing.T) {
+	tests := []struct {
+		card, column string
+		wantSel      int
+		want         []string
+		done         string
+	}{
+		{"main", "executing", 1, []string{"planning", "executing", "waiting-for-me", "in-review", "done", "review-requested", "reviewing", "triage", "waiting-on-author"}, "done"},
+		{"rev", "triage", 2, []string{"review-requested", "reviewing", "triage", "waiting-on-author", "review-done", "planning", "executing", "waiting-for-me", "in-review"}, "review-done"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.card, func(t *testing.T) {
+			m := testModel(200, 40, 0, 0)
+			m.eng = &engine.Engine{Root: t.TempDir()}
+			m.snap.Board = config.Default()
+			m.snap.Tasks = []*store.Task{
+				{ID: "main", Number: 1, Title: "main", ColumnID: "executing"},
+				{ID: "rev", Number: 2, Title: "rev", ColumnID: "triage"},
+			}
+			_, idx, _ := m.snap.Board.Column(tt.column)
+			m.col = idx
+			m.selected[tt.column] = tt.card
+
+			m, _ = update(m, key("m"))
+			var got []string
+			for _, c := range m.moveColumns() {
+				got = append(got, c.ID)
+			}
+			if m.mode != modeMove || m.moveSel != tt.wantSel || !slices.Equal(got, tt.want) {
+				t.Fatalf("m on %s: mode = %v, moveSel = %d, columns = %v; want the cursor on %d of %v", tt.card, m.mode, m.moveSel, got, tt.wantSel, tt.want)
+			}
+
+			m, cmd := update(m, key("5"))
+			_, want, _ := m.snap.Board.Column(tt.done)
+			if cmd == nil || m.busy[tt.card].column != tt.done || m.col != want {
+				t.Errorf("5 on %s: busy column = %q, col = %d; want the move to %s in column %d", tt.card, m.busy[tt.card].column, m.col, tt.done, want)
+			}
+		})
 	}
 }
