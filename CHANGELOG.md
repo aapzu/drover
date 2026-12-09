@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.36.0](https://github.com/aapzu/drover/compare/v0.35.0...v0.36.0) - 2026-12-09
+
+- See what each release changed with the "Changelog" command in the `ctrl+k` palette.
+
 ## [0.35.0](https://github.com/aapzu/drover/compare/v0.34.0...v0.35.0) - 2026-12-08
 
 - Cards show "waiting for you" when the agent's last reply asks you for an answer or approval, in any column.
