@@ -2159,7 +2159,11 @@ func (e *Engine) Send(id, text string) error {
 		s := t.Sessions[store.MainSession]
 		if s != nil && s.Status == store.StatusSuspended {
 			driver := store.Driver(e.state.Tasks, t)
+			col, _, _ := e.board.Column(driver.ColumnID)
 			e.mu.Unlock()
+			if col.IsDone() {
+				return fmt.Errorf("#%d is in %s; resume its agent first", driver.Number, col.Name)
+			}
 			return e.startLocked(driver, t, text)
 		}
 		if s == nil || (s.Status != store.StatusRunning && s.Status != store.StatusQueued) {

@@ -564,8 +564,8 @@ func TestSendResumesASuspendedAgent(t *testing.T) {
 	if err := e.Move(task.ID, "done", MoveOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.Send(task.ID, "from done"); err == nil || !strings.Contains(err.Error(), "move the task out") {
-		t.Errorf("Send in Done = %v, want the move-out error", err)
+	if err := e.Send(task.ID, "from done"); err == nil || !strings.Contains(err.Error(), "resume its agent first") {
+		t.Errorf("Send in Done = %v, want the resume-first error", err)
 	}
 	if s := e.Snapshot().Tasks[0].Sessions[store.MainSession]; s.Status != store.StatusSuspended {
 		t.Errorf("status = %s, want it to stay suspended", s.Status)
