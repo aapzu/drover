@@ -3257,6 +3257,7 @@ func TestTakeOverInDone(t *testing.T) {
 		task.ColumnID, task.WorktreePath = "done", e.Root
 		task.Sessions = map[string]*store.Session{store.MainSession: {
 			Key: store.MainSession, AgentSessionID: "in-done", Status: store.StatusExternal, Imported: true,
+			Tmux: "external-in-done",
 		}}
 	})
 	if err := e.TakeOver(task.ID); err != nil {
