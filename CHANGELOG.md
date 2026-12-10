@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.37.0](https://github.com/aapzu/drover/compare/v0.36.1...v0.37.0) - 2026-12-10
+
+- Press r, enter or a on a card in Done (or run drover resume) to resume its agent there; entering Done still suspends it.
+
 ## [0.36.1](https://github.com/aapzu/drover/compare/v0.36.0...v0.36.1) - 2026-12-09
 
 - Ctrl+clicking a card now adds it to the card you had selected instead of starting a new selection
