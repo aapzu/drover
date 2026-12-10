@@ -620,6 +620,7 @@ func TestMoveToPlanInterruptsTheTurn(t *testing.T) {
 	if err := os.WriteFile(transcript, []byte(prompt+"\n"+interrupt+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	events.WriteString(`{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","is_interrupt":true}` + "\n")
 
 	waitFor(t, e, "the interrupted agent to switch to plan mode", func(t *store.Task) bool {
 		s := t.Sessions[store.MainSession]
@@ -3506,8 +3507,8 @@ func TestTurnEndMoveStillShipsPR(t *testing.T) {
 	waitFor(t, e, "the PR to ship to In review", func(t *store.Task) bool {
 		return t.ColumnID == "review"
 	})
-	if !hasLog(e.Snapshot().Tasks[0], "moving to Waiting for me") {
-		t.Fatal("the card did not pass through Waiting for me")
+	if !hasLog(e.Snapshot().Tasks[0], "moving to Waiting for you") {
+		t.Fatal("the card did not pass through Waiting for you")
 	}
 }
 

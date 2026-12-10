@@ -230,6 +230,12 @@ func TestConsumeEventsTracksTheAgentsActivity(t *testing.T) {
 		"a permission notification": {
 			session: &store.Session{Activity: store.ActivityThinking}, line: `{"hook_event_name":"Notification","notification_type":"permission_prompt"}`, activity: store.ActivityPermission,
 		},
+		"a permission notification after the turn ended": {
+			session: &store.Session{Activity: store.ActivityIdle}, line: `{"hook_event_name":"Notification","notification_type":"permission_prompt","message":"Auto-mode setup proposal is ready for review"}`, activity: store.ActivityIdle,
+		},
+		"a tool fails after its permission request": {
+			session: &store.Session{Activity: store.ActivityPermission}, line: `{"hook_event_name":"PostToolUseFailure","tool_name":"Bash"}`, activity: store.ActivityThinking,
+		},
 		"another notification": {
 			session: &store.Session{Activity: store.ActivityThinking}, line: `{"hook_event_name":"Notification","notification_type":"idle_prompt"}`, activity: store.ActivityThinking,
 		},

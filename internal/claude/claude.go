@@ -78,7 +78,7 @@ const ContinuePrompt = "Your previous turn was cut off when your terminal closed
 	"Check where you got to, rerun anything that was interrupted, and continue."
 
 var hookEvents = []string{
-	"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
+	"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure",
 	"Notification", "PermissionRequest", "Stop", "StopFailure",
 }
 
@@ -107,7 +107,7 @@ func WriteSettings(settingsPath, exe, eventsPath string) error {
 	hooks := map[string]any{}
 	for _, name := range hookEvents {
 		entry := map[string]any{"hooks": hook}
-		if name == "PreToolUse" || name == "PostToolUse" || name == "PermissionRequest" {
+		if name == "PreToolUse" || name == "PostToolUse" || name == "PostToolUseFailure" || name == "PermissionRequest" {
 			entry["matcher"] = "*"
 		}
 		entries := []any{entry}
@@ -242,6 +242,7 @@ type Event struct {
 	TranscriptPath       string `json:"transcript_path"`
 	LastAssistantMessage string `json:"last_assistant_message"`
 	StopHookActive       bool   `json:"stop_hook_active"`
+	IsInterrupt          bool   `json:"is_interrupt"`
 	PermissionMode       string `json:"permission_mode"`
 	Error                string `json:"error"`
 	// ToolInput stays raw: other tools put any type in the fields a typed struct
