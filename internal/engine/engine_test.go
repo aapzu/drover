@@ -23,8 +23,8 @@ import (
 const fakeClaude = `#!/bin/sh
 if [ "$1" = "-p" ]; then
   case "$*" in
-    *"Answer on two lines"*ASKS_ME*) printf 'YES\nAsks which branch\n';;
-    *"Answer on two lines"*) printf 'NO\nDid the work\n';;
+    *"Answer on two lines"*ASKS_ME*) printf 'Asks which branch\nYES\n';;
+    *"Answer on two lines"*) printf 'Did the work\nNO\n';;
     *ALWAYS*) echo YES;; *ASKS_ME*) echo YES;; *"Write a title"*) printf '%s\n' "$FAKE_TITLE";; *) echo NO;;
   esac
   exit 0
