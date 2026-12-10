@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"cmp"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -797,5 +799,114 @@ func TestScheduleScansFindSchedulesHooksMissed(t *testing.T) {
 	e.scheduleScans()[0]()
 	if len(s.Schedules) != 1 || s.Schedules[0].Runs != 4 {
 		t.Errorf("a second scan changed the schedules: %+v", s.Schedules)
+	}
+}
+
+// registerAgent puts sessionID in the Claude Code registry under
+// CLAUDE_CONFIG_DIR as a live process with status, set age ago.
+func registerAgent(t *testing.T, sessionID, status string, age time.Duration) {
+	t.Helper()
+	dir := os.Getenv("CLAUDE_CONFIG_DIR")
+	entry, _ := json.Marshal(claude.Live{PID: os.Getpid(), SessionID: sessionID, Status: status, StatusUpdatedAt: time.Now().Add(-age).UnixMilli()})
+	os.MkdirAll(filepath.Join(dir, "sessions"), 0o755)
+	if err := os.WriteFile(filepath.Join(dir, "sessions", fmt.Sprintf("%d.json", os.Getpid())), entry, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReconcileActivity(t *testing.T) {
+	quiet := time.Now().Add(-time.Minute)
+	for name, tc := range map[string]struct {
+		registered, status string
+		statusAge          time.Duration
+		session            store.Session
+		want               store.Activity
+		turnEnd            bool
+	}{
+		"a busy agent shown as waiting for you is working": {
+			status: "busy", session: store.Session{Activity: store.ActivityIdle, AsksYou: true, UpdatedAt: quiet}, want: store.ActivityThinking},
+		"a prompt no hook reported needs you": {
+			status: "waiting", session: store.Session{Activity: store.ActivityThinking, UpdatedAt: quiet}, want: store.ActivityPermission},
+		"an idle agent still shown working ends its turn": {
+			status: "idle", session: store.Session{Activity: store.ActivityThinking, UpdatedAt: quiet}, want: store.ActivityThinking, turnEnd: true},
+		"hooks reported recently": {
+			status: "busy", session: store.Session{Activity: store.ActivityIdle, AsksYou: true, UpdatedAt: time.Now()}, want: store.ActivityIdle},
+		"the status just changed": {
+			status: "busy", statusAge: time.Second, session: store.Session{Activity: store.ActivityIdle, AsksYou: true, UpdatedAt: quiet}, want: store.ActivityIdle},
+		"background tasks keep a finished turn idle": {
+			status: "busy", session: store.Session{Activity: store.ActivityIdle, Background: []string{"a1"}, UpdatedAt: quiet}, want: store.ActivityIdle},
+		"another conversation's status": {
+			registered: "other", status: "busy", session: store.Session{Activity: store.ActivityIdle, AsksYou: true, UpdatedAt: quiet}, want: store.ActivityIdle},
+		"a Claude Code without statuses": {
+			session: store.Session{Activity: store.ActivityThinking, UpdatedAt: quiet}, want: store.ActivityThinking},
+		"a starting agent": {
+			status: "idle", session: store.Session{Activity: store.ActivityStarting, UpdatedAt: quiet}, want: store.ActivityStarting},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+			registered := cmp.Or(tc.registered, "sid")
+			registerAgent(t, registered, tc.status, cmp.Or(tc.statusAge, time.Minute))
+			s := tc.session
+			s.Status, s.AgentSessionID, s.Tmux = store.StatusRunning, "sid", "agent"
+			task := &store.Task{ID: "t1", Sessions: map[string]*store.Session{store.MainSession: &s}}
+			e := &Engine{state: &store.State{Tasks: []*store.Task{task}}}
+			out := e.reconcileActivity(time.Now())
+			if s.Activity != tc.want || len(out) != map[bool]int{true: 1}[tc.turnEnd] {
+				t.Fatalf("activity %s with %d follow-ups, want %s with a turn end %v", s.Activity, len(out), tc.want, tc.turnEnd)
+			}
+			if changed := s.Activity != tc.session.Activity; changed && (s.WaitingForYou() || len(task.Log) != 1) {
+				t.Errorf("a corrected agent should drop waiting for you and log once: asks %v, log %v", s.AsksYou, task.Log)
+			} else if !changed && !tc.turnEnd && (s.AsksYou != tc.session.AsksYou || len(task.Log) != 0) {
+				t.Errorf("an agent left alone changed: asks %v, log %v", s.AsksYou, task.Log)
+			}
+		})
+	}
+}
+
+func TestReconcileEndsATurnNoHookEnded(t *testing.T) {
+	root, _ := setupProject(t)
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	grace := reconcileGrace
+	reconcileGrace = 300 * time.Millisecond
+	t.Cleanup(func() { reconcileGrace = grace })
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runEngine(t, e)
+
+	if _, err := e.NewSession(); err != nil {
+		t.Fatal(err)
+	}
+	ready := waitFor(t, e, "the new session to start", func(t *store.Task) bool {
+		s := t.Sessions[store.MainSession]
+		return s != nil && s.Activity == store.ActivityIdle
+	})
+	sid := ready.Sessions[store.MainSession].AgentSessionID
+	transcript := claude.TranscriptPath(sid, ready.WorktreePath)
+	os.MkdirAll(filepath.Dir(transcript), 0o755)
+	os.WriteFile(transcript, []byte(`{"type":"user","message":{"content":"/compact"}}`+"\n"+
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"Compacted, carry on?"}]}}`+"\n"), 0o644)
+
+	// The prompt's hook arrives, but the Stop hook never does.
+	events, err := os.OpenFile(filepath.Join(e.sessionDir(ready, store.MainSession), "events.jsonl"), os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer events.Close()
+	registerAgent(t, sid, "busy", time.Minute)
+	events.WriteString(`{"hook_event_name":"UserPromptSubmit","prompt":"/compact"}` + "\n")
+	waitFor(t, e, "turn to start", func(t *store.Task) bool {
+		return t.Sessions[store.MainSession].Activity == store.ActivityThinking
+	})
+	registerAgent(t, sid, "idle", time.Minute)
+	task := waitFor(t, e, "the turn to end from Claude Code's status", func(t *store.Task) bool {
+		return t.Sessions[store.MainSession].Activity == store.ActivityIdle
+	})
+	if got := task.Sessions[store.MainSession].LastReply; got != "Compacted, carry on?" {
+		t.Errorf("last reply = %q, want the transcript's", got)
+	}
+	if logs := task.Log; !slices.ContainsFunc(logs, func(l store.LogEntry) bool { return strings.Contains(l.Text, "no hook event ended its turn") }) {
+		t.Errorf("the log should say the hooks missed the turn end: %v", logs)
 	}
 }
