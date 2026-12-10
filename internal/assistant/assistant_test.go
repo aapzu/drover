@@ -15,6 +15,7 @@ import (
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/store"
+	"github.com/google/uuid"
 )
 
 var realHasTranscript = hasTranscript
@@ -34,6 +35,7 @@ type panel struct {
 	live  bool
 	calls [][]string
 	dirs  []string
+	envs  []map[string]string
 	stops int
 }
 
@@ -44,7 +46,7 @@ func fakePanel(t *testing.T) *panel {
 	t.Cleanup(func() { hasSession, newSession, stopSession = origHas, origNew, origStop })
 	hasSession = func(string) bool { return p.live }
 	newSession = func(name, dir string, argv []string, env map[string]string) error {
-		p.calls, p.dirs, p.live = append(p.calls, argv), append(p.dirs, dir), true
+		p.calls, p.dirs, p.envs, p.live = append(p.calls, argv), append(p.dirs, dir), append(p.envs, env), true
 		return nil
 	}
 	stopSession = func(string) { p.live, p.stops = false, p.stops+1 }
@@ -181,13 +183,13 @@ func TestCorruptSessionFileStartsANewConversation(t *testing.T) {
 	if _, err := Ask(context.Background(), root, "/bin/drover", "q", false); err != nil {
 		t.Fatal(err)
 	}
-	if id := SessionID(root); id == "" {
+	if id := sessionID(root); id == "" {
 		t.Fatal("no saved id")
 	}
 	if err := os.WriteFile(filepath.Join(store.Dir(root), sessionFile), []byte("not-a-uuid"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if SessionID(root) != "" {
+	if sessionID(root) != "" {
 		t.Error("a corrupt session file should start a new conversation")
 	}
 }
@@ -295,7 +297,7 @@ func TestDocsWriteFailureChangesNothing(t *testing.T) {
 	if len(*calls) != 0 || len(p.calls) != 0 || p.stops != 0 || !p.live {
 		t.Errorf("a session ran or stopped: %d asks, %d panels, %d stops", len(*calls), len(p.calls), p.stops)
 	}
-	if got := SessionID(root); got != id {
+	if got := sessionID(root); got != id {
 		t.Errorf("the conversation became %q, want %q kept", got, id)
 	}
 }
@@ -337,7 +339,7 @@ func TestAskReportsWhatWentWrong(t *testing.T) {
 	if _, err := Ask(context.Background(), root, "/bin/drover", "q", false); err == nil || !strings.Contains(err.Error(), "no answer") {
 		t.Errorf("blank output: %v", err)
 	}
-	if SessionID(root) != "" {
+	if sessionID(root) != "" {
 		t.Error("a blank answer started a conversation")
 	}
 
@@ -454,7 +456,7 @@ func TestStartOpensOneInteractiveSessionAndSavesItsConversation(t *testing.T) {
 		t.Errorf("the panel should run the interactive claude: %q", args)
 	}
 	id := flagValue(args, "--session-id")
-	if saved := SessionID(root); saved != id {
+	if saved := sessionID(root); saved != id {
 		t.Errorf("saved id = %q; want %q", saved, id)
 	}
 }
@@ -603,12 +605,12 @@ func TestRestartKeepsTheConversationWhenTheOldSessionWontDie(t *testing.T) {
 	if _, err := Start(root, "/bin/drover", &config.Board{}); err != nil {
 		t.Fatal(err)
 	}
-	saved := SessionID(root)
+	saved := sessionID(root)
 	stopSession = func(string) {}
 	if err := Restart(root, "/bin/drover", &config.Board{}); err == nil {
 		t.Fatal("Restart succeeded beside a session that is still running")
 	}
-	if got := SessionID(root); got != saved || len(p.calls) != 1 {
+	if got := sessionID(root); got != saved || len(p.calls) != 1 {
 		t.Errorf("saved id %q (was %q), %d sessions; the conversation was forgotten for a restart that didn't happen", got, saved, len(p.calls))
 	}
 }
@@ -621,7 +623,7 @@ func TestStartSurfacesASessionErrorAndKeepsTheSavedId(t *testing.T) {
 	if err == nil || created || !strings.Contains(err.Error(), "tmux broke") {
 		t.Fatalf("Start = %v, %v", created, err)
 	}
-	if SessionID(root) == "" {
+	if sessionID(root) == "" {
 		t.Error("the conversation id was lost with the failed start")
 	}
 }
@@ -817,8 +819,8 @@ func TestConversationResumesOnlyOnceItHasATranscript(t *testing.T) {
 				}
 			case slices.Contains(args, "--resume") || flagValue(args, "--session-id") == "":
 				t.Errorf("there is nothing to resume yet: %q", args)
-			case tc.keepsID && (flagValue(args, "--session-id") != id || SessionID(root) != id):
-				t.Errorf("should start under the saved id %s: %q, saved %q", id, args, SessionID(root))
+			case tc.keepsID && (flagValue(args, "--session-id") != id || sessionID(root) != id):
+				t.Errorf("should start under the saved id %s: %q, saved %q", id, args, sessionID(root))
 			}
 		})
 	}
@@ -898,11 +900,11 @@ func TestFreshKeepsTheConversationWhenTheQuestionCannotRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.WriteFile(config.ProjectPath(root), []byte("{"), 0o644)
-	before := SessionID(root)
+	before := sessionID(root)
 	if _, err := Ask(context.Background(), root, "/bin/drover", "q", true); err == nil {
 		t.Fatal("expected the broken board to fail the question")
 	}
-	if after := SessionID(root); after == "" || after != before {
+	if after := sessionID(root); after == "" || after != before {
 		t.Error("a question that couldn't run still forgot the conversation")
 	}
 }
@@ -935,7 +937,7 @@ func TestPanelRefusesWhileItRuns(t *testing.T) {
 			if !errors.Is(err, errPanelOpen) || !strings.Contains(err.Error(), "kill-session -t "+SessionName(root)) || !strings.Contains(err.Error(), tc.hint) {
 				t.Errorf("err = %v", err)
 			}
-			if SessionID(root) != id {
+			if sessionID(root) != id {
 				t.Errorf("the conversation of a running panel was forgotten")
 			}
 			if len(*calls) != 0 {
@@ -1009,8 +1011,8 @@ func TestDescribeColumns(t *testing.T) {
 		{"plain", []config.Column{{ID: "a", Name: "A"}}, "- A (id a): no agent runs here"},
 		{"agent without a mode", []config.Column{{ID: "a", Name: "A", AutoSpawn: true}}, "- A (id a): an agent works on the card"},
 		{"agent with a mode", []config.Column{{ID: "a", Name: "A", AutoSpawn: true, PermissionMode: "plan"}}, "- A (id a): an agent works on the card in plan mode"},
-		{"done", []config.Column{{ID: "d", Name: "D", Role: "done"}}, "- D (id d): finished cards; the agent stops and the worktree is kept until the card is archived"},
-		{"done is not an agent column", []config.Column{{ID: "d", Name: "D", Role: "done", AutoSpawn: true, PermissionMode: "plan"}}, "- D (id d): finished cards; the agent stops and the worktree is kept until the card is archived"},
+		{"done", []config.Column{{ID: "d", Name: "D", Role: "done"}}, "- D (id d): finished cards; the agent is suspended on entry but can be resumed here, and the worktree is kept until the card is archived"},
+		{"done is not an agent column", []config.Column{{ID: "d", Name: "D", Role: "done", AutoSpawn: true, PermissionMode: "plan"}}, "- D (id d): finished cards; the agent is suspended on entry but can be resumed here, and the worktree is kept until the card is archived"},
 		{"keep agent", []config.Column{{ID: "k", Name: "K", KeepAgent: true}}, "- K (id k): a running agent is kept instead of suspended, and none starts here"},
 		{"in board order", []config.Column{{ID: "b", Name: "B"}, {ID: "a", Name: "A"}}, "- B (id b): no agent runs here\n- A (id a): no agent runs here"},
 	}
@@ -1169,7 +1171,42 @@ func TestAskGivesUpOnACancelledContext(t *testing.T) {
 	if _, err := Ask(ctx, root, "/bin/drover", "q", false); !errors.Is(err, context.Canceled) {
 		t.Errorf("Ask = %v, want the cancellation", err)
 	}
-	if SessionID(root) != "" {
+	if sessionID(root) != "" {
 		t.Error("a question that never ran started a conversation")
+	}
+}
+
+func TestAllSessionIDsCoversEveryBoard(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	root := t.TempDir()
+	main, profile := uuid.NewString(), uuid.NewString()
+	t.Setenv(store.ProfileVar, "")
+	os.MkdirAll(store.Dir(root), 0o755)
+	if err := save(root, main); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(store.ProfileVar, "review")
+	os.MkdirAll(store.Dir(root), 0o755)
+	if err := save(root, profile); err != nil {
+		t.Fatal(err)
+	}
+	if got := AllSessionIDs(root); !slices.Equal(got, []string{main, profile}) {
+		t.Errorf("AllSessionIDs = %v, want %v", got, []string{main, profile})
+	}
+}
+
+func TestStartPassesTheProfileOn(t *testing.T) {
+	for _, profile := range []string{"", "review"} {
+		root := newRoot(t)
+		stubTranscript(t, false, nil)
+		t.Setenv(store.ProfileVar, profile)
+		os.MkdirAll(store.Dir(root), 0o755)
+		p := fakePanel(t)
+		if _, err := Start(root, "/bin/drover", &config.Board{}); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := p.envs[0][store.ProfileVar]; !ok || got != profile {
+			t.Errorf("%s = %q (set: %v), want %q", store.ProfileVar, got, ok, profile)
+		}
 	}
 }

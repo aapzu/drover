@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
@@ -39,6 +40,8 @@ func (m Model) View() string {
 	if m.width == 0 {
 		return ""
 	}
+	m.memo = &frameMemo{groups: map[string]*cardGroup{}}
+	m.cards = &boardCache{}
 	header := m.renderHeader()
 	footer := m.renderFooter()
 	bodyHeight := m.height - lipgloss.Height(header) - lipgloss.Height(footer)
@@ -51,7 +54,7 @@ func (m Model) View() string {
 		body = m.place(bodyHeight, m.renderHelp())
 	case modeImport:
 		body = m.place(bodyHeight, m.renderImport(bodyHeight))
-	case modeDetail, modeUsage:
+	case modeDetail, modeUsage, modeChangelog:
 		body = panelStyle.Width(m.width - 2).Height(bodyHeight - 2).Render(m.detail.View())
 	case modeSchedules:
 		body = panelStyle.Width(m.width-2).Height(bodyHeight-2).Padding(0, 1).Render(m.renderSchedules(m.width-6, bodyHeight-2))
@@ -103,7 +106,7 @@ func (m Model) renderHeader() string {
 				continue
 			}
 			switch {
-			case s.Activity == store.ActivityPermission || stuckStarting(s):
+			case s.Activity == store.ActivityPermission || stuckStarting(s) || s.WaitingForYou():
 				attention++
 			case s.Activity == store.ActivityIdle && !s.HasBackground():
 				if s.Polling() {
@@ -117,6 +120,9 @@ func (m Model) renderHeader() string {
 		}
 	}
 	left := bold.Render(" ▦ drover") + "  " + m.eng.ProjectName
+	if p := store.Profile(); p != "" {
+		left += dim.Render(" · ") + p
+	}
 	if m.branch != "" {
 		left += dim.Render(" on ") + m.branch
 	}
@@ -193,6 +199,7 @@ func (m Model) renderFooter() string {
 		modeReviewLevel: "↑↓ select  enter start  1-5 pick  esc cancel",
 		modeDetail:      "↑↓ scroll  esc close",
 		modeUsage:       "↑↓ scroll  esc close",
+		modeChangelog:   "↑↓ scroll  esc close",
 		modeSchedules:   "↑↓ select  ←→ window  enter go to card  esc close",
 		modeHelp:        "any key closes",
 		modeConfig:      "↑↓ select  enter change/open  / search  x reset  c columns  esc close",
@@ -469,6 +476,9 @@ func (m Model) status(t *store.Task) string {
 		if s.Polling() {
 			return idle.Render(m.pollingLabel(s)) + pending
 		}
+		if s.WaitingForYou() {
+			return needsYou.Render("◆ waiting for you") + pending
+		}
 		return idle.Render("● idle") + pending
 	case store.ActivityStarting:
 		return thinking.Render(spinner[m.frame%len(spinner)]+" starting") + pending
@@ -575,9 +585,28 @@ type cardGroup struct {
 	color   lipgloss.Color
 }
 
+// frameMemo holds what one View computes repeatedly for every card.
+type frameMemo struct {
+	current *store.Task
+	haveCur bool
+	groups  map[string]*cardGroup
+}
+
 // groupOf returns the group t belongs to, or nil for a card of its own.
 func (m Model) groupOf(t *store.Task) *cardGroup {
 	owner := store.Owner(m.snap.Tasks, t)
+	if m.memo == nil {
+		return m.buildGroup(owner)
+	}
+	g, ok := m.memo.groups[owner.ID]
+	if !ok {
+		g = m.buildGroup(owner)
+		m.memo.groups[owner.ID] = g
+	}
+	return g
+}
+
+func (m Model) buildGroup(owner *store.Task) *cardGroup {
 	members := store.Members(m.snap.Tasks, owner)
 	if len(members) < 2 {
 		return nil
@@ -614,8 +643,19 @@ func (m Model) isSibling(g *cardGroup, t *store.Task) bool {
 	if g == nil {
 		return false
 	}
-	cur := m.current()
+	cur := m.frameCurrent()
 	return cur != nil && cur != t && slices.Contains(g.members, cur)
+}
+
+// frameCurrent is current(), computed once per View.
+func (m Model) frameCurrent() *store.Task {
+	if m.memo == nil {
+		return m.current()
+	}
+	if !m.memo.haveCur {
+		m.memo.current, m.memo.haveCur = m.current(), true
+	}
+	return m.memo.current
 }
 
 var titlePR = regexp.MustCompile(`(?i)\bPR[ -]?(#?(\d+))\b`)
@@ -671,6 +711,8 @@ func (m Model) cardRef(t *store.Task) string {
 		case t.PR.State != "OPEN":
 		case t.PR.Review:
 			badge = reviewBadge(t.PR)
+		case t.PR.Mergeable == "CONFLICTING":
+			badge = conflictsBadge()
 		case t.PR.InMergeQueue:
 			badge = thinking.Render("⇉ queued") + " "
 		case t.PR.AutoMerge:
@@ -696,7 +738,7 @@ func reviewBadge(pr *store.PR) string {
 	case pr.MyReview == "DISMISSED":
 		return alert.Render("✗ approval dismissed") + " "
 	case pr.MyReview == "APPROVED" && pr.Mergeable == "CONFLICTING":
-		return alert.Render("⚠ conflicts") + " "
+		return conflictsBadge()
 	case pr.MyReview == "APPROVED":
 		return idle.Render("✓ you approved") + " "
 	case pr.MyReview == "CHANGES_REQUESTED":
@@ -706,6 +748,8 @@ func reviewBadge(pr *store.PR) string {
 	}
 	return ""
 }
+
+func conflictsBadge() string { return alert.Render("⚠ conflicts") + " " }
 
 // summaryLine is the session's one-line summary, or a blank row until it has one.
 func summaryLine(s *store.Session, width int) string {
@@ -787,12 +831,33 @@ func titledBox(style lipgloss.Style, title, body string, width, height int) stri
 	return top + "\n" + rest
 }
 
+// splitCache holds the last two captures split, the preview's and the
+// assistant's, which are both drawn on every frame.
+var splitCache struct {
+	sync.Mutex
+	src   [2]string
+	lines [2][]string
+	next  int
+}
+
 // captureLines splits a pane capture into lines, dropping trailing blank ones.
+// The result is shared, so callers must not modify it.
 func captureLines(s string) []string {
+	splitCache.Lock()
+	defer splitCache.Unlock()
+	if len(s) > 0 {
+		for i := range splitCache.src {
+			if s == splitCache.src[i] {
+				return splitCache.lines[i]
+			}
+		}
+	}
 	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
 	for len(lines) > 0 && strings.TrimSpace(ansi.Strip(lines[len(lines)-1])) == "" {
 		lines = lines[:len(lines)-1]
 	}
+	i := splitCache.next
+	splitCache.src[i], splitCache.lines[i], splitCache.next = s, lines, 1-i
 	return lines
 }
 

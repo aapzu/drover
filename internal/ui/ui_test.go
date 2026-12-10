@@ -25,8 +25,14 @@ import (
 // card in the first column per title.
 func realModel(t testing.TB, titles ...string) Model {
 	t.Helper()
+	return realModelIn(t, t.TempDir(), titles...)
+}
+
+// realModelIn is realModel on the project at root.
+func realModelIn(t testing.TB, root string, titles ...string) Model {
+	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	eng, err := engine.New(t.TempDir())
+	eng, err := engine.New(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,6 +319,7 @@ func TestEveryModeRendersWithinTheTerminal(t *testing.T) {
 		{"detail", modeDetail, func(m Model) Model { m.detail.SetContent(m.renderDetail(m.current())); return m }, "#2 second"},
 		{"columns", modeColumns, func(m Model) Model { m = m.openColumns(); return m }, "Columns"},
 		{"usage", modeUsage, func(m Model) Model { m.detail.SetContent(m.renderUsage()); return m }, "Usage and cost"},
+		{"changelog", modeChangelog, func(m Model) Model { m.detail.SetContent(m.renderChangelog()); return m }, "Changelog"},
 		{"live", modeLive, func(m Model) Model { return withLive(m, m.current().ID) }, "LIVE"},
 	}
 	for _, size := range [][2]int{{120, 40}, {80, 24}} {

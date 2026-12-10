@@ -47,7 +47,7 @@ func (e *Engine) focusedOwner() string {
 	e.focusMu.Lock()
 	id := e.focused
 	e.focusMu.Unlock()
-	if t := e.find(id); t != nil {
+	if t := e.active(id); t != nil {
 		return e.owner(t).ID
 	}
 	return ""

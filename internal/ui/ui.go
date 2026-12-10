@@ -37,6 +37,7 @@ const (
 	modeConfirm
 	modeDetail
 	modeUsage
+	modeChangelog
 	modeHelp
 	modeImport
 	modeLive
@@ -106,12 +107,13 @@ type sessionStartedMsg struct {
 }
 
 type Model struct {
-	eng      *engine.Engine
-	snap     engine.Snapshot
-	focused  string
-	attached string
-	branch   string
-	snapBusy bool
+	eng       *engine.Engine
+	snap      engine.Snapshot
+	focused   string
+	attached  string
+	branch    string
+	snapBusy  bool
+	snapAsked time.Time
 
 	startingReview bool
 	startingQuick  bool
@@ -127,6 +129,8 @@ type Model struct {
 	width, height int
 	mode          mode
 	frame         int
+	memo          *frameMemo
+	cards         *boardCache
 
 	col         int
 	selected    map[string]string // column id -> selected task id
@@ -145,12 +149,14 @@ type Model struct {
 	previewLines               int
 	previewComplete            bool
 	previewBusy, previewWanted bool
+	previewSame                bool
 	previewSent                <-chan struct{}
 	sel                        selection
 	selClick                   selClick
 
 	prefs   prefs
 	drag    dragState
+	frag    mouseFrag
 	keys    *keySender
 	liveGen int
 
@@ -158,6 +164,7 @@ type Model struct {
 	flashAt time.Time
 
 	version, updateTag string
+	changelog          string
 	installedTag       string
 	updating           bool
 
@@ -269,7 +276,7 @@ func (m *Model) offerRestore(lost []engine.LostAgent) {
 	midTurn := map[string]bool{}
 	for _, l := range lost {
 		t := m.task(l.ID)
-		if t == nil || t.Archived || !m.startsAgent(t) {
+		if t == nil || t.Archived {
 			continue
 		}
 		cards = append(cards, t)
@@ -443,7 +450,7 @@ func (m Model) shownColumn(col int) int {
 	return m.stepColumn(col, 1)
 }
 
-func (m Model) tasksIn(colID string) []*store.Task {
+func (m Model) sortTasksIn(colID string, links map[string]stackLink) []*store.Task {
 	var out []*store.Task
 	hides := m.hidesArchived(colID)
 	for _, t := range m.snap.Tasks {
@@ -457,7 +464,7 @@ func (m Model) tasksIn(colID string) []*store.Task {
 		}
 		return m.updatedAt(out[i]).After(m.updatedAt(out[j]))
 	})
-	return orderStacks(out, m.stackLinks())
+	return orderStacks(out, links)
 }
 
 func pluralCards(n int) string {
@@ -688,7 +695,15 @@ func (m *Model) selectTask(t *store.Task) {
 	}
 }
 
-func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	m.cards = &boardCache{}
+	next, cmd := m.dispatch(msg)
+	nm := next.(Model)
+	nm.cards = nil
+	return nm, cmd
+}
+
+func (m Model) dispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		return m.updateAndFollowSelection(msg)
@@ -764,14 +779,20 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		default:
 		}
 		cmds := []tea.Cmd{tick()}
-		if !m.snapBusy {
-			m.snapBusy = true
+		now := time.Now()
+		switch {
+		case m.snapBusy:
+		case m.eng != nil && m.eng.Version() == m.snap.Version && now.Sub(m.snapAsked) < snapBackstop:
+			m.snap.At = now
+		default:
+			m.snapBusy, m.snapAsked = true, now
 			cmds = append(cmds, m.snapshot())
 		}
-		if !m.prefs.HidePreview && m.mode != modeLive && m.frame%2 == 0 {
+		dragging := m.drag.kind == dragCard
+		if !m.prefs.HidePreview && m.mode != modeLive && m.frame%2 == 0 && !dragging {
 			cmds = append(cmds, m.requestPreview(nil))
 		}
-		if m.assistantCapturing() && m.mode != modeAssistant && m.frame%2 == 0 {
+		if m.assistantCapturing() && m.mode != modeAssistant && m.frame%2 == 0 && !dragging {
 			cmds = append(cmds, m.captureAssistantCmd())
 		}
 		switch {
@@ -810,6 +831,7 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.sel.shift(d)
 		}
 		m.previewScroll = clamp(m.previewScroll, 0, msg.history)
+		m.previewSame = msg.taskID == m.previewFor && msg.content == m.previewTxt
 		m.previewFor, m.previewTxt, m.previewAt, m.previewHistory = msg.taskID, msg.content, msg.at, msg.history
 		m.previewMouse, m.previewCursor = msg.mouse, msg.cursor
 		m.previewLines, m.previewComplete = len(captureLines(msg.content)), msg.complete
@@ -823,8 +845,15 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setFlash("The agent is no longer running; back on the board.")
 			return m, nil
 		}
-		cmd := m.requestPreview(nil)
-		return m, tea.Batch(liveTick(m.liveGen), cmd)
+		var cmd tea.Cmd
+		if m.previewScroll == 0 {
+			cmd = m.requestPreview(nil)
+		}
+		every := liveTickFast
+		if m.previewSame {
+			every = liveTickSlow
+		}
+		return m, tea.Batch(liveTick(m.liveGen, every), cmd)
 	case tea.MouseMsg:
 		return m.updateMouse(msg)
 	case copiedMsg:
@@ -999,7 +1028,7 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateConfirm(msg)
 		case modeReviewLevel:
 			return m.updateReviewLevel(msg)
-		case modeDetail, modeUsage:
+		case modeDetail, modeUsage, modeChangelog:
 			return m.updateDetail(msg)
 		case modeConfig:
 			return m.updateConfig(msg)
@@ -1027,6 +1056,10 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	return m, nil
 }
+
+// snapBackstop bounds how long the board can show a snapshot that a missed
+// Version bump left out of date.
+const snapBackstop = 10 * time.Second
 
 func (m Model) snapshot() tea.Cmd {
 	eng := m.eng
@@ -1558,7 +1591,7 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					return actionDoneMsg{err: eng.Start(id), attach: true}
 				})
 			}
-			if m.startsAgent(t) && m.askReviewLevel(t, start, nil) {
+			if m.askReviewLevel(t, start, nil) {
 				return m, nil
 			}
 			return m, start()
@@ -1587,7 +1620,7 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		for _, c := range m.runningAgents(cards) {
 			running[c.ID] = true
 		}
-		cmd := m.runEach("Started", cards, m.startsAgent, func(eng *engine.Engine, busy map[string]op, c *store.Task, b *batch) tea.Cmd {
+		cmd := m.runEach("Started", cards, engine.UnleveledReview, func(eng *engine.Engine, busy map[string]op, c *store.Task, b *batch) tea.Cmd {
 			return startCard(eng, eng.Start, busy, c, running[c.ID], b)
 		})
 		return m, cmd
