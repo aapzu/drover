@@ -441,11 +441,13 @@ func (m Model) sendTargets(t *store.Task) []*store.Task {
 	}))
 }
 
-// resumable is whether t's agent is suspended in a column that can start it.
+// resumable is whether t's agent is suspended outside Done, where only r
+// resumes it.
 func (m Model) resumable(t *store.Task) bool {
 	owner := store.Owner(m.snap.Tasks, t)
 	s := owner.Sessions[store.MainSession]
-	return s != nil && s.Status == store.StatusSuspended && m.startsAgent(store.Driver(m.snap.Tasks, owner))
+	col, _, _ := m.snap.Board.Column(store.Driver(m.snap.Tasks, owner).ColumnID)
+	return s != nil && s.Status == store.StatusSuspended && !col.IsDone()
 }
 
 // sendsElsewhere is whether a message from t's card goes to anything but t's

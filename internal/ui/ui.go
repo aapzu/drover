@@ -1549,7 +1549,7 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					return actionDoneMsg{err: eng.Start(id), attach: true}
 				})
 			}
-			if m.startsAgent(t) && m.askReviewLevel(t, start, nil) {
+			if m.askReviewLevel(t, start, nil) {
 				return m, nil
 			}
 			return m, start()
@@ -1578,7 +1578,7 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		for _, c := range m.runningAgents(cards) {
 			running[c.ID] = true
 		}
-		cmd := m.runEach("Started", cards, m.startsAgent, func(eng *engine.Engine, busy map[string]op, c *store.Task, b *batch) tea.Cmd {
+		cmd := m.runEach("Started", cards, engine.UnleveledReview, func(eng *engine.Engine, busy map[string]op, c *store.Task, b *batch) tea.Cmd {
 			return startCard(eng, eng.Start, busy, c, running[c.ID], b)
 		})
 		return m, cmd

@@ -118,7 +118,7 @@ Every column is one of three kinds:
 | --- | --- | --- | --- | --- |
 | **Agent** | `"autoSpawn": true` | started or resumed with the column's settings | every row runs | created on entry if missing, unless `noWorktree` |
 | **Plain** | neither | none; a running agent is suspended, unless `keepAgent` is set | `send_message` is skipped, `run_script` and `notify` run | kept |
-| **Done** | `"role": "done"` | suspended | none | kept until the card is archived |
+| **Done** | `"role": "done"` | suspended on entry; `r` resumes it in place | none | kept until the card is archived |
 
 - **Agent** columns do the work. Moving a card in starts its agent, and a
   card going to Done or to a plain column suspends it. Turn-end automations
@@ -258,8 +258,11 @@ When an Executing agent finishes a turn and its reply asks you for a decision or
   (the configured `defaultBaseBranch`, else `main`, `master` or the branch
   checked out in the project root).
   Moving a card never removes it: Done suspends the agent and keeps the
-  worktree, and archiving the card removes it, asking first if there are
-  uncommitted changes. Branches are never deleted, except the unused one of a
+  worktree, and archiving the card suspends the agent again and removes it,
+  asking first if there are uncommitted changes. To reopen a finished card,
+  press `r` on it in Done (or run `drover resume`): its agent resumes there,
+  and the card is restored if it was archived. `archiveDoneAfter` skips a card
+  while its agent runs. Branches are never deleted, except the unused one of a
   new session left empty.
 - **Worktree setup.** With `"linkUntracked": true`, each new worktree gets
   symlinks to what git doesn't track in the main checkout, gitignored files

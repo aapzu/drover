@@ -227,12 +227,13 @@ func TestCLISuspendAndResume(t *testing.T) {
 	}
 }
 
-func TestCLIResumeRefusesACardInDone(t *testing.T) {
-	_, root := running(t)
+func TestCLIResumeStartsTheAgentInDone(t *testing.T) {
+	e, root := running(t)
 	ask(t, root, inbox.Request{Op: inbox.OpAdd, Title: ptr("Shipped"), Column: "done"})
-	if res := ask(t, root, inbox.Request{Op: inbox.OpResume, Number: 1}); !strings.Contains(res.Error, "to start an agent") {
-		t.Errorf("resume in done = %+v", res)
+	if res := ask(t, root, inbox.Request{Op: inbox.OpResume, Number: 1}); res.Error != "" || res.Column != "Done" {
+		t.Fatalf("resume in done = %+v", res)
 	}
+	waitFor(t, e, "the agent to start", mainRunning)
 }
 
 func TestCLIRequestsQueuedWhileClosedApplyOnOpen(t *testing.T) {
