@@ -788,6 +788,41 @@ func TestInheritedAgentSwitchesInPlaceAndBack(t *testing.T) {
 	}
 }
 
+func TestResumingACutOffTurnTellsTheAgentToContinue(t *testing.T) {
+	root, log := setupProject(t)
+	writeBoard(root, []byte(`{"columns":[
+	  {"id":"backlog","name":"Backlog"},
+	  {"id":"exec","name":"Executing","autoSpawn":true},
+	  {"id":"done","name":"Done","role":"done"}]}`))
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runEngine(t, e)
+
+	task := e.CreateTask("Cut off", "")
+	if err := e.Move(task.ID, "exec", MoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, "first turn to end", func(t *store.Task) bool {
+		s := t.Sessions[store.MainSession]
+		return s != nil && s.Activity == store.ActivityIdle && s.Started
+	})
+	e.Suspend(task.ID)
+	if err := e.Restore(task.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	waitForAll(t, e, "the agent to resume", func([]*store.Task) bool {
+		return strings.Count(readFile(log), "---") >= 2
+	})
+	waitForAll(t, e, "the continue message to be typed", func([]*store.Task) bool {
+		return strings.Contains(readFile(log), "typed:"+claude.ContinuePrompt)
+	})
+	if l := strings.Split(readFile(log), "---")[1]; !strings.Contains(l, "--resume") {
+		t.Errorf("restore should resume the conversation:\n%s", l)
+	}
+}
+
 func TestSendMessageAndMoveBackToTheFirstColumn(t *testing.T) {
 	root, _ := setupProject(t)
 	writeBoard(root, []byte(`{"columns":[

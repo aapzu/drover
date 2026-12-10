@@ -90,6 +90,7 @@ type Engine struct {
 	focusMu            sync.Mutex
 	focused            string
 	alerted            map[string]time.Time
+	lost               []LostAgent
 	idleStopping       sync.Map
 	backgroundScanning sync.Map
 	scheduleScanning   sync.Map
@@ -574,20 +575,43 @@ func (e *Engine) reconcile() {
 	reasons := exitReasons(dead)
 	e.with(func() {
 		for _, t := range e.state.Tasks {
+			lost, found := LostAgent{}, false
 			for _, s := range t.Sessions {
 				if s.Status == store.StatusRunning && !live[s.Tmux] {
+					lost.MidTurn = lost.MidTurn || s.Started && s.MidTurn()
 					s.Status = store.StatusExited
 					s.Activity = store.ActivityIdle
 					if reason := reasons[s.Tmux]; reason != "" {
 						t.AddLog("Agent exited" + reason)
 					}
+					found = true
 				}
+			}
+			if found {
+				lost.ID = store.Driver(e.state.Tasks, t).ID
+				e.lost = append(e.lost, lost)
 			}
 		}
 		for name := range dead {
 			tmux.Kill(name)
 		}
 	})
+}
+
+// LostAgent is a card whose agent was running when the board last closed and
+// whose terminal is gone. MidTurn is set when it died during a turn.
+type LostAgent struct {
+	ID      string
+	MidTurn bool
+}
+
+// Lost returns the agents reconcile found gone on startup, once.
+func (e *Engine) Lost() []LostAgent {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	lost := e.lost
+	e.lost = nil
+	return lost
 }
 
 func (e *Engine) CreateTask(title, prompt string) *store.Task {
@@ -1077,12 +1101,25 @@ func stopWait(s *store.Session) string {
 // an agent runs its agent column's enter automations, as entering it would;
 // otherwise they are not run again.
 func (e *Engine) Start(id string) error {
+	return e.start(id, "")
+}
+
+// Restore starts a lost agent like Start, telling it to continue its turn when
+// midTurn is set.
+func (e *Engine) Restore(id string, midTurn bool) error {
+	if !midTurn {
+		return e.start(id, "")
+	}
+	return e.start(id, claude.ContinuePrompt)
+}
+
+func (e *Engine) start(id, message string) error {
 	t, owner, unlock := e.lockGroup(id)
 	defer unlock()
 	if t == nil {
 		return errors.New("task not found")
 	}
-	return e.startLocked(t, owner, "")
+	return e.startLocked(t, owner, message)
 }
 
 // startLocked is Start with the group lock held, typing message once the

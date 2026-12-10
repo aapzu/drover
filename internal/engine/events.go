@@ -413,8 +413,7 @@ func (e *Engine) checkInterrupted() []func() {
 	var out []func()
 	for _, t := range e.state.Tasks {
 		for key, s := range t.Sessions {
-			working := s.Activity == store.ActivityThinking || s.Activity == store.ActivityPermission
-			if s.Status != store.StatusRunning || !working {
+			if s.Status != store.StatusRunning || !s.MidTurn() {
 				continue
 			}
 			path := e.transcriptOf(t, s)

@@ -72,6 +72,11 @@ func BoardPrompt(exe string) string {
 const QuickPrompt = "You are running as a quick task in drover: a session with no kanban card, no columns and no lifecycle. " +
 	"Don't open a pull request and don't run `drover move`; the user decides what happens to your changes."
 
+// ContinuePrompt resumes an agent whose turn was cut off when its terminal
+// closed.
+const ContinuePrompt = "Your previous turn was cut off when your terminal closed (a restart or crash). " +
+	"Check where you got to, rerun anything that was interrupted, and continue."
+
 var hookEvents = []string{
 	"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
 	"Notification", "PermissionRequest", "Stop", "StopFailure",

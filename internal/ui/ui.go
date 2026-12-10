@@ -269,7 +269,49 @@ func New(eng *engine.Engine) Model {
 	if !m.snap.BoardFound {
 		m.setFlash("No board configured, using the default (press W to write it to the project config)")
 	}
+	m.offerRestore(eng.Lost())
 	return m
+}
+
+// offerRestore asks to resume the agents that were running when the board
+// last closed and whose terminals are gone, as after a restart.
+func (m *Model) offerRestore(lost []engine.LostAgent) {
+	var cards []*store.Task
+	midTurn := map[string]bool{}
+	for _, l := range lost {
+		t := m.task(l.ID)
+		if t == nil || t.Archived {
+			continue
+		}
+		cards = append(cards, t)
+		if l.MidTurn {
+			midTurn[t.ID] = true
+		}
+	}
+	what, them := fmt.Sprintf("%d agents", len(cards)), "them"
+	switch len(cards) {
+	case 0:
+		return
+	case 1:
+		what, them = "1 agent", "it"
+	}
+	text := fmt.Sprintf("%s stopped while the board was closed (restart or crash). Restore %s?", what, them)
+	switch n := len(midTurn); {
+	case n == 1 && len(cards) == 1:
+		text += " It was mid-turn, so it gets a message telling it to continue its work."
+	case n == 1:
+		text += " 1 was mid-turn, so it gets a message telling it to continue its work."
+	case n > 1:
+		text += fmt.Sprintf(" %d were mid-turn, so they get a message telling them to continue their work.", n)
+	}
+	m.mode = modeConfirm
+	m.confirmText = text + " (y/N)"
+	m.confirmAction = func(m *Model) tea.Cmd {
+		return m.runEach("Restored", m.byAgent(cards), nil, func(eng *engine.Engine, busy map[string]op, c *store.Task, b *batch) tea.Cmd {
+			restore := func(id string) error { return eng.Restore(id, midTurn[id]) }
+			return startCard(eng, restore, busy, c, false, b)
+		})
+	}
 }
 
 func (m Model) Init() tea.Cmd {

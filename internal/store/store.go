@@ -165,6 +165,12 @@ type Session struct {
 // HasBackground reports whether the session's background tasks are still running.
 func (s *Session) HasBackground() bool { return len(s.Background) > 0 }
 
+// MidTurn reports whether the agent is in a turn: working or asking for
+// permission.
+func (s *Session) MidTurn() bool {
+	return s.Activity == ActivityThinking || s.Activity == ActivityPermission
+}
+
 // ClearAsksYou drops the flag and outdates any summary still being made.
 func (s *Session) ClearAsksYou() {
 	s.AsksYou = false

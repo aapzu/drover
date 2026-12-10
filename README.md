@@ -129,7 +129,10 @@ Every column is one of three kinds:
   board that is Planning, where a card reads `○ not started` until you press
   `enter` or `r` on it, or move it to another agent column. A card whose agent
   was stopped reads `⏸ suspended` or `■ exited` instead, and resumes its
-  conversation when started. A card that hasn't started holds no slot toward
+  conversation when started. If agents were running when the board last
+  closed and are gone when it opens, as after a restart or crash, the board
+  offers to resume them all; one that died mid-turn is told to continue its
+  work. A card that hasn't started holds no slot toward
   `maxConcurrent`; starting it takes one, suspending the longest-idle agent
   if all are busy or queueing behind them.
 - **Plain** columns are for waiting, such as "In review" or "Verify in

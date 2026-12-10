@@ -498,6 +498,33 @@ func TestReconcileMarksVanishedAgentsExitedSoTheyCanResume(t *testing.T) {
 	}
 }
 
+func TestReconcileListsLostAgentsOnceAndWhichWereMidTurn(t *testing.T) {
+	e := bareEngine(t)
+	working := &store.Session{Status: store.StatusRunning, Activity: store.ActivityThinking, Started: true, Tmux: "repo-1-gone"}
+	idle := &store.Session{Status: store.StatusRunning, Activity: store.ActivityIdle, Started: true, Tmux: "repo-2-gone"}
+	exited := &store.Session{Status: store.StatusExited, Tmux: "repo-3-gone"}
+	asking := &store.Session{Status: store.StatusRunning, Activity: store.ActivityPermission, Started: true, Tmux: "repo-4-gone"}
+	unstarted := &store.Session{Status: store.StatusRunning, Activity: store.ActivityThinking, Tmux: "repo-5-gone"}
+	owner := &store.Task{ID: "a", ActiveCard: "a2", Sessions: map[string]*store.Session{store.MainSession: working}}
+	e.state.Tasks = []*store.Task{
+		owner,
+		{ID: "a2", GroupID: "a"},
+		{ID: "b", Sessions: map[string]*store.Session{store.MainSession: idle}},
+		{ID: "c", Sessions: map[string]*store.Session{store.MainSession: exited}},
+		{ID: "d", Sessions: map[string]*store.Session{store.MainSession: asking}},
+		{ID: "e", Sessions: map[string]*store.Session{store.MainSession: unstarted}},
+	}
+	e.reconcile()
+
+	want := []LostAgent{{ID: "a2", MidTurn: true}, {ID: "b"}, {ID: "d", MidTurn: true}, {ID: "e"}}
+	if got := e.Lost(); !slices.Equal(got, want) {
+		t.Errorf("Lost() = %v, want %v", got, want)
+	}
+	if got := e.Lost(); len(got) != 0 {
+		t.Errorf("second Lost() = %v, want none", got)
+	}
+}
+
 func TestBlankPaneAfterABackgroundForkHandsTheConversationToPollExternal(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	e := bareEngine(t)
