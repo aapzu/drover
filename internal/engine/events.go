@@ -118,10 +118,16 @@ func (e *Engine) Tick() {
 // work to run outside the state lock. Called with mu held.
 func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []func() {
 	events, offset, err := claude.ReadEvents(filepath.Join(e.sessionDir(t, key), "events.jsonl"), s.EventsOffset)
-	if err != nil || len(events) == 0 {
+	if err != nil {
 		return nil
 	}
 	s.EventsOffset = offset
+	// A tool you interrupt fails with is_interrupt; checkInterrupted finds the
+	// interrupt only while UpdatedAt predates it.
+	events = slices.DeleteFunc(events, func(ev claude.Event) bool { return ev.IsInterrupt })
+	if len(events) == 0 {
+		return nil
+	}
 	s.UpdatedAt = time.Now()
 	taskID, visit := t.ID, t.Visit
 	var out []func()

@@ -489,6 +489,16 @@ func TestUpgradesWaitingForMe(t *testing.T) {
 	}
 }
 
+func TestKeepsWaitingForMeBesideWaitingForYou(t *testing.T) {
+	board, err := loadJSON(t, `{"columns":[{"id":"mine","name":"Waiting for me"},{"id":"yours","name":"Waiting for you"}]}`, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, _, _ := board.Column("mine"); c.Name != legacyWaitingName {
+		t.Errorf("column name = %q, want it kept beside an existing %q", c.Name, waitingName)
+	}
+}
+
 func TestReviewingTriages(t *testing.T) {
 	const columns = `{"id":"first","name":"First"},
 	  {"id":"triage","name":"Triage findings","lane":"review","autoSpawn":true},`

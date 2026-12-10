@@ -230,6 +230,7 @@ type Event struct {
 	TranscriptPath       string `json:"transcript_path"`
 	LastAssistantMessage string `json:"last_assistant_message"`
 	StopHookActive       bool   `json:"stop_hook_active"`
+	IsInterrupt          bool   `json:"is_interrupt"`
 	PermissionMode       string `json:"permission_mode"`
 	Error                string `json:"error"`
 	// ToolInput stays raw: other tools put any type in the fields a typed struct

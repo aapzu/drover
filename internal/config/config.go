@@ -325,9 +325,10 @@ const (
 // Waiting for you and gives those rows the current condition, leaving names and
 // conditions you changed alone.
 func (b *Board) upgradeWaitingForYou() {
+	_, taken := b.Find(waitingName)
 	for i := range b.Columns {
 		c := &b.Columns[i]
-		if strings.EqualFold(c.Name, legacyWaitingName) {
+		if !taken && strings.EqualFold(c.Name, legacyWaitingName) {
 			c.Name = waitingName
 		}
 		for j := range c.Automations.OnTurnEnd {
