@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -2169,18 +2170,6 @@ func TestTakeOverOnlyStopsRegisteredAgents(t *testing.T) {
 		return task
 	}
 
-	exited := liveConversation(t, "in-done", "interactive")
-	inDone := external("in-done", 0)
-	e.with(func() { inDone.ColumnID = "done" })
-	if err := e.TakeOver(inDone.ID); err == nil {
-		t.Error("take over of a Done card should fail")
-	}
-	select {
-	case <-exited:
-		t.Fatal("take over stopped an agent it could not resume")
-	default:
-	}
-
 	unrelated := exec.Command("sleep", "60")
 	if err := unrelated.Start(); err != nil {
 		t.Fatal(err)
@@ -3157,6 +3146,132 @@ func TestRestoredCardGetsItsWorktreeBack(t *testing.T) {
 	}
 }
 
+func mainRunning(task *store.Task) bool {
+	s := task.Sessions[store.MainSession]
+	return s != nil && s.Status == store.StatusRunning
+}
+
+func TestStartResumesTheAgentInDone(t *testing.T) {
+	e, _ := running(t)
+	id, _ := finishedCard(t, e, "Reopen", false)
+	if mainRunning(cardWithID(e, id)) {
+		t.Fatal("moving to Done left the agent running")
+	}
+	if err := e.Start(id); err != nil {
+		t.Fatalf("Start in Done: %v", err)
+	}
+	waitFor(t, e, "the agent to resume", mainRunning)
+	if got := cardWithID(e, id).ColumnID; got != "done" {
+		t.Errorf("resuming moved the card to %q", got)
+	}
+}
+
+func TestStartRestoresAnArchivedCard(t *testing.T) {
+	e, _ := running(t)
+	id, path := finishedCard(t, e, "Archived", false)
+	if err := e.ArchiveTask(id, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if exists(path) {
+		t.Fatal("archiving kept the worktree")
+	}
+	if err := e.Start(id); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, "the agent to resume", mainRunning)
+	card := cardWithID(e, id)
+	if card.Archived || !exists(path) {
+		t.Errorf("reopened archived card: archived=%v worktree exists=%v", card.Archived, exists(path))
+	}
+}
+
+func TestArchivingSuspendsAReopenedAgent(t *testing.T) {
+	e, _ := running(t)
+	cleanID, _ := finishedCard(t, e, "Clean", false)
+	dirtyID, dirtyPath := finishedCard(t, e, "Dirty", true)
+	for _, id := range []string{cleanID, dirtyID} {
+		if err := e.Start(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitForAll(t, e, "both agents to resume", func([]*store.Task) bool {
+		return mainRunning(cardWithID(e, cleanID)) && mainRunning(cardWithID(e, dirtyID))
+	})
+	if n := e.ArchiveColumn("done"); n != 2 {
+		t.Fatalf("ArchiveColumn = %d, want 2", n)
+	}
+	for _, id := range []string{cleanID, dirtyID} {
+		if card := cardWithID(e, id); mainRunning(card) {
+			t.Errorf("#%d's agent still runs after archiving", card.Number)
+		}
+	}
+	if !exists(dirtyPath) {
+		t.Error("archiving removed a worktree with uncommitted changes")
+	}
+}
+
+func TestStartInDoneLeavesASharedAgentToItsOtherCard(t *testing.T) {
+	root, _ := setupProject(t)
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.with(func() {
+		e.state.Tasks = []*store.Task{
+			{ID: "o", Number: 1, ColumnID: "done"},
+			{ID: "s", Number: 2, ColumnID: "exec", GroupID: "o"},
+		}
+	})
+	if err := e.Start("o"); err == nil || !strings.Contains(err.Error(), "#2") {
+		t.Errorf("Start in Done with a sibling in Executing = %v, want a refusal naming #2", err)
+	}
+}
+
+func TestArchiveTaskKeepsAReopenedAgentUntilForced(t *testing.T) {
+	e, _ := running(t)
+	id, path := finishedCard(t, e, "Dirty", true)
+	if err := e.Start(id); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, "the agent to resume", mainRunning)
+	if err := e.ArchiveTask(id, true, false); !errors.Is(err, ErrDirty) {
+		t.Fatalf("ArchiveTask on a dirty worktree = %v, want ErrDirty", err)
+	}
+	if card := cardWithID(e, id); card.Archived || !mainRunning(card) {
+		t.Errorf("declined archive: archived=%v running=%v", card.Archived, mainRunning(card))
+	}
+	if err := e.ArchiveTask(id, true, true); err != nil {
+		t.Fatal(err)
+	}
+	if card := cardWithID(e, id); !card.Archived || mainRunning(card) || exists(path) {
+		t.Errorf("forced archive: archived=%v running=%v worktree exists=%v", card.Archived, mainRunning(card), exists(path))
+	}
+}
+
+func TestTakeOverInDone(t *testing.T) {
+	e := newEngineWithClaudeDir(t)
+	runEngine(t, e)
+	exited := liveConversation(t, "in-done", "interactive")
+	task := e.CreateTask("in-done", "")
+	e.with(func() {
+		task.ColumnID, task.WorktreePath = "done", e.Root
+		task.Sessions = map[string]*store.Session{store.MainSession: {
+			Key: store.MainSession, AgentSessionID: "in-done", Status: store.StatusExternal, Imported: true,
+		}}
+	})
+	if err := e.TakeOver(task.ID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-exited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("take over left the other terminal's agent running")
+	}
+	if got := cardWithID(e, task.ID).ColumnID; got != "done" {
+		t.Errorf("take over moved the card to %q", got)
+	}
+}
+
 func TestArchiveStaleUsesTimeInDone(t *testing.T) {
 	root, _ := setupProject(t)
 	e, err := New(root)
@@ -3170,10 +3285,13 @@ func TestArchiveStaleUsesTimeInDone(t *testing.T) {
 			{ID: "old", ColumnID: "done", UpdatedAt: now.Add(-8 * 24 * time.Hour)},
 			{ID: "fresh", ColumnID: "done", UpdatedAt: now.Add(-24 * time.Hour)},
 			{ID: "open", ColumnID: "exec", UpdatedAt: now.Add(-30 * 24 * time.Hour)},
+			{ID: "working", ColumnID: "done", UpdatedAt: now.Add(-8 * 24 * time.Hour), Sessions: map[string]*store.Session{
+				store.MainSession: {Status: store.StatusRunning, Activity: store.ActivityIdle},
+			}},
 		}
 		e.archiveStale(now)
 	})
-	want := map[string]bool{"old": true, "fresh": false, "open": false}
+	want := map[string]bool{"old": true, "fresh": false, "open": false, "working": false}
 	for _, task := range e.Snapshot().Tasks {
 		if task.Archived != want[task.ID] {
 			t.Errorf("%s archived = %v, want %v", task.ID, task.Archived, want[task.ID])

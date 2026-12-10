@@ -848,11 +848,17 @@ func (e *Engine) ArchiveTask(id string, archived, force bool) error {
 		if archived {
 			t.AddLog("Archived")
 		} else {
-			t.UpdatedAt = time.Now()
-			t.AddLog("Restored from the archive")
+			restore(t)
 		}
 	})
 	return nil
+}
+
+// restore brings an archived card back to the board. Called with mu held.
+func restore(t *store.Task) {
+	t.Archived = false
+	t.UpdatedAt = time.Now()
+	t.AddLog("Restored from the archive")
 }
 
 // ArchiveColumn archives every card in a Done column that isn't hidden and
@@ -887,18 +893,20 @@ func (e *Engine) archiveStale(now time.Time) func() {
 	}
 	var owners []string
 	for _, t := range e.state.Tasks {
-		if t.Archived {
+		if t.Archived || now.Sub(t.UpdatedAt) <= after {
 			continue
 		}
 		if col, _, _ := e.board.Column(t.ColumnID); !col.IsDone() {
 			continue
 		}
-		if now.Sub(t.UpdatedAt) > after {
-			t.Archived = true
-			e.touch()
-			t.AddLog("Archived after " + e.board.ArchiveDoneAfter + " in Done")
-			owners = append(owners, e.owner(t).ID)
+		owner := e.owner(t)
+		if agentRunning(owner) {
+			continue
 		}
+		t.Archived = true
+		e.touch()
+		t.AddLog("Archived after " + e.board.ArchiveDoneAfter + " in Done")
+		owners = append(owners, owner.ID)
 	}
 	if len(owners) == 0 {
 		return nil
@@ -1142,18 +1150,31 @@ func (e *Engine) externalLive(t *store.Task) (claude.Live, bool) {
 	return claude.Live{}, false
 }
 
-// startColumn returns the column t's agent would run in, or an error when the
-// card is in Done.
+// startColumn returns the column t's agent would run in. A card in Done is
+// refused while it shares its agent with a card outside Done, which drives it.
 func (e *Engine) startColumn(t *store.Task) (config.Column, error) {
 	e.mu.Lock()
 	col, _, _ := e.board.Column(t.ColumnID)
 	if t.Quick {
 		col = e.board.QuickColumn()
 	}
-	e.mu.Unlock()
-	if col.IsDone() {
-		return col, fmt.Errorf("move the task out of %s to start an agent", col.Name)
+	if !col.IsDone() {
+		e.mu.Unlock()
+		return col, nil
 	}
+	for _, m := range store.Members(e.state.Tasks, e.owner(t)) {
+		if mc, _, _ := e.board.Column(m.ColumnID); m != t && !mc.IsDone() {
+			e.mu.Unlock()
+			return col, fmt.Errorf("#%d shares its agent with #%d in %s; start it there", t.Number, m.Number, mc.Name)
+		}
+	}
+	e.mu.Unlock()
+	e.with(func() {
+		if t.Archived {
+			restore(t)
+		}
+		t.UpdatedAt = time.Now()
+	})
 	return col, nil
 }
 
@@ -1490,9 +1511,9 @@ func (e *Engine) removeWorktree(t *store.Task) error {
 	return nil
 }
 
-// freeWorktree removes owner's worktree once every card sharing it is
-// archived; pending counts as archived. A dirty worktree is kept unless force
-// is set, and ErrDirty is returned.
+// freeWorktree suspends owner's agent and removes its worktree once every card
+// sharing it is archived; pending counts as archived. A dirty worktree is kept,
+// with the agent, unless force is set, and ErrDirty is returned.
 func (e *Engine) freeWorktree(owner, pending *store.Task, force bool) error {
 	e.mu.Lock()
 	idle := true
@@ -1501,13 +1522,28 @@ func (e *Engine) freeWorktree(owner, pending *store.Task, force bool) error {
 	}
 	path := owner.WorktreePath
 	e.mu.Unlock()
-	if !idle || path == "" || !e.isRepo || !e.ownsWorktree(path) {
+	if !idle {
 		return nil
 	}
-	if !force && gitx.Dirty(path, e.Root) {
+	removable := path != "" && e.isRepo && e.ownsWorktree(path)
+	if removable && !force && gitx.Dirty(path, e.Root) {
 		return ErrDirty
 	}
+	e.suspendRunning(owner)
+	if !removable {
+		return nil
+	}
 	return e.removeWorktree(owner)
+}
+
+// suspendRunning suspends owner's agent if it has one running or queued.
+func (e *Engine) suspendRunning(owner *store.Task) {
+	e.mu.Lock()
+	running := agentRunning(owner)
+	e.mu.Unlock()
+	if running {
+		e.stopSessions(owner, "", store.StatusSuspended)
+	}
 }
 
 // releaseIdle removes owner's worktree if no card sharing it needs it any
@@ -1536,6 +1572,9 @@ func (e *Engine) releaseArchived(ownerIDs []string) {
 		var err error
 		if owner != nil {
 			err = e.freeWorktree(owner, nil, false)
+			if errors.Is(err, ErrDirty) {
+				e.suspendRunning(owner)
+			}
 		}
 		unlock()
 		switch {
