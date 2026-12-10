@@ -429,14 +429,14 @@ func TestExecutingWaitsForYou(t *testing.T) {
 	}{
 		{"opted out", executing + `,"automations":{"onTurnEnd":[]}}, ` + waitingForMe, "", "", 0, false, ""},
 		{"custom rows", executing + `,"automations":{"onTurnEnd":[{"name":"Apply","type":"send_message","message":"Apply them."}]}}, ` + waitingForMe, "", "Apply", 1, false, ""},
-		{"null", executing + `,"automations":{"onTurnEnd":null}}, ` + waitingForMe, "", "Waiting for me", 1, false, ""},
+		{"null", executing + `,"automations":{"onTurnEnd":null}}, ` + waitingForMe, "", "Waiting for you", 1, false, ""},
 		{"no waiting-for-me", executing + `}`, "", "", 0, false, ""},
-		{"a plain waiting column", executing + `}, {"id":"waiting","name":"Waiting"}`, "", "Waiting for me", 1, false, "waiting"},
-		{"a Waiting for me name under another id", executing + `}, {"id":"parked","name":"Waiting for me"}`, "", "Waiting for me", 1, false, "parked"},
-		{"waiting-for-me wins over waiting", executing + `}, {"id":"waiting","name":"Waiting"}, ` + waitingForMe, "", "Waiting for me", 1, false, "waiting-for-me"},
-		{"a Waiting for me name wins over waiting", executing + `}, {"id":"waiting","name":"Waiting"}, {"id":"parked","name":"Waiting for me"}`, "", "Waiting for me", 1, false, "parked"},
-		{"unset gets the default row", executing + `}, ` + waitingForMe, "", "Waiting for me", 1, true, ""},
-		{"a local overlay keeps it", executing + `}, ` + waitingForMe, `{"maxConcurrent":2}`, "Waiting for me", 1, true, ""},
+		{"a plain waiting column", executing + `}, {"id":"waiting","name":"Waiting"}`, "", "Waiting for you", 1, false, "waiting"},
+		{"a Waiting for me name under another id", executing + `}, {"id":"parked","name":"Waiting for me"}`, "", "Waiting for you", 1, false, "parked"},
+		{"waiting-for-me wins over waiting", executing + `}, {"id":"waiting","name":"Waiting"}, ` + waitingForMe, "", "Waiting for you", 1, false, "waiting-for-me"},
+		{"a Waiting for me name wins over waiting", executing + `}, {"id":"waiting","name":"Waiting"}, {"id":"parked","name":"Waiting for me"}`, "", "Waiting for you", 1, false, "parked"},
+		{"unset gets the default row", executing + `}, ` + waitingForMe, "", "Waiting for you", 1, true, ""},
+		{"a local overlay keeps it", executing + `}, ` + waitingForMe, `{"maxConcurrent":2}`, "Waiting for you", 1, true, ""},
 	}
 	for _, tc := range cases {
 		board, err := loadJSON(t, `{"columns":[`+tc.columns+`]}`, tc.local)
@@ -457,6 +457,35 @@ func TestExecutingWaitsForYou(t *testing.T) {
 		if want, _, _ := Default().Column("executing"); tc.matchesDefault && !reflect.DeepEqual(rows, want.Automations.OnTurnEnd) {
 			t.Errorf("%s: turn-end rows = %+v, want the default %+v", tc.name, rows, want.Automations.OnTurnEnd)
 		}
+	}
+}
+
+func TestUpgradesWaitingForMe(t *testing.T) {
+	board, err := loadJSON(t, `{"columns":[
+	  {"id":"executing","name":"Executing","autoSpawn":true,"automations":{"onTurnEnd":[
+	    {"name":"Waiting for me","type":"move_to_column","targetColumn":"waiting-for-me","condition":"`+legacyWaitingCondition+`"},
+	    {"name":"Mine","type":"move_to_column","targetColumn":"waiting-for-me","condition":"The reply asks me something"}]}},
+	  {"id":"waiting-for-me","name":"Waiting for me","autoSpawn":true},
+	  {"id":"parked","name":"Parked for me"}]}`, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	col, _, _ := board.Column("executing")
+	rows := col.Automations.OnTurnEnd
+	if rows[0].Name != waitingName || rows[0].Condition != waitingCondition {
+		t.Errorf("legacy row = %+v, want the current name and condition", rows[0])
+	}
+	if rows[1].Name != "Mine" || rows[1].Condition != "The reply asks me something" {
+		t.Errorf("custom row = %+v, want it unchanged", rows[1])
+	}
+	if c, _, _ := board.Column("waiting-for-me"); c.Name != waitingName {
+		t.Errorf("column name = %q, want %q", c.Name, waitingName)
+	}
+	if c, _, _ := board.Column("parked"); c.Name != "Parked for me" {
+		t.Errorf("custom column name = %q, want it unchanged", c.Name)
+	}
+	if c, ok := board.Find("waiting for me"); !ok || c.ID != "waiting-for-me" {
+		t.Errorf("Find(old name) = %+v, %v", c, ok)
 	}
 }
 

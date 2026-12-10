@@ -42,7 +42,7 @@ func TestWriteSettings(t *testing.T) {
 	}
 
 	const recorder = `'/bin/it'\''s drover' hook '/state/main/events.jsonl'`
-	for _, event := range []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "PermissionRequest", "Stop", "StopFailure"} {
+	for _, event := range []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Notification", "PermissionRequest", "Stop", "StopFailure"} {
 		var recorders int
 		for _, entry := range got.Hooks[event] {
 			for _, h := range entry.Hooks {

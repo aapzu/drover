@@ -210,8 +210,11 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 			} else {
 				e.alert(t, alertNeedsYou, "needs you: permission requested")
 			}
+		case "PostToolUseFailure":
+			s.Activity = store.ActivityThinking
 		case "Notification":
-			if ev.NotificationType == "permission_prompt" {
+			// One after Stop, such as the auto-mode setup proposal, blocks nothing.
+			if ev.NotificationType == "permission_prompt" && s.Activity == store.ActivityThinking {
 				s.Activity = store.ActivityPermission
 			}
 		case "StopFailure":

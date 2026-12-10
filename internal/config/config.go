@@ -237,6 +237,7 @@ func Load(root string) (board *Board, found bool, err error) {
 		return nil, found, fmt.Errorf("worktreesDir %q must not contain the repo root", board.WorktreesDir)
 	}
 	board.defaultModel()
+	board.upgradeWaitingForYou()
 	board.defaultWaitingForYou()
 	board.defaultTriage()
 	return board, found, nil
@@ -312,16 +313,45 @@ func (b *Board) defaultModel() {
 	}
 }
 
+const (
+	waitingName       = "Waiting for you"
+	legacyWaitingName = "Waiting for me"
+	waitingCondition  = "The reply ends by asking me for something and the agent waits for it before going on: a decision, my opinion, an answer, my approval, or a step only I can take. " +
+		"The ask may be a question or not. A report of finished work, of checks that passed, or of something still running such as CI or a deploy doesn't count, nor does an offer of optional extra work"
+	legacyWaitingCondition = "The reply ends by asking me for a decision or input, or by handing the work back for me to review or approve before anything continues"
+)
+
+// upgradeWaitingForYou renames the Waiting for me column and turn-end rows to
+// Waiting for you and gives those rows the current condition, leaving names and
+// conditions you changed alone.
+func (b *Board) upgradeWaitingForYou() {
+	for i := range b.Columns {
+		c := &b.Columns[i]
+		if strings.EqualFold(c.Name, legacyWaitingName) {
+			c.Name = waitingName
+		}
+		for j := range c.Automations.OnTurnEnd {
+			row := &c.Automations.OnTurnEnd[j]
+			if strings.EqualFold(row.Name, legacyWaitingName) {
+				row.Name = waitingName
+			}
+			if row.Condition == legacyWaitingCondition {
+				row.Condition = waitingCondition
+			}
+		}
+	}
+}
+
 // defaultWaitingForYou gives an Executing column with no onTurnEnd key the default
-// turn-end row, when a Waiting for me (or Waiting) column exists to move to. The
-// first of waiting-for-me, Waiting for me and waiting that resolves is the
+// turn-end row, when a Waiting for you (or Waiting) column exists to move to. The
+// first of waiting-for-me, Waiting for you and waiting that resolves is the
 // target. An explicit "onTurnEnd": [] keeps it off.
 func (b *Board) defaultWaitingForYou() {
 	_, i, ok := b.Column("executing")
 	if !ok || b.Columns[i].Automations.OnTurnEnd != nil {
 		return
 	}
-	for _, ref := range []string{"waiting-for-me", "Waiting for me", "waiting"} {
+	for _, ref := range []string{"waiting-for-me", waitingName, legacyWaitingName, "waiting"} {
 		if target, ok := b.Find(ref); ok {
 			b.Columns[i].Automations.OnTurnEnd = []Automation{waitingForYou(target.ID)}
 			return
@@ -356,8 +386,8 @@ func triageAfterReview(target string) Automation {
 // where it waits for you.
 func waitingForYou(target string) Automation {
 	return Automation{
-		Name: "Waiting for me", Type: "move_to_column", TargetColumn: target,
-		Condition: "The reply ends by asking me for a decision or input, or by handing the work back for me to review or approve before anything continues",
+		Name: waitingName, Type: "move_to_column", TargetColumn: target,
+		Condition: waitingCondition,
 	}
 }
 
@@ -545,6 +575,9 @@ func (b *Board) Find(ref string) (Column, bool) {
 			return c, true
 		}
 	}
+	if strings.EqualFold(ref, legacyWaitingName) {
+		return b.Find(waitingName)
+	}
 	return Column{}, false
 }
 
@@ -629,7 +662,7 @@ func Default() *Board {
 		Columns: []Column{
 			{ID: "planning", Name: "Planning", Color: "#8b5cf6", AutoSpawn: true, PermissionMode: "plan", PlanExitTarget: "Executing", NoWorktree: true},
 			{ID: "executing", Name: "Executing", Color: "#3b82f6", AutoSpawn: true, Automations: Automations{OnTurnEnd: []Automation{waitingForYou("waiting-for-me")}}},
-			{ID: "waiting-for-me", Name: "Waiting for me", Color: "#06b6d4", AutoSpawn: true},
+			{ID: "waiting-for-me", Name: waitingName, Color: "#06b6d4", AutoSpawn: true},
 			{ID: "in-review", Name: "In review", Color: "#f59e0b", AutoSpawn: true,
 				Automations: Automations{OnEnter: []Automation{{Name: "Review", Type: "send_message", Message: "/pr-review-toolkit:review-pr"}}}},
 			{ID: "done", Name: "Done", Role: "done", Color: "#10b981"},

@@ -179,14 +179,14 @@ tasks that were lost. A card keeps one conversation across every column.
 ```
 
 With no columns in either config, the board uses this default, with `prFlow`
-moving a card to Waiting for me when an agent is asked to open a PR, to In
+moving a card to Waiting for you when an agent is asked to open a PR, to In
 review once it is open, and to Done once it merges:
 
 | Column | Kind |
 | --- | --- |
 | Planning | Agent, in `plan` mode; approved plans go to Executing |
 | Executing | Agent |
-| Waiting for me | Agent |
+| Waiting for you | Agent |
 | In review | Agent; on entry it runs `/pr-review-toolkit:review-pr` |
 | Done | Done |
 | Review requested | Plain, in the review lane; [imported](#importing-prs-to-review) PRs awaiting your review land here |
@@ -198,7 +198,7 @@ review once it is open, and to Done once it merges:
 The last five are the [review lane](#the-review-lane) and come with a
 `reviewFlow` that moves the cards of PRs you review through them.
 
-When an Executing agent finishes a turn and its reply asks you for a decision or input, or hands the work back for you to review, the card moves to Waiting for me. Each turn end on Executing costs one short Haiku check. A custom board gets this row by default when its `executing` column has no `onTurnEnd` and the board has a column with id or name `waiting-for-me`, `Waiting for me` or `waiting`; set `"onTurnEnd": []` to turn it off.
+When an Executing agent finishes a turn and its reply asks you for something it waits on, such as a decision, your opinion, an approval or a step only you can take, the card moves to Waiting for you. A report of finished work or of something still running, such as CI, doesn't move it. Each turn end on Executing costs one short Haiku check. A custom board gets this row by default when its `executing` column has no `onTurnEnd` and the board has a column with id or name `waiting-for-me`, `Waiting for you` or `waiting`; set `"onTurnEnd": []` to turn it off.
 
 ## How it works
 
@@ -519,7 +519,7 @@ board uses:
 - **changesRequestedMode:** `propose` (the default) has the agent list each
   review issue with the fix it would make and ask you which to apply, without
   changing, pushing or replying. Turn-end automations such as moving to
-  Waiting for me run as usual, and the card stays where you leave it. `fix`
+  Waiting for you run as usual, and the card stays where you leave it. `fix`
   has it address the comments, push and reply on its own. `off` leaves the
   card and the agent alone; the review is only logged and notified. The
   Settings view (`o`) cycles the mode.

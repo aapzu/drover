@@ -73,7 +73,7 @@ const QuickPrompt = "You are running as a quick task in drover: a session with n
 	"Don't open a pull request and don't run `drover move`; the user decides what happens to your changes."
 
 var hookEvents = []string{
-	"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
+	"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure",
 	"Notification", "PermissionRequest", "Stop", "StopFailure",
 }
 
@@ -102,7 +102,7 @@ func WriteSettings(settingsPath, exe, eventsPath string) error {
 	hooks := map[string]any{}
 	for _, name := range hookEvents {
 		entry := map[string]any{"hooks": hook}
-		if name == "PreToolUse" || name == "PostToolUse" || name == "PermissionRequest" {
+		if name == "PreToolUse" || name == "PostToolUse" || name == "PostToolUseFailure" || name == "PermissionRequest" {
 			entry["matcher"] = "*"
 		}
 		entries := []any{entry}

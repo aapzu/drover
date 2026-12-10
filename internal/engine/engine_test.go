@@ -3220,8 +3220,8 @@ func TestTurnEndMoveStillShipsPR(t *testing.T) {
 	waitFor(t, e, "the PR to ship to In review", func(t *store.Task) bool {
 		return t.ColumnID == "review"
 	})
-	if !hasLog(e.Snapshot().Tasks[0], "moving to Waiting for me") {
-		t.Fatal("the card did not pass through Waiting for me")
+	if !hasLog(e.Snapshot().Tasks[0], "moving to Waiting for you") {
+		t.Fatal("the card did not pass through Waiting for you")
 	}
 }
 
