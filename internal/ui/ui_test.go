@@ -824,3 +824,41 @@ func TestAttachEndingBecauseThePaneVanishedFollowsTheBusyCard(t *testing.T) {
 		}
 	}
 }
+
+func TestOfferRestoreAsksOnceForTheLostAgents(t *testing.T) {
+	m := realModel(t, "a", "b", "c")
+	tasks := m.snap.Tasks
+	m.offerRestore([]engine.LostAgent{{ID: tasks[0].ID, MidTurn: true}, {ID: tasks[1].ID}, {ID: "gone"}})
+	want := "2 agents stopped while the board was closed (restart or crash). Restore them? 1 was mid-turn, so it gets a message telling it to continue its work. (y/N)"
+	if m.mode != modeConfirm || m.confirmText != want {
+		t.Fatalf("mode %v, text %q", m.mode, m.confirmText)
+	}
+	m, cmd := update(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n")})
+	if m.mode != modeBoard || cmd != nil {
+		t.Errorf("declining: mode %v, cmd %v", m.mode, cmd)
+	}
+}
+
+func TestAcceptingTheRestoreStartsEveryLostAgent(t *testing.T) {
+	m := realModel(t, "a", "b")
+	tasks := m.snap.Tasks
+	m.offerRestore([]engine.LostAgent{{ID: tasks[0].ID}, {ID: tasks[1].ID}})
+	m, cmd := update(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+	if cmd == nil {
+		t.Fatal("accepting started nothing")
+	}
+	for _, task := range tasks {
+		if m.busy[task.ID].label != "starting agent" {
+			t.Errorf("#%d busy = %+v", task.Number, m.busy[task.ID])
+		}
+	}
+}
+
+func TestOfferRestoreSkipsWhenNothingCanStart(t *testing.T) {
+	m := realModel(t, "a")
+	m.snap.Tasks[0].Archived = true
+	m.offerRestore([]engine.LostAgent{{ID: m.snap.Tasks[0].ID}, {ID: "gone"}})
+	if m.mode != modeBoard {
+		t.Errorf("mode %v, text %q", m.mode, m.confirmText)
+	}
+}

@@ -139,6 +139,12 @@ type Session struct {
 // HasBackground reports whether the session's background tasks are still running.
 func (s *Session) HasBackground() bool { return len(s.Background) > 0 }
 
+// MidTurn reports whether the agent is in a turn: working or asking for
+// permission.
+func (s *Session) MidTurn() bool {
+	return s.Activity == ActivityThinking || s.Activity == ActivityPermission
+}
+
 // MovedFrom reports whether the agent was launched somewhere other than dir.
 func (s *Session) MovedFrom(dir string) bool { return s.Cwd != "" && s.Cwd != dir }
 
