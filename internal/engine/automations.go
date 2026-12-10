@@ -141,7 +141,18 @@ func (e *Engine) takeTurnEndRow(owner *store.Task, sessKey string) string {
 	}
 	row := s.TurnEndRow
 	s.TurnEndRow = ""
+	e.touch()
 	return row
+}
+
+// truncateReply caps reply at about 4000 runes like truncatePrompt, but keeps
+// its end, where a question for you usually is.
+func truncateReply(reply string) string {
+	const head, tail = 1000, 3000
+	if runes := []rune(reply); len(runes) > head+tail {
+		return string(runes[:head]) + "\n…\n" + string(runes[len(runes)-tail:])
+	}
+	return reply
 }
 
 // truncatePrompt caps prompt at 4000 runes so the Haiku calls stay small.
@@ -252,6 +263,7 @@ func (e *Engine) flushPending(t *store.Task, key string) {
 	}
 	next := s.Pending[0]
 	s.Pending = s.Pending[1:]
+	e.touch()
 	e.mu.Unlock()
 	e.sendPending(t, key, next)
 }
@@ -382,13 +394,11 @@ func runShell(ctx context.Context, dir, script string, env []string, timeout, wa
 
 // summarize sets the card's one-line summary of a finished reply. A summary
 // that finishes after the session replied again is dropped.
-func (e *Engine) summarize(taskID, key, reply string) {
+func (e *Engine) summarize(taskID, key, reply string, turn int) {
 	if strings.TrimSpace(reply) == "" {
 		return
 	}
-	answer, err := claude.AskHaiku(e.stopping, e.Root,
-		"Summarize this coding agent's reply in at most 15 words: what it did, or what it needs from you. Reply with the summary only.\n\n<reply>\n"+truncatePrompt(reply)+"\n</reply>")
-	summary := claude.FirstLine(answer)
+	summary, asksYou, err := claude.Summarize(e.stopping, e.Root, truncateReply(reply))
 	if err == nil && summary == "" {
 		err = errors.New("empty answer")
 	}
@@ -404,7 +414,9 @@ func (e *Engine) summarize(taskID, key, reply string) {
 	}
 	e.with(func() {
 		if t := e.find(taskID); t != nil && t.Sessions[key] != nil && t.Sessions[key].LastReply == reply {
-			t.Sessions[key].Summary = summary
+			s := t.Sessions[key]
+			s.Summary = summary
+			s.AsksYou = asksYou && s.ReplyTurn == turn
 		}
 	})
 }

@@ -47,6 +47,9 @@ does the same from the shell, and `drover update --check` only reports.
 Local builds and `go install` of a commit never check; `go install ...@latest` does, and `U` replaces that binary too. Turn the check off with
 `disableUpdateCheck` or `DROVER_NO_UPDATE_CHECK=1`.
 
+To see what each release changed, press `ctrl+k` and pick "Changelog". It shows
+the notes built into your binary, so it lists releases up to the one you have.
+
 ## Use
 
 ```sh
@@ -115,7 +118,7 @@ Every column is one of three kinds:
 | --- | --- | --- | --- | --- |
 | **Agent** | `"autoSpawn": true` | started or resumed with the column's settings | every row runs | created on entry if missing, unless `noWorktree` |
 | **Plain** | neither | none; a running agent is suspended, unless `keepAgent` is set | `send_message` is skipped, `run_script` and `notify` run | kept |
-| **Done** | `"role": "done"` | suspended | none | kept until the card is archived |
+| **Done** | `"role": "done"` | suspended on entry; `r` resumes it in place | none | kept until the card is archived |
 
 - **Agent** columns do the work. Moving a card in starts its agent, and a
   card going to Done or to a plain column suspends it. Turn-end automations
@@ -126,7 +129,10 @@ Every column is one of three kinds:
   board that is Planning, where a card reads `○ not started` until you press
   `enter` or `r` on it, or move it to another agent column. A card whose agent
   was stopped reads `⏸ suspended` or `■ exited` instead, and resumes its
-  conversation when started. A card that hasn't started holds no slot toward
+  conversation when started. If agents were running when the board last
+  closed and are gone when it opens, as after a restart or crash, the board
+  offers to resume them all; one that died mid-turn is told to continue its
+  work. A card that hasn't started holds no slot toward
   `maxConcurrent`; starting it takes one, suspending the longest-idle agent
   if all are busy or queueing behind them.
 - **Plain** columns are for waiting, such as "In review" or "Verify in
@@ -255,8 +261,11 @@ When an Executing agent finishes a turn and its reply asks you for something it 
   (the configured `defaultBaseBranch`, else `main`, `master` or the branch
   checked out in the project root).
   Moving a card never removes it: Done suspends the agent and keeps the
-  worktree, and archiving the card removes it, asking first if there are
-  uncommitted changes. Branches are never deleted, except the unused one of a
+  worktree, and archiving the card suspends the agent again and removes it,
+  asking first if there are uncommitted changes. To reopen a finished card,
+  press `r` on it in Done (or run `drover resume`): its agent resumes there,
+  and the card is restored if it was archived. `archiveDoneAfter` skips a card
+  while its agent runs. Branches are never deleted, except the unused one of a
   new session left empty.
 - **Worktree setup.** With `"linkUntracked": true`, each new worktree gets
   symlinks to what git doesn't track in the main checkout, gitignored files
@@ -429,9 +438,6 @@ The column's automations, trimmed to the review and PR steps:
     { "name": "Ping", "type": "notify", "title": "{{title}}", "body": "PR #{{prNumber}} is in review" }
   ],
   "onTurnEnd": [
-    { "name": "Fix conflicts", "type": "send_message",
-      "message": "PR #{{prNumber}} has merge conflicts with its base branch. Fetch the base branch, merge it into this branch, resolve the conflicts, run go build ./... and go test ./..., then push (no force push).",
-      "conditionScript": "test -n \"$DROVER_PRNUMBER\" && test \"$(gh pr view \"$DROVER_PRNUMBER\" --json mergeable --jq .mergeable)\" = CONFLICTING" },
     { "name": "Apply fixes", "type": "send_message",
       "message": "Apply the fixes the review found, then run go test ./...",
       "condition": "The message lists at least one specific review finding that is still open. Answer NO if it says nothing is left to apply, or lists findings only as skipped, declined, deferred or already fixed" },
@@ -472,8 +478,9 @@ more in that column), so a pile of merged PRs doesn't fill Done.
   branch) and moves like one the agent opened. It is looked up once a minute and
   right after the card's turn ends, and a failed lookup shows a notice.
 - `gh pr view` refreshes every open PR's card once a minute. Cards
-  show `✓ approved`, `✗ changes`, `⇉ queued` (in the merge queue),
-  `⇢ auto-merge` (auto-merge is on), `merged` and `released`.
+  show `⚠ conflicts` (merge conflicts with the base branch), `✓ approved`,
+  `✗ changes`, `⇉ queued` (in the merge queue), `⇢ auto-merge` (auto-merge is
+  on), `merged` and `released`.
 - Cards whose PRs are stacked (each targets the branch of the one below) sit
   together in a column with the tip on top, joined by a rail: solid green while
   every PR up to that card is approved or queued, dotted otherwise. When the PR
@@ -515,7 +522,10 @@ board uses:
 - **changesRequested:** a new review requesting changes moves a card from
   `opened` here and sends the agent a message about the review. In `fix` mode,
   once the agent has pushed a new head and is idle, the card goes back to
-  `opened`.
+  `opened`. In `fix` mode, a PR in `opened` with merge conflicts does the
+  same, with a message asking the agent to merge the base branch and resolve
+  them, once per head commit; in the other modes conflicts are only logged and
+  notified.
 - **changesRequestedMode:** `propose` (the default) has the agent list each
   review issue with the fix it would make and ask you which to apply, without
   changing, pushing or replying. Turn-end automations such as moving to
@@ -763,9 +773,13 @@ drover add "Review PR 123" --review
 drover move 4 "In review"
 drover edit 4 --title "Fix signup" --prompt "…"
 drover rm 4
+drover suspend 4
+drover resume 4
 drover ask "which cards are waiting on review?"
 ```
 
+- Put `--profile <name>` first (`drover --profile review list`) to reach a
+  [profile's](#profiles) board.
 - Cards are addressed by the number `list` shows (`4`; quote it as `'#4'` if you
   write the `#`). Columns are ids or names. A prompt of `-` is read from stdin.
 - Without `--force`, `rm` fails when the card's worktree has uncommitted
@@ -784,15 +798,20 @@ drover ask "which cards are waiting on review?"
 - With no board open, the change is queued and applied the next time one opens.
   Errors then show up on the board, not in your shell. `list` reads the saved
   state, so it shows applied changes only.
-- `list`, `add`, `move`, `edit`, `rm` and `ask` are commands, so a directory
-  with one of those names needs `./`.
-- `list` shows each card's Claude session id before its issue and PR. It is
-  blank until the agent has recorded a conversation, because `claude --resume`
-  can't open the id before then.
+- `suspend` stops a card's agent and keeps its conversation, like `S`; it fails
+  when no agent is running. `resume` starts or resumes the agent of the card's
+  column in place, like `enter`, without moving the card. When every agent
+  slot is taken it says the agent is queued.
+- `list`, `add`, `move`, `edit`, `rm`, `suspend`, `resume` and `ask` are
+  commands, so a directory with one of those names needs `./`.
+- `list` shows each card's agent state after its column, and its Claude session
+  id before its issue and PR. The session id is blank until the agent has
+  recorded a conversation, because `claude --resume` can't open the id before
+  then.
 - `list --json` also gives each card's `branch`, `worktree`, `agent` state
-  (`not started`, `working`, `idle`, `needs you`, `starting`, `queued`,
-  `suspended`, `exited`) and Claude `session` id, left out when empty. Cards
-  that share one agent report the same four.
+  (`not started`, `working`, `idle`, `needs you`, `waiting for you`,
+  `starting`, `queued`, `suspended`, `exited`) and Claude `session` id, left
+  out when empty. Cards that share one agent report the same four.
 - `list --json` gives a card's pull request as `pr`: its `url`, `number`,
   `state` (`open`, `merged`, `closed`, or `unknown` until gh has answered),
   `reviewDecision` (`approved` or `changes requested`), `inMergeQueue`,
@@ -909,6 +928,20 @@ default. A key a file leaves out keeps the value from below; `columns`,
 them. The project directory is keyed by the repo's absolute path, so moving
 the repo leaves its project config behind, as it does its tasks.
 
+### Profiles
+
+To run a second board on the same repo, start it with a profile:
+`drover --profile review` (or set `DROVER_PROFILE=review`). A profile has its
+own cards, settings and layout in `<repo>-<hash>+<profile>/` next to the main
+board's state directory. The first time it opens, it copies the main board's
+`config.json` and `ui.json`; after that the two boards are configured
+separately. Its worktrees are named `drover-<profile>-<N>`, so they never
+clash with the main board's `drover-<N>`. Agents, card shells and the
+assistant inherit the profile, so `drover move` and `drover list` run inside
+them reach the board they belong to; elsewhere, put `--profile <name>` before
+the command. Each board counts `maxConcurrent` on its own, and the same PR or
+issue can be imported on both.
+
 Older versions read `drover.json` and `drover.local.json` from the repo root.
 The first time a repo with either opens and has no project config, drover
 copies them into it: `drover.json` as is, then `drover.local.json` on top.
@@ -923,6 +956,10 @@ The repo files are never read again or deleted; remove them yourself.
   running after you quit; the session the panel opened does not, once that
   board quits or its terminal closes. Automations only run while the board is
   open. Events that arrive while it's closed are processed when you reopen it.
+- `DROVER_PPROF=/tmp/drover.pprof drover` writes a CPU profile until you quit;
+  read it with `go tool pprof -top $(which drover) /tmp/drover.pprof`.
+  `DROVER_MEMPROFILE=/tmp/drover.mprof` writes the allocations made until you
+  quit; read it with `go tool pprof -sample_index=alloc_space -top …`.
 - Only Claude Code is supported. Issues import from Linear or GitHub, as `issueTracker` says.
 
 ## Releases

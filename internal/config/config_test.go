@@ -170,18 +170,22 @@ func TestChangesRequestedMode(t *testing.T) {
 		flow    PRFlow
 		propose bool
 		want    string
+		fixes   bool
 	}{
-		{"unset proposes", PRFlow{}, true, proposal},
-		{"propose", PRFlow{ChangesRequestedMode: "propose"}, true, proposal},
-		{"fix", PRFlow{ChangesRequestedMode: "fix"}, false, fix},
-		{"off", PRFlow{ChangesRequestedMode: "off"}, false, fix},
-		{"own message with off mode", PRFlow{ChangesRequestedMessage: custom, ChangesRequestedMode: "off"}, false, custom},
-		{"own message with unset mode keeps fixing", PRFlow{ChangesRequestedMessage: custom}, false, custom},
-		{"own message with propose mode", PRFlow{ChangesRequestedMessage: custom, ChangesRequestedMode: "propose"}, true, custom},
+		{"unset proposes", PRFlow{}, true, proposal, false},
+		{"propose", PRFlow{ChangesRequestedMode: "propose"}, true, proposal, false},
+		{"fix", PRFlow{ChangesRequestedMode: "fix"}, false, fix, true},
+		{"off", PRFlow{ChangesRequestedMode: "off"}, false, fix, false},
+		{"own message with off mode", PRFlow{ChangesRequestedMessage: custom, ChangesRequestedMode: "off"}, false, custom, false},
+		{"own message with unset mode keeps fixing", PRFlow{ChangesRequestedMessage: custom}, false, custom, true},
+		{"own message with propose mode", PRFlow{ChangesRequestedMessage: custom, ChangesRequestedMode: "propose"}, true, custom, false},
 	}
 	for _, c := range cases {
 		if got := c.flow.Proposes(); got != c.propose {
 			t.Errorf("%s: Proposes() = %v", c.name, got)
+		}
+		if got := c.flow.FixesConflicts(); got != c.fixes {
+			t.Errorf("%s: FixesConflicts() = %v", c.name, got)
 		}
 		if got := c.flow.ChangesMessage(); got != c.want {
 			t.Errorf("%s: ChangesMessage() = %q, want %q", c.name, got, c.want)
@@ -197,7 +201,7 @@ func TestChangesRequestedMode(t *testing.T) {
 	if !(&PRFlow{ChangesRequestedMode: "off"}).Off() {
 		t.Error("Off() is false in off mode")
 	}
-	if !nilFlow.Proposes() || nilFlow.ChangesMessage() != proposal {
+	if !nilFlow.Proposes() || nilFlow.ChangesMessage() != proposal || nilFlow.FixesConflicts() {
 		t.Error("a missing prFlow does not propose")
 	}
 	dir := testRoot(t)

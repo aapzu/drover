@@ -4,18 +4,12 @@ import (
 	"bytes"
 	"io"
 	"os"
-	"time"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
 )
 
-const (
-	maxHeldMouseTail = 32
-	// heldMouseTailTTL is how long a held tail waits for its rest; a terminal
-	// finishes a report within milliseconds, so an older one is stale.
-	heldMouseTailTTL = 100 * time.Millisecond
-)
+const maxHeldMouseTail = 32
 
 // Bubble Tea only enters raw mode and cancels reads for a term.File.
 var _ term.File = (*mouseSafeInput)(nil)
@@ -28,27 +22,28 @@ func NewMouseSafeInput(f *os.File) io.Reader {
 
 type mouseSafeInput struct {
 	*os.File
-	held   []byte
-	heldAt time.Time
+	held []byte
 }
 
+// Read drops a held tail that the next bytes cannot finish.
 func (m *mouseSafeInput) Read(p []byte) (int, error) {
-	if time.Since(m.heldAt) > heldMouseTailTTL {
-		m.held = m.held[:0]
-	}
+	whole := len(m.held) > 0 && m.held[0] == ansi.ESC
 	n := copy(p, m.held)
 	m.held = m.held[:copy(m.held, m.held[n:])]
 	if len(m.held) > 0 || n == len(p) {
 		return n, nil
 	}
 	rn, err := m.File.Read(p[n:])
-	n += rn
+	if whole && !continuesMouseReport(p[n:n+rn]) {
+		n = copy(p, p[n:n+rn])
+	} else {
+		n += rn
+	}
 	if err != nil {
 		return n, err
 	}
 	cut := incompleteMouseTail(p[:n])
 	m.held = append(m.held, p[cut:n]...)
-	m.heldAt = time.Now()
 	return cut, nil
 }
 
@@ -64,9 +59,27 @@ func incompleteMouseTail(b []byte) int {
 		return len(b)
 	}
 	for _, c := range rest[2:] {
-		if (c < '0' || c > '9') && c != ';' {
+		if !isMouseParam(c) {
 			return len(b)
 		}
 	}
 	return i
+}
+
+// continuesMouseReport reports whether b can be the rest of a held report:
+// parameters, then the final byte or the end of b.
+func continuesMouseReport(b []byte) bool {
+	for _, c := range b[:min(len(b), maxHeldMouseTail+1)] {
+		if c == 'M' || c == 'm' {
+			return true
+		}
+		if !isMouseParam(c) {
+			return false
+		}
+	}
+	return len(b) <= maxHeldMouseTail
+}
+
+func isMouseParam(c byte) bool {
+	return c >= '0' && c <= '9' || c == ';'
 }

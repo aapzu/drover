@@ -58,6 +58,31 @@ func TestCtrlClickTogglesCardsAcrossColumns(t *testing.T) {
 	wantMarked(t, m, "c1-t1")
 }
 
+func TestCtrlClickAddsToTheClickedCard(t *testing.T) {
+	m := tallMouseModel(t)
+	m = click(m, colX0, cardY(m, 1))
+	m = clickCard(m, colX1, cardY(m, 0), true, false)
+	wantMarked(t, m, "c0-t1", "c1-t0")
+
+	m = clickCard(m, colX1, cardY(m, 2), true, false)
+	wantMarked(t, m, "c0-t1", "c1-t0", "c1-t2")
+}
+
+func TestCtrlClickOnTheCursorsCardMarksOnlyIt(t *testing.T) {
+	m := tallMouseModel(t)
+	m = click(m, colX0, cardY(m, 1))
+	m = clickCard(m, colX0, cardY(m, 1), true, false)
+	wantMarked(t, m, "c0-t1")
+}
+
+func TestCtrlClickDoesNotBringBackACardItUnmarked(t *testing.T) {
+	m := tallMouseModel(t)
+	m = clickCard(m, colX0, cardY(m, 1), true, false)
+	m = clickCard(m, colX0, cardY(m, 1), true, false)
+	m = clickCard(m, colX1, cardY(m, 0), true, false)
+	wantMarked(t, m, "c1-t0")
+}
+
 func TestShiftClickMarksTheCardsBetween(t *testing.T) {
 	m := tallMouseModel(t)
 	m = click(m, colX0, cardY(m, 0))

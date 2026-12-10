@@ -312,6 +312,48 @@ func TestTruncatePrompt(t *testing.T) {
 	}
 }
 
+func TestTruncateReplyKeepsTheEnd(t *testing.T) {
+	short := strings.Repeat("é", 4000)
+	if got := truncateReply(short); got != short {
+		t.Errorf("a reply at the cap was cut to %d runes", len([]rune(got)))
+	}
+	long := strings.Repeat("a", 1000) + strings.Repeat("b", 2000) + strings.Repeat("c", 2999) + "?"
+	want := strings.Repeat("a", 1000) + "\n…\n" + strings.Repeat("c", 2999) + "?"
+	if got := truncateReply(long); got != want {
+		t.Errorf("truncateReply kept %d runes ending %q", len([]rune(got)), got[len(got)-5:])
+	}
+}
+
+func TestSummarizeSetsWaitingForYou(t *testing.T) {
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "claude"), []byte(fakeClaude), 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for name, tc := range map[string]struct {
+		reply     string
+		meanwhile func(*store.Session)
+		summary   string
+		asksYou   bool
+	}{
+		"a question":             {reply: "ASKS_ME: which branch?", summary: "Asks which branch", asksYou: true},
+		"no question":            {reply: "All done.", summary: "Did the work"},
+		"you answered meanwhile": {reply: "ASKS_ME: which branch?", meanwhile: (*store.Session).ClearAsksYou, summary: "Asks which branch"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := &store.Session{Activity: store.ActivityIdle, LastReply: tc.reply}
+			e := &Engine{stopping: context.Background(), Root: t.TempDir()}
+			e.state = &store.State{Tasks: []*store.Task{{ID: "t1", Sessions: map[string]*store.Session{store.MainSession: s}}}}
+			turn := s.ReplyTurn
+			if tc.meanwhile != nil {
+				tc.meanwhile(s)
+			}
+			e.summarize("t1", store.MainSession, tc.reply, turn)
+			if s.Summary != tc.summary || s.AsksYou != tc.asksYou {
+				t.Errorf("summary %q, asks you %v; want %q, %v", s.Summary, s.AsksYou, tc.summary, tc.asksYou)
+			}
+		})
+	}
+}
+
 func TestMoveTarget(t *testing.T) {
 	board := &config.Board{Columns: []config.Column{{ID: "a", Name: "Alpha"}, {ID: "b", Name: "Beta"}, {ID: "c", Name: "Gamma"}}}
 	for name, tc := range map[string]struct {

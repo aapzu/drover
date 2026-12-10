@@ -580,9 +580,9 @@ func TestEveryPaletteCommandDoesSomethingOnTheBoard(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			m := paletteSetup(t, c.key)
 			before := state(m)
-			next, cmd := m.updateBoard(keyPress(c.key))
+			next, cmd := m.runPaletteCommand(c)
 			if after := state(next.(Model)); after == before && cmd == nil {
-				t.Errorf("pressing %q on the board did nothing", c.key)
+				t.Errorf("running %q on the board did nothing", c.name)
 			}
 		})
 	}

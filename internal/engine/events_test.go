@@ -150,10 +150,10 @@ func TestConsumeEventsTracksTheAgentsActivity(t *testing.T) {
 			activity: store.ActivityIdle,
 		},
 		"clear starts a new conversation": {
-			session: &store.Session{Activity: store.ActivityThinking, TurnInVisit: true, TurnEndRow: "Row"}, line: `{"hook_event_name":"SessionStart","source":"clear"}`,
+			session: &store.Session{Activity: store.ActivityThinking, TurnInVisit: true, TurnEndRow: "Row", AsksYou: true}, line: `{"hook_event_name":"SessionStart","source":"clear"}`,
 			activity: store.ActivityIdle,
 			check: func(t *testing.T, _ *store.Task, s *store.Session) {
-				if s.TurnInVisit || s.TurnEndRow != "" {
+				if s.TurnInVisit || s.TurnEndRow != "" || s.AsksYou || s.ReplyTurn != 1 {
 					t.Errorf("clear kept the old turn: %+v", s)
 				}
 			},
@@ -238,11 +238,20 @@ func TestConsumeEventsTracksTheAgentsActivity(t *testing.T) {
 			session: &store.Session{Activity: store.ActivityThinking}, line: `{"hook_event_name":"Notification","notification_type":"idle_prompt"}`, activity: store.ActivityThinking,
 		},
 		"the turn ends": {
-			session: &store.Session{Activity: store.ActivityThinking, Summary: "old"}, line: `{"hook_event_name":"Stop","last_assistant_message":"All done."}`,
+			session: &store.Session{Activity: store.ActivityThinking, Summary: "old", AsksYou: true}, line: `{"hook_event_name":"Stop","last_assistant_message":"All done."}`,
 			activity: store.ActivityIdle,
 			check: func(t *testing.T, _ *store.Task, s *store.Session) {
-				if !s.Started || s.LastReply != "All done." || s.Summary != "" {
+				if !s.Started || s.LastReply != "All done." || s.Summary != "" || s.AsksYou {
 					t.Errorf("after the stop: %+v", s)
+				}
+			},
+		},
+		"your answer clears waiting for you": {
+			session: &store.Session{Activity: store.ActivityIdle, AsksYou: true}, line: `{"hook_event_name":"UserPromptSubmit","prompt":"go"}`,
+			activity: store.ActivityThinking,
+			check: func(t *testing.T, _ *store.Task, s *store.Session) {
+				if s.AsksYou {
+					t.Error("still waiting for you after your answer")
 				}
 			},
 		},
@@ -256,10 +265,10 @@ func TestConsumeEventsTracksTheAgentsActivity(t *testing.T) {
 			},
 		},
 		"a failed turn goes idle and holds the queue": {
-			session: &store.Session{Activity: store.ActivityThinking, TurnInVisit: true, TurnEndRow: "Row", Pending: []store.Pending{{Text: "next"}}},
+			session: &store.Session{Activity: store.ActivityThinking, TurnInVisit: true, TurnEndRow: "Row", AsksYou: true, Pending: []store.Pending{{Text: "next"}}},
 			line:    `{"hook_event_name":"StopFailure","error":"rate_limit"}`, activity: store.ActivityIdle,
 			check: func(t *testing.T, task *store.Task, s *store.Session) {
-				if !s.Started || s.TurnInVisit || s.TurnEndRow != "" || len(s.Pending) != 1 || !hasLog(task, "Turn failed: rate_limit; 1 queued message(s) held") {
+				if !s.Started || s.TurnInVisit || s.TurnEndRow != "" || s.AsksYou || s.ReplyTurn != 1 || len(s.Pending) != 1 || !hasLog(task, "Turn failed: rate_limit; 1 queued message(s) held") {
 					t.Errorf("after the failure: %+v, log %v", s, task.Log)
 				}
 			},
@@ -492,6 +501,33 @@ func TestReconcileMarksVanishedAgentsExitedSoTheyCanResume(t *testing.T) {
 	e.reconcile()
 	if running.Status != store.StatusExited || running.Activity != store.ActivityIdle || suspended.Status != store.StatusSuspended {
 		t.Errorf("running %s/%s, suspended %s", running.Status, running.Activity, suspended.Status)
+	}
+}
+
+func TestReconcileListsLostAgentsOnceAndWhichWereMidTurn(t *testing.T) {
+	e := bareEngine(t)
+	working := &store.Session{Status: store.StatusRunning, Activity: store.ActivityThinking, Started: true, Tmux: "repo-1-gone"}
+	idle := &store.Session{Status: store.StatusRunning, Activity: store.ActivityIdle, Started: true, Tmux: "repo-2-gone"}
+	exited := &store.Session{Status: store.StatusExited, Tmux: "repo-3-gone"}
+	asking := &store.Session{Status: store.StatusRunning, Activity: store.ActivityPermission, Started: true, Tmux: "repo-4-gone"}
+	unstarted := &store.Session{Status: store.StatusRunning, Activity: store.ActivityThinking, Tmux: "repo-5-gone"}
+	owner := &store.Task{ID: "a", ActiveCard: "a2", Sessions: map[string]*store.Session{store.MainSession: working}}
+	e.state.Tasks = []*store.Task{
+		owner,
+		{ID: "a2", GroupID: "a"},
+		{ID: "b", Sessions: map[string]*store.Session{store.MainSession: idle}},
+		{ID: "c", Sessions: map[string]*store.Session{store.MainSession: exited}},
+		{ID: "d", Sessions: map[string]*store.Session{store.MainSession: asking}},
+		{ID: "e", Sessions: map[string]*store.Session{store.MainSession: unstarted}},
+	}
+	e.reconcile()
+
+	want := []LostAgent{{ID: "a2", MidTurn: true}, {ID: "b"}, {ID: "d", MidTurn: true}, {ID: "e"}}
+	if got := e.Lost(); !slices.Equal(got, want) {
+		t.Errorf("Lost() = %v, want %v", got, want)
+	}
+	if got := e.Lost(); len(got) != 0 {
+		t.Errorf("second Lost() = %v, want none", got)
 	}
 }
 

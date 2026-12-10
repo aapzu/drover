@@ -555,6 +555,34 @@ func TestEvalConditionFailure(t *testing.T) {
 	}
 }
 
+func TestSummarize(t *testing.T) {
+	cases := []struct {
+		answer, summary string
+		asksYou         bool
+	}{
+		{"YES\nAsks which branch to merge", "Asks which branch to merge", true},
+		{"yes.\n\n  Needs approval to push\n", "Needs approval to push", true},
+		{"**NO**\nOpened PR #12", "Opened PR #12", false},
+		{"Fixed the flaky test", "Fixed the flaky test", false},
+		{"NO", "", false},
+		{"Line 1: YES\nLine 2: Asks which branch", "Asks which branch", true},
+		{"YES - asks which branch to merge", "asks which branch to merge", true},
+		{"Nothing to change\nmore", "Nothing to change", false},
+		{"No-op refactor\nmore", "No-op refactor", false},
+	}
+	for _, c := range cases {
+		argsFile := fakeClaude(t, c.answer, 0)
+		summary, asksYou, err := Summarize(context.Background(), t.TempDir(), "done")
+		if err != nil || summary != c.summary || asksYou != c.asksYou {
+			t.Errorf("answer %q: got %q, %v, err %v, want %q, %v", c.answer, summary, asksYou, err, c.summary, c.asksYou)
+		}
+		recorded, _ := os.ReadFile(argsFile)
+		if !strings.Contains(string(recorded), "<reply>\ndone\n</reply>") {
+			t.Errorf("prompt is missing the reply:\n%s", recorded)
+		}
+	}
+}
+
 func TestRecordHookIgnoresWhatIsNotJSON(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "events.jsonl")
 	for _, payload := range []string{"", "   ", "not json", `{"hook_event_name":"Stop"`} {

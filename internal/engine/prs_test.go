@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/gh"
@@ -73,6 +74,61 @@ func TestPRStepMovesMergedAndClosedCards(t *testing.T) {
 			}
 			if tc.wantLog != "" && !hasLog(card, tc.wantLog) {
 				t.Errorf("log = %v, want %q", card.Log, tc.wantLog)
+			}
+		})
+	}
+}
+
+func TestPRStepSendsConflictsToTheAgentOncePerHead(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mode, column, prevMergeable, conflictsHead string
+		review                                     bool
+		wantTo                                     string
+		wantLog                                    bool
+	}{
+		"new conflicts in fix mode":                     {mode: "fix", column: "review", prevMergeable: "MERGEABLE", wantTo: "exec", wantLog: true},
+		"conflicts already there when the card ships":   {mode: "fix", column: "review", prevMergeable: "CONFLICTING", wantTo: "exec"},
+		"conflicts already sent on this head":           {mode: "fix", column: "review", prevMergeable: "CONFLICTING", conflictsHead: "aaa"},
+		"conflicts on a new head after a fix push":      {mode: "fix", column: "review", prevMergeable: "CONFLICTING", conflictsHead: "old", wantTo: "exec"},
+		"conflicts while the card is being fixed":       {mode: "fix", column: "exec", prevMergeable: "MERGEABLE", wantLog: true},
+		"conflicts in propose mode":                     {mode: "propose", column: "review", prevMergeable: "MERGEABLE", wantLog: true},
+		"conflicts in off mode":                         {mode: "off", column: "review", prevMergeable: "MERGEABLE", wantLog: true},
+		"a changes-requested review wins the same poll": {mode: "fix", column: "review", prevMergeable: "MERGEABLE", review: true, wantTo: "exec", wantLog: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := boardEngine(t, prFlowBoard)
+			e.board.PRFlow.ChangesRequested, e.board.PRFlow.ChangesRequestedMode = "exec", tc.mode
+			card := prCard(e)
+			card.ColumnID = tc.column
+			card.PR.Mergeable, card.PR.ConflictsHead = tc.prevMergeable, tc.conflictsHead
+			info := gh.PR{State: "OPEN", Mergeable: "CONFLICTING", HeadSHA: "aaa"}
+			if tc.review {
+				info.LatestReviews = []gh.Review{{State: "CHANGES_REQUESTED", SubmittedAt: time.Now()}}
+			}
+
+			var step prMove
+			e.with(func() { step = e.prStep(card, card, "OPEN", info) })
+
+			if step.to.ID != tc.wantTo {
+				t.Errorf("move to %q, want %q", step.to.ID, tc.wantTo)
+			}
+			if hasLog(card, "has merge conflicts") != tc.wantLog {
+				t.Errorf("conflicts logged %v, want %v: %v", !tc.wantLog, tc.wantLog, card.Log)
+			}
+			if card.PR.Mergeable != "CONFLICTING" {
+				t.Errorf("mergeable = %q", card.PR.Mergeable)
+			}
+			if tc.review {
+				return
+			}
+			if conflicts := step.message == config.ConflictsMessage; conflicts != (tc.wantTo != "") {
+				t.Errorf("conflicts message sent %v, move to %q", conflicts, tc.wantTo)
+			}
+			// The next poll on the same head asks for nothing more.
+			var again prMove
+			e.with(func() { again = e.prStep(card, card, "OPEN", info) })
+			if again.to.ID != "" {
+				t.Errorf("the same conflicts moved the card to %q again", again.to.ID)
 			}
 		})
 	}

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -21,7 +22,11 @@ import (
 
 const fakeClaude = `#!/bin/sh
 if [ "$1" = "-p" ]; then
-  case "$*" in *ALWAYS*) echo YES;; *ASKS_ME*) echo YES;; *"Write a title"*) printf '%s\n' "$FAKE_TITLE";; *) echo NO;; esac
+  case "$*" in
+    *"Answer on two lines"*ASKS_ME*) printf 'YES\nAsks which branch\n';;
+    *"Answer on two lines"*) printf 'NO\nDid the work\n';;
+    *ALWAYS*) echo YES;; *ASKS_ME*) echo YES;; *"Write a title"*) printf '%s\n' "$FAKE_TITLE";; *) echo NO;;
+  esac
   exit 0
 fi
 settings=""; sid=""; prompt=""
@@ -126,7 +131,7 @@ func desktopNotified(prefix string) []string {
 // isolateTmux points tmux at a socket of this test run, so no test touches
 // your own sessions, and records desktop notifications instead of sending them.
 // The record starts empty for each test.
-func isolateTmux(t *testing.T) {
+func isolateTmux(t testing.TB) {
 	t.Helper()
 	testSetup.Do(func() {
 		tmux.Socket = fmt.Sprintf("kt-test-%d", os.Getpid())
@@ -521,6 +526,52 @@ func TestSendRefusedWhileStopPending(t *testing.T) {
 	}
 }
 
+func TestSendResumesASuspendedAgent(t *testing.T) {
+	root, _ := setupProject(t)
+	writeBoard(root, []byte(`{"columns":[
+	  {"id":"backlog","name":"Backlog"},
+	  {"id":"exec","name":"Executing","autoSpawn":true},
+	  {"id":"done","name":"Done","role":"done"}]}`))
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runEngine(t, e)
+
+	task := e.CreateTask("Wake me", "")
+	if err := e.Move(task.ID, "exec", MoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, "first turn to end", func(t *store.Task) bool {
+		s := t.Sessions[store.MainSession]
+		return s != nil && s.Activity == store.ActivityIdle && s.Started
+	})
+	e.Suspend(task.ID)
+	if s := e.Snapshot().Tasks[0].Sessions[store.MainSession]; s.Status != store.StatusSuspended {
+		t.Fatalf("status = %s, want suspended", s.Status)
+	}
+	if err := e.Send(task.ID, "after the nap"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, "the resumed agent to get the message", func(t *store.Task) bool {
+		s := t.Sessions[store.MainSession]
+		return s.Activity == store.ActivityIdle && strings.Contains(readFile(os.Getenv("FAKE_LOG")), "typed:after the nap")
+	})
+	if n := strings.Count(readFile(os.Getenv("FAKE_LOG")), "typed:after the nap"); n != 1 {
+		t.Errorf("the message was typed %d times", n)
+	}
+
+	if err := e.Move(task.ID, "done", MoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Send(task.ID, "from done"); err == nil || !strings.Contains(err.Error(), "resume its agent first") {
+		t.Errorf("Send in Done = %v, want the resume-first error", err)
+	}
+	if s := e.Snapshot().Tasks[0].Sessions[store.MainSession]; s.Status != store.StatusSuspended {
+		t.Errorf("status = %s, want it to stay suspended", s.Status)
+	}
+}
+
 func TestMoveToPlanInterruptsTheTurn(t *testing.T) {
 	root, log := setupProject(t)
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
@@ -735,6 +786,41 @@ func TestInheritedAgentSwitchesInPlaceAndBack(t *testing.T) {
 	})
 	if l := strings.Split(readFile(log), "---")[1]; !strings.Contains(l, "--resume") || !strings.Contains(l, "--permission-mode\ndefault") {
 		t.Errorf("restart should resume out of plan mode:\n%s", l)
+	}
+}
+
+func TestResumingACutOffTurnTellsTheAgentToContinue(t *testing.T) {
+	root, log := setupProject(t)
+	writeBoard(root, []byte(`{"columns":[
+	  {"id":"backlog","name":"Backlog"},
+	  {"id":"exec","name":"Executing","autoSpawn":true},
+	  {"id":"done","name":"Done","role":"done"}]}`))
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runEngine(t, e)
+
+	task := e.CreateTask("Cut off", "")
+	if err := e.Move(task.ID, "exec", MoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, "first turn to end", func(t *store.Task) bool {
+		s := t.Sessions[store.MainSession]
+		return s != nil && s.Activity == store.ActivityIdle && s.Started
+	})
+	e.Suspend(task.ID)
+	if err := e.Restore(task.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	waitForAll(t, e, "the agent to resume", func([]*store.Task) bool {
+		return strings.Count(readFile(log), "---") >= 2
+	})
+	waitForAll(t, e, "the continue message to be typed", func([]*store.Task) bool {
+		return strings.Contains(readFile(log), "typed:"+claude.ContinuePrompt)
+	})
+	if l := strings.Split(readFile(log), "---")[1]; !strings.Contains(l, "--resume") {
+		t.Errorf("restore should resume the conversation:\n%s", l)
 	}
 }
 
@@ -1613,26 +1699,29 @@ func TestPRCardFollowsReviewMergeAndRelease(t *testing.T) {
 	})
 }
 
-func TestChangesRequestedProposesWithoutFixing(t *testing.T) {
+// prFlowRig ships a card's PR to In review on a board in the given
+// changesRequestedMode, and returns the engine, the agent's log and a setter
+// for the PR's head, mergeable state and reviews.
+func prFlowRig(t *testing.T, mode string) (*Engine, string, func(head, mergeable, reviews string)) {
 	root, log := setupProject(t)
-	writeBoard(root, []byte(`{
+	writeBoard(root, []byte(fmt.Sprintf(`{
   "columns": [
     {"id":"backlog","name":"Backlog"},
     {"id":"exec","name":"Executing","autoSpawn":true},
     {"id":"review","name":"In review"},
     {"id":"done","name":"Done","role":"done"}
   ],
-  "prFlow": {"opened": "review", "changesRequested": "exec"}
-}`))
+  "prFlow": {"opened": "review", "changesRequested": "exec", "changesRequestedMode": %q}
+}`, mode)))
 	bin := strings.SplitN(os.Getenv("PATH"), string(os.PathListSeparator), 2)[0]
 	os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\ncat \"$FAKE_GH\"\n"), 0o755)
 	ghFile := filepath.Join(filepath.Dir(root), "gh.json")
 	t.Setenv("FAKE_GH", ghFile)
-	pr := func(head, reviews string) {
+	pr := func(head, mergeable, reviews string) {
 		os.WriteFile(ghFile, []byte(fmt.Sprintf(`{"title":"PR one","headRefName":"one","state":"OPEN","headRefOid":%q,
-		  "reviewDecision":"","latestReviews":[%s],"mergeCommit":null}`, head, reviews)), 0o644)
+		  "mergeable":%q,"reviewDecision":"","latestReviews":[%s],"mergeCommit":null}`, head, mergeable, reviews)), 0o644)
 	}
-	pr("aaa", "")
+	pr("aaa", "MERGEABLE", "")
 	e, err := New(root)
 	if err != nil {
 		t.Fatal(err)
@@ -1644,10 +1733,16 @@ func TestChangesRequestedProposesWithoutFixing(t *testing.T) {
 	if err := e.Move(task.ID, "exec", MoveOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, e, "the PR to ship to In review", func(t *store.Task) bool { return t.ColumnID == "review" })
+	waitFor(t, e, "the PR to ship to In review", func(t *store.Task) bool {
+		return t.ColumnID == "review" && t.PR.Mergeable == "MERGEABLE"
+	})
+	return e, log, pr
+}
 
+func TestChangesRequestedProposesWithoutFixing(t *testing.T) {
+	e, log, pr := prFlowRig(t, "")
 	review := `{"state":"CHANGES_REQUESTED","submittedAt":"2026-10-19T10:00:00Z"}`
-	pr("aaa", review)
+	pr("aaa", "MERGEABLE", review)
 	waitFor(t, e, "the card to go back to Executing", func(t *store.Task) bool { return t.ColumnID == "exec" })
 	waitFor(t, e, "the proposal message", func(*store.Task) bool {
 		data, _ := os.ReadFile(log)
@@ -1656,7 +1751,7 @@ func TestChangesRequestedProposesWithoutFixing(t *testing.T) {
 	if !hasLog(e.Snapshot().Tasks[0], "propose fixes") {
 		t.Error("the card's log doesn't say the agent was asked to propose")
 	}
-	pr("bbb", review)
+	pr("bbb", "MERGEABLE", review)
 	pollRounds(t, e, 1)
 	if c := e.Snapshot().Tasks[0]; c.ColumnID != "exec" {
 		t.Errorf("card went to %s after a push the proposal didn't ask for", c.ColumnID)
@@ -1664,39 +1759,8 @@ func TestChangesRequestedProposesWithoutFixing(t *testing.T) {
 }
 
 func TestChangesRequestedOffLeavesTheCardAlone(t *testing.T) {
-	root, log := setupProject(t)
-	writeBoard(root, []byte(`{
-  "columns": [
-    {"id":"backlog","name":"Backlog"},
-    {"id":"exec","name":"Executing","autoSpawn":true},
-    {"id":"review","name":"In review"},
-    {"id":"done","name":"Done","role":"done"}
-  ],
-  "prFlow": {"opened": "review", "changesRequested": "exec", "changesRequestedMode": "off"}
-}`))
-	bin := strings.SplitN(os.Getenv("PATH"), string(os.PathListSeparator), 2)[0]
-	os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\ncat \"$FAKE_GH\"\n"), 0o755)
-	ghFile := filepath.Join(filepath.Dir(root), "gh.json")
-	t.Setenv("FAKE_GH", ghFile)
-	pr := func(reviews string) {
-		os.WriteFile(ghFile, []byte(fmt.Sprintf(`{"title":"PR one","headRefName":"one","state":"OPEN","headRefOid":"aaa",
-		  "reviewDecision":"","latestReviews":[%s],"mergeCommit":null}`, reviews)), 0o644)
-	}
-	pr("")
-	e, err := New(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.PRPollInterval = 200 * time.Millisecond
-	runEngine(t, e)
-
-	task := e.CreateTask("Auth", "ONEPR")
-	if err := e.Move(task.ID, "exec", MoveOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, e, "the PR to ship to In review", func(t *store.Task) bool { return t.ColumnID == "review" })
-
-	pr(`{"state":"CHANGES_REQUESTED","submittedAt":"2026-10-19T10:00:00Z"}`)
+	e, log, pr := prFlowRig(t, "off")
+	pr("aaa", "MERGEABLE", `{"state":"CHANGES_REQUESTED","submittedAt":"2026-10-19T10:00:00Z"}`)
 	waitFor(t, e, "the review to be logged", func(t *store.Task) bool { return hasLog(t, "Changes requested on PR") })
 	pollRounds(t, e, 1)
 	if c := e.Snapshot().Tasks[0]; c.ColumnID != "review" {
@@ -1704,6 +1768,52 @@ func TestChangesRequestedOffLeavesTheCardAlone(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(log); strings.Contains(string(data), "got review comments") {
 		t.Errorf("agent was told about the review though changes mode is off:\n%s", data)
+	}
+}
+
+func TestConflictsInFixModeSendTheAgentToResolveThem(t *testing.T) {
+	e, log, pr := prFlowRig(t, "fix")
+	pr("aaa", "UNKNOWN", "")
+	pollRounds(t, e, 1)
+	if c := e.Snapshot().Tasks[0]; c.ColumnID != "review" || c.PR.Mergeable != "MERGEABLE" {
+		t.Fatalf("an unknown mergeable state changed the card: %s %+v", c.ColumnID, c.PR)
+	}
+
+	pr("aaa", "CONFLICTING", "")
+	waitFor(t, e, "the card to go to Executing to fix the conflicts", func(t *store.Task) bool {
+		s := t.Sessions[store.MainSession]
+		return t.ColumnID == "exec" && t.PR.FixFrom == "aaa" && s.Activity == store.ActivityIdle && len(s.Pending) == 0
+	})
+	if data, _ := os.ReadFile(log); !strings.Contains(string(data), "has merge conflicts") {
+		t.Errorf("agent wasn't told about the conflicts:\n%s", data)
+	}
+
+	pr("bbb", "MERGEABLE", "")
+	waitFor(t, e, "the card back in review after the push", func(t *store.Task) bool {
+		return t.ColumnID == "review" && t.PR.FixFrom == "" && t.PR.Mergeable == "MERGEABLE"
+	})
+
+	pr("bbb", "CONFLICTING", "")
+	waitFor(t, e, "the new conflicts to send the card back", func(t *store.Task) bool { return t.ColumnID == "exec" })
+	if err := e.Move(e.Snapshot().Tasks[0].ID, "review", MoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pollRounds(t, e, 1)
+	if c := e.Snapshot().Tasks[0]; c.ColumnID != "review" {
+		t.Errorf("conflicts already seen moved the card to %s again", c.ColumnID)
+	}
+}
+
+func TestConflictsInProposeModeOnlyMarkTheCard(t *testing.T) {
+	e, log, pr := prFlowRig(t, "propose")
+	pr("aaa", "CONFLICTING", "")
+	waitFor(t, e, "the conflicts to be logged", func(t *store.Task) bool { return hasLog(t, "has merge conflicts") })
+	pollRounds(t, e, 1)
+	if c := e.Snapshot().Tasks[0]; c.ColumnID != "review" || c.PR.Mergeable != "CONFLICTING" {
+		t.Errorf("propose mode: card in %s, mergeable %q", c.ColumnID, c.PR.Mergeable)
+	}
+	if data, _ := os.ReadFile(log); strings.Contains(string(data), "has merge conflicts") {
+		t.Errorf("agent was told about the conflicts in propose mode:\n%s", data)
 	}
 }
 
@@ -2094,18 +2204,6 @@ func TestTakeOverOnlyStopsRegisteredAgents(t *testing.T) {
 			}}
 		})
 		return task
-	}
-
-	exited := liveConversation(t, "in-done", "interactive")
-	inDone := external("in-done", 0)
-	e.with(func() { inDone.ColumnID = "done" })
-	if err := e.TakeOver(inDone.ID); err == nil {
-		t.Error("take over of a Done card should fail")
-	}
-	select {
-	case <-exited:
-		t.Fatal("take over stopped an agent it could not resume")
-	default:
 	}
 
 	unrelated := exec.Command("sleep", "60")
@@ -3084,6 +3182,191 @@ func TestRestoredCardGetsItsWorktreeBack(t *testing.T) {
 	}
 }
 
+func mainRunning(task *store.Task) bool {
+	s := task.Sessions[store.MainSession]
+	return s != nil && s.Status == store.StatusRunning
+}
+
+func TestStartResumesTheAgentInDone(t *testing.T) {
+	e, _ := running(t)
+	id, _ := finishedCard(t, e, "Reopen", false)
+	if mainRunning(cardWithID(e, id)) {
+		t.Fatal("moving to Done left the agent running")
+	}
+	if err := e.Start(id); err != nil {
+		t.Fatalf("Start in Done: %v", err)
+	}
+	waitFor(t, e, "the agent to resume", mainRunning)
+	if got := cardWithID(e, id).ColumnID; got != "done" {
+		t.Errorf("resuming moved the card to %q", got)
+	}
+}
+
+func TestStartRestoresAnArchivedCard(t *testing.T) {
+	e, _ := running(t)
+	id, path := finishedCard(t, e, "Archived", false)
+	if err := e.ArchiveTask(id, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if exists(path) {
+		t.Fatal("archiving kept the worktree")
+	}
+	if err := e.Start(id); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, "the agent to resume", mainRunning)
+	card := cardWithID(e, id)
+	if card.Archived || !exists(path) {
+		t.Errorf("reopened archived card: archived=%v worktree exists=%v", card.Archived, exists(path))
+	}
+}
+
+func TestArchivingSuspendsAReopenedAgent(t *testing.T) {
+	e, _ := running(t)
+	cleanID, _ := finishedCard(t, e, "Clean", false)
+	dirtyID, dirtyPath := finishedCard(t, e, "Dirty", true)
+	for _, id := range []string{cleanID, dirtyID} {
+		if err := e.Start(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitForAll(t, e, "both agents to resume", func([]*store.Task) bool {
+		return mainRunning(cardWithID(e, cleanID)) && mainRunning(cardWithID(e, dirtyID))
+	})
+	if n := e.ArchiveColumn("done"); n != 2 {
+		t.Fatalf("ArchiveColumn = %d, want 2", n)
+	}
+	for _, id := range []string{cleanID, dirtyID} {
+		if card := cardWithID(e, id); mainRunning(card) {
+			t.Errorf("#%d's agent still runs after archiving", card.Number)
+		}
+	}
+	if !exists(dirtyPath) {
+		t.Error("archiving removed a worktree with uncommitted changes")
+	}
+}
+
+func TestStartInDoneLeavesASharedAgentToItsOtherCard(t *testing.T) {
+	root, _ := setupProject(t)
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.with(func() {
+		e.state.Tasks = []*store.Task{
+			{ID: "o", Number: 1, ColumnID: "done"},
+			{ID: "s", Number: 2, ColumnID: "exec", GroupID: "o"},
+		}
+	})
+	if err := e.Start("o"); err == nil || !strings.Contains(err.Error(), "#2") {
+		t.Errorf("Start in Done with a sibling in Executing = %v, want a refusal naming #2", err)
+	}
+}
+
+func TestStartInDoneRestartsTheArchiveClock(t *testing.T) {
+	e, _ := running(t)
+	id, _ := finishedCard(t, e, "Old", false)
+	e.with(func() {
+		e.board.ArchiveDoneAfter = "7d"
+		e.find(id).UpdatedAt = time.Now().Add(-8 * 24 * time.Hour)
+	})
+	if err := e.Start(id); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, "the agent to resume", mainRunning)
+	e.Suspend(id)
+	e.with(func() { e.archiveStale(time.Now()) })
+	if cardWithID(e, id).Archived {
+		t.Error("a card just resumed in Done was archived as stale")
+	}
+}
+
+func TestArchiveSuspendsAnAgentWithoutItsOwnWorktree(t *testing.T) {
+	e, _ := running(t)
+	task := e.CreateTask("Root", "")
+	e.with(func() { task.ColumnID, task.WorktreePath = "done", e.Root })
+	if err := e.Start(task.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, "the agent to start", mainRunning)
+	if err := e.ArchiveTask(task.ID, true, false); err != nil {
+		t.Fatal(err)
+	}
+	card := cardWithID(e, task.ID)
+	if s := card.Sessions[store.MainSession]; !card.Archived || s.Status != store.StatusSuspended {
+		t.Errorf("archived=%v status=%s, want archived and suspended", card.Archived, s.Status)
+	}
+}
+
+func TestSharedAgentInDoneRunsUntilEveryCardIsArchived(t *testing.T) {
+	e, _ := running(t)
+	ownerID, path := finishedCard(t, e, "Owner", false)
+	sibling := &store.Task{ID: "sibling", Number: 99, Title: "Sibling", ColumnID: "done", GroupID: ownerID, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	e.with(func() { e.state.Tasks = append(e.state.Tasks, sibling) })
+	if err := e.Start(sibling.ID); err != nil {
+		t.Fatalf("Start on the sibling: %v", err)
+	}
+	waitForAll(t, e, "the shared agent to resume", func([]*store.Task) bool { return mainRunning(cardWithID(e, ownerID)) })
+	if err := e.ArchiveTask(ownerID, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if !mainRunning(cardWithID(e, ownerID)) || !exists(path) {
+		t.Error("archiving one of two cards stopped their shared agent or removed its worktree")
+	}
+	if err := e.ArchiveTask(sibling.ID, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if mainRunning(cardWithID(e, ownerID)) || exists(path) {
+		t.Error("archiving the last card kept the shared agent or its worktree")
+	}
+}
+
+func TestArchiveTaskKeepsAReopenedAgentUntilForced(t *testing.T) {
+	e, _ := running(t)
+	id, path := finishedCard(t, e, "Dirty", true)
+	if err := e.Start(id); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, "the agent to resume", mainRunning)
+	if err := e.ArchiveTask(id, true, false); !errors.Is(err, ErrDirty) {
+		t.Fatalf("ArchiveTask on a dirty worktree = %v, want ErrDirty", err)
+	}
+	if card := cardWithID(e, id); card.Archived || !mainRunning(card) {
+		t.Errorf("declined archive: archived=%v running=%v", card.Archived, mainRunning(card))
+	}
+	if err := e.ArchiveTask(id, true, true); err != nil {
+		t.Fatal(err)
+	}
+	if card := cardWithID(e, id); !card.Archived || mainRunning(card) || exists(path) {
+		t.Errorf("forced archive: archived=%v running=%v worktree exists=%v", card.Archived, mainRunning(card), exists(path))
+	}
+}
+
+func TestTakeOverInDone(t *testing.T) {
+	e := newEngineWithClaudeDir(t)
+	runEngine(t, e)
+	exited := liveConversation(t, "in-done", "interactive")
+	task := e.CreateTask("in-done", "")
+	e.with(func() {
+		task.ColumnID, task.WorktreePath = "done", e.Root
+		task.Sessions = map[string]*store.Session{store.MainSession: {
+			Key: store.MainSession, AgentSessionID: "in-done", Status: store.StatusExternal, Imported: true,
+			Tmux: "external-in-done",
+		}}
+	})
+	if err := e.TakeOver(task.ID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-exited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("take over left the other terminal's agent running")
+	}
+	if got := cardWithID(e, task.ID).ColumnID; got != "done" {
+		t.Errorf("take over moved the card to %q", got)
+	}
+}
+
 func TestArchiveStaleUsesTimeInDone(t *testing.T) {
 	root, _ := setupProject(t)
 	e, err := New(root)
@@ -3097,10 +3380,13 @@ func TestArchiveStaleUsesTimeInDone(t *testing.T) {
 			{ID: "old", ColumnID: "done", UpdatedAt: now.Add(-8 * 24 * time.Hour)},
 			{ID: "fresh", ColumnID: "done", UpdatedAt: now.Add(-24 * time.Hour)},
 			{ID: "open", ColumnID: "exec", UpdatedAt: now.Add(-30 * 24 * time.Hour)},
+			{ID: "working", ColumnID: "done", UpdatedAt: now.Add(-8 * 24 * time.Hour), Sessions: map[string]*store.Session{
+				store.MainSession: {Status: store.StatusRunning, Activity: store.ActivityIdle},
+			}},
 		}
 		e.archiveStale(now)
 	})
-	want := map[string]bool{"old": true, "fresh": false, "open": false}
+	want := map[string]bool{"old": true, "fresh": false, "open": false, "working": false}
 	for _, task := range e.Snapshot().Tasks {
 		if task.Archived != want[task.ID] {
 			t.Errorf("%s archived = %v, want %v", task.ID, task.Archived, want[task.ID])
@@ -3464,5 +3750,62 @@ func TestPlanExitIntoAnInheritingColumnResumesInTheApprovedMode(t *testing.T) {
 	}
 	if s := got.Sessions[store.MainSession]; !s.ModeInherited {
 		t.Errorf("the session should still inherit its mode, got %q", s.PermissionMode)
+	}
+}
+
+func TestOwnsWorktreeKeepsProfilesApart(t *testing.T) {
+	root := "/r"
+	dir := filepath.Join(root, ".drover", "worktrees")
+	main, profile := filepath.Join(dir, "drover-1"), filepath.Join(dir, "drover-review-1")
+	e := &Engine{Root: root, board: &config.Board{}}
+
+	t.Setenv(store.ProfileVar, "")
+	if worktreeFolder(1) != "drover-1" || !e.ownsWorktree(main) || e.ownsWorktree(profile) {
+		t.Errorf("main board: folder %s, owns main %v, owns profile's %v", worktreeFolder(1), e.ownsWorktree(main), e.ownsWorktree(profile))
+	}
+	t.Setenv(store.ProfileVar, "review")
+	if worktreeFolder(1) != "drover-review-1" || e.ownsWorktree(main) || !e.ownsWorktree(profile) {
+		t.Errorf("profile: folder %s, owns main's %v, owns profile %v", worktreeFolder(1), e.ownsWorktree(main), e.ownsWorktree(profile))
+	}
+	if e.ownsWorktree(filepath.Join(dir, "drover-other-1")) {
+		t.Error("profile owns another profile's worktree")
+	}
+	if e.ownsWorktree(filepath.Join(dir, "feat")) {
+		t.Error("profile owns a hand-made worktree in the default dir")
+	}
+	t.Setenv(store.ProfileVar, "")
+	if !e.ownsWorktree(filepath.Join(dir, "feat")) {
+		t.Error("main board doesn't own a hand-made worktree in the default dir")
+	}
+}
+
+func TestOwnsWorktreeKeepsProfilesApartInAConfiguredDir(t *testing.T) {
+	root := "/r"
+	dir := filepath.Join(root, ".claude", "worktrees")
+	e := &Engine{Root: root, board: &config.Board{WorktreesDir: ".claude/worktrees"}}
+	t.Setenv(store.ProfileVar, "review")
+	for path, want := range map[string]bool{
+		filepath.Join(dir, "drover-review-1"):   true,
+		filepath.Join(dir, "drover-1"):          false,
+		filepath.Join(dir, "drover-review-2-5"): false,
+	} {
+		if got := e.ownsWorktree(path); got != want {
+			t.Errorf("ownsWorktree(%s) = %v, want %v", path, got, want)
+		}
+	}
+	t.Setenv(store.ProfileVar, "")
+	if !e.ownsWorktree(filepath.Join(dir, "drover-1")) || e.ownsWorktree(filepath.Join(dir, "drover-review-1")) {
+		t.Error("main board: wrong ownership in the configured dir")
+	}
+	t.Setenv(store.ProfileVar, "review")
+	for path, want := range map[string]bool{
+		filepath.Join(dir, "drover-1"):                   true,
+		filepath.Join(dir, "drover-other-3"):             true,
+		filepath.Join(dir, "feat"):                       false,
+		filepath.Join(root, ".drover", "worktrees", "x"): true,
+	} {
+		if got := e.madeByABoard(path); got != want {
+			t.Errorf("madeByABoard(%s) = %v, want %v", path, got, want)
+		}
 	}
 }

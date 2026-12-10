@@ -72,6 +72,11 @@ func BoardPrompt(exe string) string {
 const QuickPrompt = "You are running as a quick task in drover: a session with no kanban card, no columns and no lifecycle. " +
 	"Don't open a pull request and don't run `drover move`; the user decides what happens to your changes."
 
+// ContinuePrompt resumes an agent whose turn was cut off when its terminal
+// closed.
+const ContinuePrompt = "Your previous turn was cut off when your terminal closed (a restart or crash). " +
+	"Check where you got to, rerun anything that was interrupted, and continue."
+
 var hookEvents = []string{
 	"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure",
 	"Notification", "PermissionRequest", "Stop", "StopFailure",
@@ -273,6 +278,8 @@ func (e Event) RunningBackgrounds() ([]string, bool) {
 var (
 	prCommand = regexp.MustCompile(`\bgh\s+(pr\s+create|stack)\b`)
 	prURL     = regexp.MustCompile(`https://github\.com/[\w.-]+/[\w.-]+/pull/\d+`)
+	verdict   = regexp.MustCompile(`(?i)^\W*(?:line\s*1\W*)?(yes|no)(?:[\s.:,!*]+[-–—]?\s*(.*))?$`)
+	lineLabel = regexp.MustCompile(`(?i)^line\s*2\s*:\s*`)
 	prAsk     = regexp.MustCompile(`(?i)\b(open|create|raise|submit|put up|make)\s+(((a|an|new|draft)\s+)+(pr|pull request)s?|prs|pull requests)\b`)
 	prReview  = regexp.MustCompile(`(?i)\breview(?:ing)?\b(\s+(?:comments?|feedback|changes|threads?)\b)?`)
 	prNegated = regexp.MustCompile(`(?i)\b(don['’]?t|do not|not|never|no need to|without|before|until)\b[^.?!\n]{0,30}$`)
@@ -578,6 +585,34 @@ func EvalCondition(ctx context.Context, dir, condition, reply string) (bool, str
 		return false, "", fmt.Errorf("condition check failed: %w", err)
 	}
 	return strings.HasPrefix(strings.ToUpper(answer), "YES"), answer, nil
+}
+
+// Summarize asks AskHaiku for a short summary of the agent's reply and whether
+// the reply waits for you to answer, decide or approve something.
+func Summarize(ctx context.Context, dir, reply string) (string, bool, error) {
+	answer, err := AskHaiku(ctx, dir, "Answer on two lines about this coding agent's reply.\n"+
+		"Line 1: YES if the reply ends by asking you for a decision or input, or by handing the work back for you to review or approve before anything continues; otherwise NO.\n"+
+		"Line 2: the reply summarized in at most 15 words: what it did, or what it needs from you.\n\n<reply>\n"+reply+"\n</reply>")
+	if err != nil {
+		return "", false, err
+	}
+	summary, asksYou := parseSummary(answer)
+	return summary, asksYou, nil
+}
+
+// parseSummary reads Summarize's answer; one without a YES or NO line is taken
+// as the summary alone.
+func parseSummary(answer string) (string, bool) {
+	first, rest, _ := strings.Cut(strings.TrimSpace(answer), "\n")
+	m := verdict.FindStringSubmatch(strings.TrimSpace(first))
+	if m == nil {
+		return FirstLine(answer), false
+	}
+	summary := strings.TrimSpace(m[2])
+	if summary == "" {
+		summary = lineLabel.ReplaceAllString(strings.TrimSpace(rest), "")
+	}
+	return FirstLine(summary), strings.EqualFold(m[1], "yes")
 }
 
 // Interrupted reports whether the transcript's last conversation entry is the
