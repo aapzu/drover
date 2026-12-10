@@ -696,3 +696,38 @@ func TestForwardedDragKeepsItsSessionAndStopsWhenLiveModeEnds(t *testing.T) {
 		t.Errorf("release job = %+v, drag %v", job, m.drag.kind)
 	}
 }
+
+// clickedTopOfScrolledColumn scrolls the first column of a tall board and
+// clicks the top card in view, returning the model and that card's position.
+func clickedTopOfScrolledColumn(t *testing.T) (Model, int) {
+	t.Helper()
+	m := mouseModelWith(t, 30)
+	for range m.layout().cols[0].slots + 2 {
+		m, _ = update(m, key("j"))
+	}
+	first := m.layout().firstShown(0)
+	if first == 0 {
+		t.Fatal("the fixture's column doesn't scroll")
+	}
+	return click(m, colX0, firstCardY(m)), first
+}
+
+func TestClickingACardInAScrolledColumnKeepsItsScroll(t *testing.T) {
+	m, first := clickedTopOfScrolledColumn(t)
+	top := fmt.Sprintf("c0-t%d", first)
+	if got := m.layout().firstShown(0); got != first || m.selected["c0"] != top {
+		t.Fatalf("after a click on the top card the column shows from %d with %s selected, want %d and %s", got, m.selected["c0"], first, top)
+	}
+	m, _ = update(m, mousePress(colX0, firstCardY(m)))
+	if m.busy[top].label != "starting agent" {
+		t.Errorf("a double click on the top card started %v, want %s", m.busy, top)
+	}
+}
+
+func TestMovingAboveAScrolledColumnsTopScrollsByOne(t *testing.T) {
+	m, first := clickedTopOfScrolledColumn(t)
+	m, _ = update(m, key("k"))
+	if got := m.layout().firstShown(0); got != first-1 {
+		t.Errorf("moving up past the top shows from %d, want %d", got, first-1)
+	}
+}

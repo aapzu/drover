@@ -49,6 +49,18 @@ func (l layout) firstShown(col int) int {
 	return 0
 }
 
+// scrolledFirst is the first card shown in the cursor's column with room for
+// slots cards: where it was scrolled to, moved only as far as needed to keep
+// the selection in view.
+func (m Model) scrolledFirst(slots int) int {
+	first := 0
+	if m.boardFirstCol == m.columns()[m.col].ID {
+		first = m.boardFirst
+	}
+	sel := m.selectedIndex()
+	return clamp(first, max(0, sel-slots+1), min(sel, max(0, len(m.tasksForColumn(m.col))-slots)))
+}
+
 func (m Model) bodyHeight() int { return max(0, m.height-headerHeight-footerHeight) }
 
 func (m Model) layout() layout {
@@ -84,9 +96,7 @@ func (m Model) layout() layout {
 			i := idxs[start+j]
 			box := colBox{index: i, x: x, y: top, width: w, height: height, slots: slots}
 			if i == m.col {
-				if sel := m.selectedIndex(); sel >= slots {
-					box.first = sel - slots + 1
-				}
+				box.first = m.scrolledFirst(slots)
 			}
 			row = append(row, box)
 			x += w
