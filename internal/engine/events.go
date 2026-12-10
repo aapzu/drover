@@ -24,8 +24,14 @@ const hookLoopStops = 3
 // done, then waits for the work it started. Automations only run while the
 // TUI is open; agents keep working in tmux when it is closed.
 func (e *Engine) Run(ctx context.Context) {
-	if release, ok := inbox.Hold(e.Root); ok {
-		defer release()
+	held := e.InboxHeld
+	if !held {
+		if release, ok := inbox.Hold(e.Root); ok {
+			defer release()
+			held = true
+		}
+	}
+	if held {
 		inbox.Recover(e.Root)
 		go e.serveInbox(ctx)
 	} else {
@@ -38,6 +44,7 @@ func (e *Engine) Run(ctx context.Context) {
 		case <-ctx.Done():
 			e.stop()
 			e.work.Wait()
+			e.with(func() {})
 			return
 		case <-ticker.C:
 			e.Tick()
@@ -63,7 +70,7 @@ func (e *Engine) Tick() {
 	reasons := exitReasons(dead)
 	var followUps []func()
 
-	e.with(func() {
+	e.track(func() {
 		running := map[string]bool{}
 		for _, t := range e.state.Tasks {
 			if t.PRMovePending && !agentRunning(t) {
@@ -81,6 +88,7 @@ func (e *Engine) Tick() {
 				if !live[s.Tmux] && time.Since(s.UpdatedAt) > 3*time.Second && !tmux.Has(s.Tmux) {
 					s.Status = store.StatusExited
 					s.Activity = store.ActivityIdle
+					e.touch()
 					reason := reasons[s.Tmux]
 					t.AddLog("Agent exited" + reason)
 					e.alert(t, alertExited, "agent exited"+reason)
@@ -121,6 +129,7 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 	if err != nil || len(events) == 0 {
 		return nil
 	}
+	e.touch()
 	s.EventsOffset = offset
 	s.UpdatedAt = time.Now()
 	taskID, visit := t.ID, t.Visit
@@ -151,6 +160,7 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 			// /clear starts a new conversation without a Stop event.
 			if s.Activity == store.ActivityStarting || ev.Source == "clear" {
 				s.Activity = store.ActivityIdle
+				s.ClearAsksYou()
 				s.TurnInVisit = false
 				s.TurnEndRow = ""
 				out = append(out, func() { e.flushPending(e.taskByID(taskID), key) })
@@ -160,6 +170,7 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 			s.RunSchedules(ev.Prompt, time.Now())
 			s.Forked = false
 			s.Activity = store.ActivityThinking
+			s.ClearAsksYou()
 			firstTurn := !s.Started
 			s.Started = true
 			s.TurnInVisit = true
@@ -217,6 +228,7 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 		case "StopFailure":
 			s.HookStops = 0
 			s.Activity = store.ActivityIdle
+			s.ClearAsksYou()
 			s.Started = true
 			s.TurnInVisit = false
 			s.TurnEndRow = ""
@@ -239,6 +251,7 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 			reply := ev.Reply()
 			s.LastReply = reply
 			s.Summary = ""
+			s.ClearAsksYou()
 			if ev.StopHookActive {
 				s.HookStops++
 			} else {
@@ -255,7 +268,8 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 			}
 			out = append(out, func() { e.lookupBranchPR(taskID) })
 			out = append(out, func() { e.scanUsage(taskID, key) })
-			out = append(out, func() { e.summarize(taskID, key, reply) })
+			turn := s.ReplyTurn
+			out = append(out, func() { e.summarize(taskID, key, reply, turn) })
 			next := func() {
 				if owner := e.taskByID(taskID); !e.shipTask(owner) {
 					e.flushPending(owner, key)
@@ -286,9 +300,12 @@ func (e *Engine) expireSchedules(now time.Time) {
 	for _, t := range e.state.Tasks {
 		for _, s := range t.Sessions {
 			if s.Status == store.StatusRunning {
-				s.ExpireSchedules(now)
-			} else {
+				if s.ExpireSchedules(now) {
+					e.touch()
+				}
+			} else if s.Polling() {
 				s.ClearSchedules()
+				e.touch()
 			}
 		}
 	}
@@ -321,12 +338,17 @@ func (e *Engine) backgroundScans() []func() {
 				if err != nil {
 					return
 				}
-				e.with(func() {
-					if task := e.find(taskID); task != nil && task.Sessions[key] == s {
-						s.Background = slices.DeleteFunc(s.Background, func(id string) bool { return slices.Contains(done, id) })
-						s.BackgroundScanPath, s.BackgroundScan = path, next
+				e.mu.Lock()
+				defer e.mu.Unlock()
+				if task := e.find(taskID); task != nil && task.Sessions[key] == s {
+					kept := slices.DeleteFunc(s.Background, func(id string) bool { return slices.Contains(done, id) })
+					// Only a finished task is worth a save; the offset can wait for one.
+					if len(kept) != len(s.Background) {
+						e.touch()
 					}
-				})
+					s.Background = kept
+					s.BackgroundScanPath, s.BackgroundScan = path, next
+				}
 			})
 		}
 	}
@@ -377,9 +399,7 @@ func (e *Engine) scheduleScans() []func() {
 				// The offset follows a busy agent's transcript, so only a change
 				// to the schedules is worth a save.
 				if changed {
-					if err := e.state.Save(e.Root); err != nil {
-						e.notify("save failed: %v", err)
-					}
+					e.touch()
 				}
 			})
 		}
@@ -797,6 +817,7 @@ func (e *Engine) stopPending(taskID, key string) bool {
 	}
 	if s != nil {
 		s.StopPending = false
+		e.touch()
 	}
 	e.mu.Unlock()
 	if !due {
@@ -839,6 +860,7 @@ func (e *Engine) respawnLocked(taskID, key string) {
 	}
 	if s != nil {
 		s.RespawnPending = false
+		e.touch()
 	}
 	e.mu.Unlock()
 	if !due {
@@ -872,6 +894,7 @@ func (e *Engine) dequeue() []func() {
 			s.Status = store.StatusRunning
 			s.Activity = store.ActivityStarting
 			s.UpdatedAt = time.Now()
+			e.touch()
 			e.launching.Store(s.Tmux, true)
 			taskID, key, name := t.ID, key, s.Tmux
 			out = append(out, func() {
@@ -922,6 +945,7 @@ func (e *Engine) launchQueued(t *store.Task, key string) {
 	}
 	s.Model, s.Effort = launch.Model, launch.Effort
 	s.SetMode(want)
+	e.touch()
 	e.mu.Unlock()
 	worktree, err := e.ensureWorktree(t, col, t.ID)
 	if err != nil {

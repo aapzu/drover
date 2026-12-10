@@ -190,6 +190,32 @@ func TestSendingToSeveralCards(t *testing.T) {
 	}
 }
 
+func TestSendingIncludesSuspendedAgents(t *testing.T) {
+	m, cards := markedBoard(t)
+	m.snap.Live = map[string]string{cards[0].ID: "s0"}
+	suspended := func() map[string]*store.Session {
+		return map[string]*store.Session{store.MainSession: {Key: store.MainSession, Status: store.StatusSuspended}}
+	}
+	cards[1].Sessions = suspended()
+	cards[2].Sessions = suspended()
+	for _, c := range m.columns() {
+		if c.IsDone() {
+			cards[2].ColumnID = c.ID
+		}
+	}
+	m.setMarked(cards[2].ID, true)
+
+	if got := m.sendTargets(m.current()); len(got) != 2 || got[0] != cards[0] || got[1] != cards[1] {
+		t.Fatalf("targets = %v, want the live and the suspended card but not the one in Done", got)
+	}
+	m.clearMarks()
+	m.selected[m.columns()[0].ID] = cards[1].ID
+	m, _ = boardPress(t, m, "s")
+	if m.mode != modeSend || m.modalTask != cards[1].ID {
+		t.Errorf("mode %v modal task %q, want the send prompt for the suspended card", m.mode, m.modalTask)
+	}
+}
+
 func TestSendingNeedsOneRunningAgentAmongTheMarkedCards(t *testing.T) {
 	m, _ := markedBoard(t)
 	m, _ = boardPress(t, m, "s")

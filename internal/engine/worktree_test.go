@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -425,4 +426,50 @@ func TestReviewLaneMoveWithFailingInitScriptLeavesTheAgentInTheRoot(t *testing.T
 		return slices.ContainsFunc(t.Log, func(l store.LogEntry) bool { return strings.Contains(l.Text, "the agent stays in the project root") })
 	})
 	requireInRoot(t, e)
+}
+
+func TestSessionsCarryTheProfile(t *testing.T) {
+	for _, profile := range []string{"", "review"} {
+		t.Run("profile="+profile, func(t *testing.T) {
+			t.Setenv(store.ProfileVar, profile)
+			t.Setenv("SHELL", "/bin/sh")
+			var mu sync.Mutex
+			var agentEnv, shellEnv map[string]string
+			origAgent, origShell := newAgentSession, newShellSession
+			t.Cleanup(func() { newAgentSession, newShellSession = origAgent, origShell })
+			newAgentSession = func(name, dir string, argv []string, env map[string]string) error {
+				mu.Lock()
+				agentEnv = env
+				mu.Unlock()
+				return origAgent(name, dir, argv, env)
+			}
+			newShellSession = func(name, dir string, argv []string, env map[string]string) error {
+				mu.Lock()
+				shellEnv = env
+				mu.Unlock()
+				return origShell(name, dir, argv, env)
+			}
+
+			e := startWithBoard(t, worktreeBoard(""))
+			task := e.CreateTask("Poke around", "")
+			if err := e.Move(task.ID, "exec", MoveOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, e, "the agent to start", func(*store.Task) bool {
+				mu.Lock()
+				defer mu.Unlock()
+				return agentEnv != nil
+			})
+			if _, err := e.Shell(task.ID); err != nil {
+				t.Fatal(err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			for what, env := range map[string]map[string]string{"agent": agentEnv, "shell": shellEnv} {
+				if got, ok := env[store.ProfileVar]; !ok || got != profile {
+					t.Errorf("%s session %s = %q (set: %v), want %q", what, store.ProfileVar, got, ok, profile)
+				}
+			}
+		})
+	}
 }

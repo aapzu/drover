@@ -48,19 +48,31 @@ func externalSession(t *store.Task) *store.Session {
 func (e *Engine) DiscoverSessions(limit int) (found []claude.Found, more bool) {
 	skip := map[string]bool{}
 	e.mu.Lock()
-	for _, t := range e.state.Tasks {
+	for t := range e.state.All() {
 		for _, s := range t.Sessions {
 			skip[s.AgentSessionID] = true
 		}
 	}
 	e.mu.Unlock()
-	if id := assistant.SessionID(e.Root); id != "" {
+	for _, dir := range store.BoardDirs(e.Root) {
+		if dir == store.Dir(e.Root) {
+			continue
+		}
+		// A board that can't be read only loses its say in what is offered.
+		if other, err := store.LoadDir(dir); err == nil {
+			for t := range other.All() {
+				for _, s := range t.Sessions {
+					skip[s.AgentSessionID] = true
+				}
+			}
+		}
+	}
+	for _, id := range assistant.AllSessionIDs(e.Root) {
 		skip[id] = true
 	}
 	all, more := claude.Discover(e.Root, skip, limit)
 	for _, f := range all {
-		// Sessions the board itself launched in its worktrees are not imports.
-		if !e.ownsWorktree(f.Cwd) {
+		if !e.madeByABoard(f.Cwd) {
 			found = append(found, f)
 		}
 	}
@@ -88,7 +100,7 @@ func (e *Engine) ImportSessions(found []claude.Found) int {
 		}
 		reply := claude.LastAssistantText(f.TranscriptPath)
 		e.with(func() {
-			for _, t := range e.state.Tasks {
+			for t := range e.state.All() {
 				for _, s := range t.Sessions {
 					if s.AgentSessionID == f.SessionID {
 						return
@@ -199,7 +211,10 @@ func (e *Engine) pollExternal() []func() {
 		path := s.TranscriptPath
 		out = append(out, func() {
 			reply := claude.LastAssistantText(path)
-			e.with(func() { s.LastReply, s.Summary = reply, "" })
+			e.with(func() {
+				s.LastReply, s.Summary = reply, ""
+				s.ClearAsksYou()
+			})
 		})
 	}
 	for _, t := range e.state.Tasks {
@@ -208,11 +223,15 @@ func (e *Engine) pollExternal() []func() {
 			continue
 		}
 		l, ok := live[s.AgentSessionID]
-		if ok {
+		if !ok {
+			if l, ok = byPID[s.PID]; ok {
+				// /clear keeps the process but starts a new conversation id.
+				s.AgentSessionID = l.SessionID
+				e.touch()
+			}
+		} else if s.PID != l.PID {
 			s.PID = l.PID
-		} else if l, ok = byPID[s.PID]; ok {
-			// /clear keeps the process but starts a new conversation id.
-			s.AgentSessionID = l.SessionID
+			e.touch()
 		}
 		if !ok {
 			// The registry is Claude Code's internal file and may be mid-write,
@@ -222,6 +241,7 @@ func (e *Engine) pollExternal() []func() {
 				continue
 			}
 			s.Status, s.Activity = store.StatusSuspended, store.ActivityIdle
+			e.touch()
 			refreshReply(s)
 			t.AddLog("Agent exited in its own terminal; press r to resume it on the board")
 			e.notify("#%d exited in its terminal. Press r to resume it here.", t.Number)
@@ -231,10 +251,14 @@ func (e *Engine) pollExternal() []func() {
 		if l.Busy() {
 			activity = store.ActivityThinking
 		}
+		if s.Activity == activity {
+			continue
+		}
 		if s.Activity == store.ActivityThinking && activity == store.ActivityIdle {
 			refreshReply(s)
 		}
 		s.Activity = activity
+		e.touch()
 	}
 	return out
 }
@@ -352,7 +376,7 @@ func (e *Engine) withoutImported(issues []Issue) []Issue {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	have := map[string]bool{}
-	for _, t := range e.state.Tasks {
+	for t := range e.state.All() {
 		if t.Issue != nil {
 			have[t.Issue.ID] = true
 		}
@@ -379,7 +403,7 @@ func (e *Engine) ImportIssues(issues []Issue) []*store.Task {
 	var added []*store.Task
 	for _, i := range issues {
 		e.with(func() {
-			for _, t := range e.state.Tasks {
+			for t := range e.state.All() {
 				if t.Issue != nil && t.Issue.ID == i.ID {
 					return
 				}
@@ -466,7 +490,7 @@ func (e *Engine) withoutReviewing(me string, requested, reviewed []gh.Found) []R
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	skip := map[string]bool{}
-	for _, t := range e.state.Tasks {
+	for t := range e.state.All() {
 		if t.PR != nil {
 			skip[t.PR.URL] = true
 		}
@@ -519,10 +543,8 @@ func (e *Engine) ImportReviews(prs []ReviewPR) []*store.Task {
 	var added []*store.Task
 	for _, p := range prs {
 		e.with(func() {
-			for _, t := range e.state.Tasks {
-				if t.PR != nil && t.PR.URL == p.URL {
-					return
-				}
+			if e.claimed(p.URL) {
+				return
 			}
 			now := time.Now()
 			t := &store.Task{

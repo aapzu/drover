@@ -80,10 +80,3 @@ func (m Model) renderReviewLevel() string {
 	lines = append(lines, "", dim.Render("The card's prompt keeps it; e edits it later."))
 	return modalStyle.Width(min(60, m.width-4)).Render(strings.Join(lines, "\n"))
 }
-
-// startsAgent reports whether starting t in place can run an agent: it isn't
-// in Done.
-func (m Model) startsAgent(t *store.Task) bool {
-	col, _, _ := m.snap.Board.Column(t.ColumnID)
-	return !col.IsDone()
-}

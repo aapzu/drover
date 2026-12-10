@@ -170,8 +170,7 @@ func (e *Engine) attachBranchPR(id, branch string) bool {
 	defer unlock()
 	attached := false
 	e.with(func() {
-		if card == nil || card.PR != nil || !agentIdle(card) ||
-			slices.ContainsFunc(e.state.Tasks, func(o *store.Task) bool { return o.PR != nil && o.PR.URL == found.URL }) {
+		if card == nil || card.PR != nil || !agentIdle(card) || e.claimed(found.URL) {
 			return
 		}
 		card.PR = &store.PR{URL: found.URL, Number: found.Number, Title: found.Title, Author: found.Author.Login}
@@ -181,6 +180,17 @@ func (e *Engine) attachBranchPR(id, branch string) bool {
 		attached = true
 	})
 	return attached
+}
+
+// claimed reports whether any card, archived ones included, has the PR at url.
+// Called with mu held.
+func (e *Engine) claimed(url string) bool {
+	for t := range e.state.All() {
+		if t.PR != nil && t.PR.URL == url {
+			return true
+		}
+	}
+	return false
 }
 
 // noteBranchPRLookup logs a failed branch lookup on the card once per distinct
@@ -329,7 +339,7 @@ func (e *Engine) scanTranscripts(scans []prScan) (split int) {
 		return 0
 	}
 	var ship []*store.Task
-	e.with(func() {
+	e.later(func() {
 		before := len(e.state.Tasks)
 		for _, r := range results {
 			t := e.find(r.owner)
@@ -402,7 +412,7 @@ func (e *Engine) refreshPR(id string) {
 	}
 	var step prMove
 	confirmed := false
-	e.with(func() {
+	e.later(func() {
 		pr := card.PR
 		if err != nil {
 			e.prError(card, err)
@@ -459,7 +469,7 @@ func (e *Engine) checkRelease(id, ref string) {
 		return
 	}
 	var step prMove
-	e.with(func() {
+	e.later(func() {
 		pr := card.PR
 		if err != nil {
 			e.prError(card, err)
@@ -498,6 +508,10 @@ func (e *Engine) prStep(card, owner *store.Task, prevState string, info gh.PR) p
 	flow := e.board.PRFlow
 	if flow == nil {
 		flow = &config.PRFlow{}
+	}
+	if recordMergeable(pr, info) != "CONFLICTING" && info.State == "OPEN" && pr.Mergeable == "CONFLICTING" {
+		card.AddLog(fmt.Sprintf("PR #%d has merge conflicts", pr.Number))
+		e.notify("#%d: PR #%d has merge conflicts", card.Number, pr.Number)
 	}
 	switch at := info.ChangesRequestedAt(); {
 	case info.State == "MERGED" && (prevState != "MERGED" || pr.MergeMovePending || e.strandedMerged(card) && agentIdle(owner)):
@@ -544,8 +558,13 @@ func (e *Engine) prStep(card, owner *store.Task, prevState string, info gh.PR) p
 	case pr.FixFrom != "" && info.HeadSHA != pr.FixFrom && e.inColumn(card, flow.ChangesRequested) && agentIdle(owner):
 		return prMove{to: e.flowColumn(flow.Opened), onMoved: func() {
 			pr.FixFrom = ""
-			card.AddLog(fmt.Sprintf("Pushed review fixes to PR #%d", pr.Number))
+			card.AddLog(fmt.Sprintf("Pushed fixes to PR #%d", pr.Number))
 		}}
+	case info.State == "OPEN" && info.Mergeable == "CONFLICTING" && pr.ConflictsHead != info.HeadSHA &&
+		flow.FixesConflicts() && e.inColumn(card, flow.Opened):
+		pr.ConflictsHead = info.HeadSHA
+		return prMove{to: e.flowColumn(flow.ChangesRequested), message: config.ConflictsMessage,
+			onMoved: func() { pr.FixFrom = info.HeadSHA }}
 	}
 	return prMove{}
 }
@@ -621,15 +640,13 @@ func (e *Engine) reviewStep(card, owner *store.Task, prevState, prevHead string,
 	if dismissed {
 		pr.MyReview = "DISMISSED"
 	}
+	prevMergeable := recordMergeable(pr, info)
 	stale := ""
 	switch {
 	case dismissed:
 		stale = "your approval was dismissed"
-	case pr.MyReview == "APPROVED" && info.Mergeable == "CONFLICTING" && pr.Mergeable == "MERGEABLE":
+	case pr.MyReview == "APPROVED" && pr.Mergeable == "CONFLICTING" && prevMergeable == "MERGEABLE":
 		stale = "merge conflicts since your approval"
-	}
-	if info.Mergeable == "CONFLICTING" || info.Mergeable == "MERGEABLE" {
-		pr.Mergeable = info.Mergeable
 	}
 	if first {
 		return prMove{}
@@ -673,6 +690,16 @@ func (e *Engine) reviewStep(card, owner *store.Task, prevState, prevHead string,
 		return prMove{to: e.flowColumn(flow.Updated)}
 	}
 	return prMove{}
+}
+
+// recordMergeable keeps the last MERGEABLE or CONFLICTING gh reported for pr,
+// ignoring UNKNOWN, and returns the value it replaced.
+func recordMergeable(pr *store.PR, info gh.PR) (prev string) {
+	prev = pr.Mergeable
+	if info.Mergeable == "CONFLICTING" || info.Mergeable == "MERGEABLE" {
+		pr.Mergeable = info.Mergeable
+	}
+	return prev
 }
 
 // flowColumn resolves a prFlow target; an unset one is the zero column,

@@ -9,15 +9,17 @@
 package engine
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -41,11 +43,13 @@ type Engine struct {
 	ProjectName          string
 	PRPollInterval       time.Duration
 	ReleaseFetchInterval time.Duration
-	exe                  string
-	isRepo               bool
-	repoURL              string
-	linear               *linear.Client
-	lastPoll             time.Time
+	// InboxHeld is set when the caller holds the board lock for Run.
+	InboxHeld bool
+	exe       string
+	isRepo    bool
+	repoURL   string
+	linear    *linear.Client
+	lastPoll  time.Time
 
 	lastPRPoll       time.Time
 	lastReleaseFetch time.Time
@@ -60,8 +64,16 @@ type Engine struct {
 	settingsMu       sync.Mutex
 	settings         map[string]cachedSettings
 
+	version atomic.Uint64
+	checked struct {
+		version uint64
+		data    []byte
+	}
+
 	mu         sync.Mutex
 	state      *store.State
+	dirty      bool
+	lastSave   time.Time
 	board      *config.Board
 	boardFound bool
 	boardStamp string
@@ -111,6 +123,11 @@ func New(root string) (*Engine, error) {
 	state, err := store.Load(root)
 	if err != nil {
 		return nil, fmt.Errorf("load task state: %w", err)
+	}
+	if state.Freeze(cold) > 0 {
+		if err := state.Save(root); err != nil {
+			return nil, fmt.Errorf("move archived cards to archive.json: %w", err)
+		}
 	}
 	e := &Engine{
 		Root:                 root,
@@ -173,52 +190,167 @@ type Snapshot struct {
 	// At is when the state was read, under the engine's lock. A snapshot with
 	// an earlier At is older.
 	At time.Time
+	// Version is the engine's Version when the state was read: a later
+	// snapshot with the same Version holds the same state.
+	Version uint64
 }
+
+// Version changes whenever a new Snapshot may differ from the last one.
+func (e *Engine) Version() uint64 { return e.version.Load() }
 
 func (e *Engine) Snapshot() Snapshot {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	version := e.version.Load()
 	busy := map[string]string{}
 	e.busy.Range(func(id, what any) bool {
 		busy[id.(string)] = what.(string)
 		return true
 	})
-	tasks := make([]*store.Task, len(e.state.Tasks))
+	// Archived cards never change, so the snapshot shares them, first so the
+	// newest card stays last.
+	tasks := make([]*store.Task, 0, len(e.state.Archive)+len(e.state.Tasks))
+	tasks = append(tasks, e.state.Archive...)
 	live := map[string]string{}
-	for i, t := range e.state.Tasks {
-		tasks[i] = t.Clone()
+	for _, t := range e.state.Tasks {
+		tasks = append(tasks, t.Clone())
 		if name, ok := e.liveSession(t); ok {
 			live[t.ID] = name
 		}
 	}
-	return Snapshot{Board: e.board, BoardFound: e.boardFound, Tasks: tasks, Busy: busy, Live: live, Running: e.runningCount(), MaxConcurrent: e.limit(), RepoURL: e.repoURL, At: time.Now()}
+	snap := Snapshot{Board: e.board, BoardFound: e.boardFound, Tasks: tasks, Busy: busy, Live: live, Running: e.runningCount(), MaxConcurrent: e.limit(), RepoURL: e.repoURL, At: time.Now(), Version: version}
+	if checkTouched {
+		e.checkVersion(snap)
+	}
+	return snap
+}
+
+// checkVersion panics when snap differs from the last snapshot of the same
+// version: a change was made without touch.
+func (e *Engine) checkVersion(snap Snapshot) {
+	data, _ := json.Marshal(struct {
+		Board      *config.Board
+		BoardFound bool
+		Tasks      []*store.Task
+		Busy       map[string]string
+	}{snap.Board, snap.BoardFound, snap.Tasks, snap.Busy})
+	if snap.Version == e.checked.version && e.checked.data != nil && !bytes.Equal(data, e.checked.data) {
+		panic("engine: snapshot changed without a version bump")
+	}
+	e.checked.version, e.checked.data = snap.Version, data
 }
 
 func (e *Engine) setBusy(id, what string) {
 	if what == "" {
 		e.busy.Delete(id)
-		return
+	} else {
+		e.busy.Store(id, what)
 	}
-	e.busy.Store(id, what)
+	e.version.Add(1)
 }
+
+// saveBackstop bounds how long a change made without touch stays unsaved,
+// such as a transcript scan's offset.
+const saveBackstop = 30 * time.Second
+
+// checkTouched makes track panic when fn changed the state without touch.
+// Tests turn it on.
+var checkTouched = false
 
 // with runs fn under mu and persists the state afterwards.
 func (e *Engine) with(fn func()) {
+	e.track(func() {
+		fn()
+		e.touch()
+	})
+}
+
+// track runs fn under mu and persists the state if fn called touch, or
+// earlier code did, or the last save is older than saveBackstop.
+func (e *Engine) track(fn func()) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var before []byte
+	if checkTouched && !e.dirty {
+		before, _ = json.Marshal(e.state)
+	}
+	fn()
+	if before != nil && !e.dirty {
+		if after, _ := json.Marshal(e.state); !bytes.Equal(before, after) {
+			panic("engine: state changed without touch")
+		}
+	}
+	if !e.dirty && time.Since(e.lastSave) < saveBackstop {
+		return
+	}
+	if err := e.state.Save(e.Root); err != nil {
+		e.notify("save failed: %v", err)
+		return
+	}
+	e.dirty = false
+	e.lastSave = time.Now()
+}
+
+// touch marks the state as changed, so the next with or track saves it and
+// the next Snapshot is new. Called with mu held.
+func (e *Engine) touch() {
+	e.dirty = true
+	e.version.Add(1)
+}
+
+// later runs fn under mu and leaves the save to the next tick, so a burst of
+// background updates is saved once.
+func (e *Engine) later(fn func()) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	fn()
-	if err := e.state.Save(e.Root); err != nil {
-		e.notify("save failed: %v", err)
-	}
+	e.touch()
 }
 
+// find returns the card id, thawing it when it is archived. Called with mu held.
 func (e *Engine) find(id string) *store.Task {
+	if t := e.active(id); t != nil {
+		return t
+	}
+	if t := e.state.Thaw(id); t != nil {
+		e.touch()
+		return t
+	}
+	return nil
+}
+
+// active returns the card id unless it is archived, for lookups that change
+// nothing and have nothing to do with archived cards. Called with mu held.
+func (e *Engine) active(id string) *store.Task {
 	for _, t := range e.state.Tasks {
 		if t.ID == id {
 			return t
 		}
 	}
 	return nil
+}
+
+// byNumber returns card #n, thawing it when it is archived. Called with mu held.
+func (e *Engine) byNumber(n int) *store.Task {
+	if t := e.state.ByNumber(n); t != nil {
+		return e.find(t.ID)
+	}
+	return nil
+}
+
+// cold reports whether a group can move to the archive: every card archived,
+// no worktree left and no agent that may still run. Freeze only runs at
+// startup, before background work holds any card it could still change.
+func cold(group []*store.Task) bool {
+	if group[0].WorktreePath != "" || agentRunning(group[0]) {
+		return false
+	}
+	for _, t := range group {
+		if !t.Archived {
+			return false
+		}
+	}
+	return true
 }
 
 func (e *Engine) lockTask(id string) func() {
@@ -243,6 +375,7 @@ func (e *Engine) WriteDefaultBoard() error {
 		return err
 	}
 	e.boardFound = true
+	e.version.Add(1)
 	return nil
 }
 
@@ -254,25 +387,71 @@ func (e *Engine) worktreesDir() string {
 
 // worktreeFolderPrefix marks the folders the board creates, so a shared
 // directory such as .claude/worktrees can also hold other tools' worktrees.
-const worktreeFolderPrefix = "drover-"
+func worktreeFolderPrefix() string {
+	if p := store.Profile(); p != "" {
+		return "drover-" + p + "-"
+	}
+	return "drover-"
+}
 
-// ownsWorktree reports whether path is under the default worktrees directory
-// or a drover-<N> folder of the configured one.
-func (e *Engine) ownsWorktree(path string) bool {
+func worktreeFolder(number int) string {
+	return fmt.Sprintf("%s%d", worktreeFolderPrefix(), number)
+}
+
+// boardWorktree matches a folder made by one of the project's boards, with
+// the board's profile, if any, and the card number.
+var boardWorktree = regexp.MustCompile(`^drover-(?:(` + store.ProfilePattern + `)-)?([0-9]+)$`)
+
+// folderBoard is the profile of the board that made folder, "" for the main
+// board; ok is false when no board made it.
+func folderBoard(folder string) (profile string, ok bool) {
+	m := boardWorktree.FindStringSubmatch(folder)
+	if m == nil {
+		return "", false
+	}
+	return m[1], true
+}
+
+// madeByABoard reports whether path is in a worktree that this or another of
+// the project's boards made.
+func (e *Engine) madeByABoard(path string) bool {
 	if claude.Within(filepath.Join(e.Root, config.DefaultWorktreesDir), path) {
 		return true
 	}
-	rel, err := filepath.Rel(e.worktreesDir(), path)
-	if err != nil || !filepath.IsLocal(rel) {
-		return false
-	}
-	folder, _, _ := strings.Cut(rel, string(filepath.Separator))
-	number, ok := strings.CutPrefix(folder, worktreeFolderPrefix)
+	folder, ok := worktreeSubfolder(e.worktreesDir(), path)
 	if !ok {
 		return false
 	}
-	_, err = strconv.ParseUint(number, 10, 64)
-	return err == nil
+	_, ok = folderBoard(folder)
+	return ok
+}
+
+// ownsWorktree reports whether path is in one of this board's folders of the
+// configured worktrees directory, or, for the main board, anywhere under the
+// default one except in a profile's folders.
+func (e *Engine) ownsWorktree(path string) bool {
+	if folder, ok := worktreeSubfolder(filepath.Join(e.Root, config.DefaultWorktreesDir), path); ok {
+		profile, made := folderBoard(folder)
+		if made && profile == store.Profile() || !made && store.Profile() == "" {
+			return true
+		}
+	}
+	folder, ok := worktreeSubfolder(e.worktreesDir(), path)
+	if !ok {
+		return false
+	}
+	profile, made := folderBoard(folder)
+	return made && profile == store.Profile()
+}
+
+// worktreeSubfolder is the folder of dir that path is in.
+func worktreeSubfolder(dir, path string) (string, bool) {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", false
+	}
+	folder, _, _ := strings.Cut(rel, string(filepath.Separator))
+	return folder, true
 }
 
 // ReloadBoard picks up a settings change straight away rather than on the next tick.
@@ -304,6 +483,7 @@ func (e *Engine) reload(notice bool) {
 	e.boardStamp = stamp
 	if err == nil {
 		e.board, e.boardFound = board, found
+		e.version.Add(1)
 	}
 	e.mu.Unlock()
 	if err != nil {
@@ -343,8 +523,8 @@ func (e *Engine) migrateTodo() {
 			moved++
 			drop := false
 			if drives {
-				_, leftRunning := e.stopSessions(owner, "", store.StatusSuspended)
-				drop = !leftRunning
+				_, err := e.stopSessions(owner, "", store.StatusSuspended)
+				drop = err == nil
 			}
 			e.with(func() {
 				if drop {
@@ -497,7 +677,7 @@ func (e *Engine) discardCard(t, owner *store.Task) error {
 	branch, unrecorded := t.Branch, ""
 	base, defaultBase := t.BaseBranch, e.board.DefaultBaseBranch
 	if t.WorktreePath == "" && e.isRepo {
-		folder := filepath.Join(e.board.WorktreesPath(e.Root), fmt.Sprintf("%s%d", worktreeFolderPrefix, t.Number))
+		folder := filepath.Join(e.board.WorktreesPath(e.Root), worktreeFolder(t.Number))
 		if _, err := os.Stat(filepath.Join(folder, ".git")); err == nil {
 			unrecorded, branch = folder, gitx.BranchName(t.Title, t.ID)
 		}
@@ -668,11 +848,17 @@ func (e *Engine) ArchiveTask(id string, archived, force bool) error {
 		if archived {
 			t.AddLog("Archived")
 		} else {
-			t.UpdatedAt = time.Now()
-			t.AddLog("Restored from the archive")
+			restore(t)
 		}
 	})
 	return nil
+}
+
+// restore brings an archived card back to the board. Called with mu held.
+func restore(t *store.Task) {
+	t.Archived = false
+	t.UpdatedAt = time.Now()
+	t.AddLog("Restored from the archive")
 }
 
 // ArchiveColumn archives every card in a Done column that isn't hidden and
@@ -707,17 +893,20 @@ func (e *Engine) archiveStale(now time.Time) func() {
 	}
 	var owners []string
 	for _, t := range e.state.Tasks {
-		if t.Archived {
+		if t.Archived || now.Sub(t.UpdatedAt) <= after {
 			continue
 		}
 		if col, _, _ := e.board.Column(t.ColumnID); !col.IsDone() {
 			continue
 		}
-		if now.Sub(t.UpdatedAt) > after {
-			t.Archived = true
-			t.AddLog("Archived after " + e.board.ArchiveDoneAfter + " in Done")
-			owners = append(owners, e.owner(t).ID)
+		owner := e.owner(t)
+		if agentRunning(owner) {
+			continue
 		}
+		t.Archived = true
+		e.touch()
+		t.AddLog("Archived after " + e.board.ArchiveDoneAfter + " in Done")
+		owners = append(owners, owner.ID)
 	}
 	if len(owners) == 0 {
 		return nil
@@ -864,6 +1053,7 @@ func (e *Engine) stopOrDefer(owner *store.Task) {
 	if busy {
 		sess.StopPending = true
 		sess.RespawnPending = false
+		e.touch()
 		wait = stopWait(sess)
 	}
 	e.mu.Unlock()
@@ -892,17 +1082,23 @@ func (e *Engine) Start(id string) error {
 	if t == nil {
 		return errors.New("task not found")
 	}
+	return e.startLocked(t, owner, "")
+}
+
+// startLocked is Start with the group lock held, typing message once the
+// agent is ready.
+func (e *Engine) startLocked(card, owner *store.Task, message string) error {
 	if err := e.externalCheck(owner); err != nil {
 		return err
 	}
-	col, err := e.startColumn(t)
+	col, err := e.startColumn(card)
 	if err != nil {
 		return err
 	}
 	e.mu.Lock()
 	entering := len(owner.Sessions) == 0 && col.IsAgent()
 	e.mu.Unlock()
-	return e.activate(t, col, col, "", entering, true)
+	return e.activate(card, col, col, message, entering, true)
 }
 
 // TakeOver kills the process running the task's conversation in another
@@ -954,34 +1150,59 @@ func (e *Engine) externalLive(t *store.Task) (claude.Live, bool) {
 	return claude.Live{}, false
 }
 
-// startColumn returns the column t's agent would run in, or an error when the
-// card is in Done.
+// startColumn returns the column t's agent would run in. A card in Done is
+// refused while it shares its agent with a card outside Done, which drives it.
 func (e *Engine) startColumn(t *store.Task) (config.Column, error) {
 	e.mu.Lock()
 	col, _, _ := e.board.Column(t.ColumnID)
 	if t.Quick {
 		col = e.board.QuickColumn()
 	}
-	e.mu.Unlock()
-	if col.IsDone() {
-		return col, fmt.Errorf("move the task out of %s to start an agent", col.Name)
+	if !col.IsDone() {
+		e.mu.Unlock()
+		return col, nil
 	}
+	for _, m := range store.Members(e.state.Tasks, e.owner(t)) {
+		if mc, _, _ := e.board.Column(m.ColumnID); m != t && !mc.IsDone() {
+			e.mu.Unlock()
+			return col, fmt.Errorf("#%d shares its agent with #%d in %s; start it there", t.Number, m.Number, mc.Name)
+		}
+	}
+	e.mu.Unlock()
+	e.with(func() {
+		if t.Archived {
+			restore(t)
+		}
+		t.UpdatedAt = time.Now()
+	})
 	return col, nil
 }
 
 // Suspend stops the task's agents but keeps their conversations to resume.
 func (e *Engine) Suspend(id string) {
+	if err := e.suspend(id); errors.Is(err, errNoRunningAgent) {
+		e.notify("%v", err)
+	}
+}
+
+var errNoRunningAgent = errors.New("no running agent")
+
+// suspend is Suspend that reports a task with nothing to stop as
+// errNoRunningAgent, and why an agent could not be stopped as an error.
+func (e *Engine) suspend(id string) error {
 	t, owner, unlock := e.lockGroup(id)
 	defer unlock()
 	if t == nil {
-		return
+		return errors.New("task not found")
 	}
-	stopped, leftRunning := e.stopSessions(owner, "", store.StatusSuspended)
+	stopped, err := e.stopSessions(owner, "", store.StatusSuspended)
 	if stopped > 0 {
 		e.logf(t, "Agent suspended")
-	} else if !leftRunning {
-		e.notify("#%d has no running agent", t.Number)
 	}
+	if err == nil && stopped == 0 {
+		err = fmt.Errorf("#%d has %w", t.Number, errNoRunningAgent)
+	}
+	return err
 }
 
 // Handoff is an agent SuspendAll stopped. SessionID is the conversation to
@@ -1017,6 +1238,7 @@ func (e *Engine) SuspendAll() []Handoff {
 			if s.Started {
 				h.SessionID = s.AgentSessionID
 				s.HandedOff = true
+				e.touch()
 			}
 			out = append(out, h)
 		}
@@ -1096,7 +1318,7 @@ func (e *Engine) ensureWorktree(t *store.Task, col config.Column, busyID string)
 		branch = gitx.BranchName(title, id)
 	}
 	e.setBusy(busyID, "creating worktree")
-	path, err = gitx.CreateWorktree(e.Root, e.worktreesDir(), fmt.Sprintf("%s%d", worktreeFolderPrefix, number), branch, resolved)
+	path, err = gitx.CreateWorktree(e.Root, e.worktreesDir(), worktreeFolder(number), branch, resolved)
 	if err == nil {
 		if board.LinkUntracked {
 			err = gitx.LinkFiles(e.Root, path, e.worktreesDir(), board.LinkFiles, board.LinkExclude)
@@ -1289,9 +1511,9 @@ func (e *Engine) removeWorktree(t *store.Task) error {
 	return nil
 }
 
-// freeWorktree removes owner's worktree once every card sharing it is
-// archived; pending counts as archived. A dirty worktree is kept unless force
-// is set, and ErrDirty is returned.
+// freeWorktree suspends owner's agent and removes its worktree once every card
+// sharing it is archived; pending counts as archived. A dirty worktree is kept,
+// with the agent, unless force is set, and ErrDirty is returned.
 func (e *Engine) freeWorktree(owner, pending *store.Task, force bool) error {
 	e.mu.Lock()
 	idle := true
@@ -1300,13 +1522,32 @@ func (e *Engine) freeWorktree(owner, pending *store.Task, force bool) error {
 	}
 	path := owner.WorktreePath
 	e.mu.Unlock()
-	if !idle || path == "" || !e.isRepo || !e.ownsWorktree(path) {
+	if !idle {
 		return nil
 	}
-	if !force && gitx.Dirty(path, e.Root) {
+	removable := path != "" && e.isRepo && e.ownsWorktree(path)
+	if removable && !force && gitx.Dirty(path, e.Root) {
 		return ErrDirty
 	}
+	if err := e.suspendRunning(owner); err != nil {
+		return err
+	}
+	if !removable {
+		return nil
+	}
 	return e.removeWorktree(owner)
+}
+
+// suspendRunning suspends owner's agent if it has one running or queued.
+func (e *Engine) suspendRunning(owner *store.Task) error {
+	e.mu.Lock()
+	running := agentRunning(owner)
+	e.mu.Unlock()
+	if !running {
+		return nil
+	}
+	_, err := e.stopSessions(owner, "", store.StatusSuspended)
+	return err
 }
 
 // releaseIdle removes owner's worktree if no card sharing it needs it any
@@ -1314,6 +1555,7 @@ func (e *Engine) freeWorktree(owner, pending *store.Task, force bool) error {
 func (e *Engine) releaseIdle(owner *store.Task) error {
 	err := e.freeWorktree(owner, nil, false)
 	if errors.Is(err, ErrDirty) {
+		e.suspendRunning(owner)
 		e.logf(owner, "Worktree kept: it has uncommitted changes")
 		return nil
 	}
@@ -1335,6 +1577,9 @@ func (e *Engine) releaseArchived(ownerIDs []string) {
 		var err error
 		if owner != nil {
 			err = e.freeWorktree(owner, nil, false)
+			if errors.Is(err, ErrDirty) {
+				e.suspendRunning(owner)
+			}
 		}
 		unlock()
 		switch {
@@ -1357,8 +1602,8 @@ func (e *Engine) releaseArchived(ownerIDs []string) {
 // board's own panes, and conversations Claude Code moved to a background
 // process whatever the session's status says. A conversation running in your
 // own terminal is left alone and reported. It returns how many sessions it
-// stopped and whether one was left running.
-func (e *Engine) stopSessions(t *store.Task, keep string, status store.SessionStatus) (stopped int, leftRunning bool) {
+// stopped and why any was left running.
+func (e *Engine) stopSessions(t *store.Task, keep string, status store.SessionStatus) (stopped int, err error) {
 	type candidate struct {
 		s           *store.Session
 		lastPID     int
@@ -1399,7 +1644,7 @@ func (e *Engine) stopSessions(t *store.Task, keep string, status store.SessionSt
 		tmux.Stop(name)
 	}
 	if len(candidates) == 0 {
-		return stopped, false
+		return stopped, nil
 	}
 
 	live := claude.Running()
@@ -1413,14 +1658,16 @@ func (e *Engine) stopSessions(t *store.Task, keep string, status store.SessionSt
 		}
 		if !l.Background() && !c.paneStopped {
 			e.logf(t, "Session %s still runs in another terminal (pid %d)", claude.ShortID(id), l.PID)
-			e.notify("#%d still runs in another terminal (pid %d); exit it there", t.Number, l.PID)
-			leftRunning = true
+			left := fmt.Errorf("#%d still runs in another terminal (pid %d); exit it there", t.Number, l.PID)
+			e.notify("%v", left)
+			err = errors.Join(err, left)
 			continue
 		}
-		if err := claude.Terminate(l.PID); err != nil {
-			e.logf(t, "Stopping session %s failed: %v", claude.ShortID(id), err)
-			e.notify("#%d: stopping its agent (pid %d) failed: %v", t.Number, l.PID, err)
-			leftRunning = true
+		if termErr := claude.Terminate(l.PID); termErr != nil {
+			e.logf(t, "Stopping session %s failed: %v", claude.ShortID(id), termErr)
+			left := fmt.Errorf("#%d: stopping its agent (pid %d) failed: %w", t.Number, l.PID, termErr)
+			e.notify("%v", left)
+			err = errors.Join(err, left)
 			continue
 		}
 		if !c.paneStopped {
@@ -1428,7 +1675,7 @@ func (e *Engine) stopSessions(t *store.Task, keep string, status store.SessionSt
 			e.logf(t, "Stopped background session %s", claude.ShortID(id))
 		}
 	}
-	return stopped, leftRunning
+	return stopped, err
 }
 
 // activate makes sure the agent for col is running in the task's worktree, or
@@ -1481,12 +1728,12 @@ func (e *Engine) activate(card *store.Task, col, from config.Column, message str
 	interrupt := busy && mode == "plan" && sess.PermissionMode != "plan" && !sess.RespawnPending
 	waits := changed && !busy && !later && restarts(sess, col, mode, worktree) && waitsForBackground(sess, mode)
 	name := ""
-	if waits {
+	if waits || busy {
 		sess.RespawnPending = true
+		e.touch()
 	}
 	if busy {
 		name = sess.Tmux
-		sess.RespawnPending = true
 	}
 	e.mu.Unlock()
 	if stale != "" {
@@ -1599,6 +1846,7 @@ func (e *Engine) moveIntoWorktree(cardID string) {
 	e.mu.Lock()
 	if s := owner.Sessions[key]; s != nil && s.Status == store.StatusRunning && settingsDiffer(s, cur, e.board.PermissionMode(cur), e.dirOf(owner)) {
 		s.RespawnPending = true
+		e.touch()
 		idle = s.Activity == store.ActivityIdle || s.Activity == store.ActivityStarting
 	}
 	e.mu.Unlock()
@@ -1810,10 +2058,12 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch claude.La
 	s.Cwd = worktree
 	s.ClearSchedules()
 	s.SpawnedAt = time.Now()
+	e.touch()
 	env := map[string]string{
 		"DROVER_TASK_ID":     t.ID,
 		"DROVER_TASK_NUMBER": fmt.Sprint(t.Number),
 		"DROVER_TASK_TITLE":  t.Title,
+		store.ProfileVar:     store.Profile(),
 	}
 	e.mu.Unlock()
 	launch.SystemPrompt = claude.BoardPrompt(e.exe)
@@ -1821,7 +2071,7 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch claude.La
 		launch.SystemPrompt = claude.QuickPrompt
 	}
 	tmux.Kill(name)
-	if err := tmux.NewAgentSession(name, worktree, launch.Argv(), env); err != nil {
+	if err := newAgentSession(name, worktree, launch.Argv(), env); err != nil {
 		e.with(func() {
 			s.Status = store.StatusExited
 			s.Activity = store.ActivityIdle
@@ -1867,6 +2117,7 @@ func (e *Engine) sendPending(t *store.Task, key string, p store.Pending) {
 	name := s.Tmux
 	if !ready {
 		s.Pending = append(s.Pending, p)
+		e.touch()
 		e.mu.Unlock()
 		return
 	}
@@ -1875,6 +2126,7 @@ func (e *Engine) sendPending(t *store.Task, key string, p store.Pending) {
 	s.TurnInVisit = true
 	s.TurnEndRow = p.Row
 	s.UpdatedAt = time.Now()
+	e.touch()
 	e.mu.Unlock()
 
 	defer e.lockTyping(name)()
@@ -1902,13 +2154,23 @@ func (e *Engine) lockTyping(name string) func() {
 	return typing.(*sync.Mutex).Unlock
 }
 
-// Send is the user typing a message for the task's current agent.
+// Send is the user typing a message for the task's current agent. A suspended
+// agent is resumed first and gets the message once it is ready.
 func (e *Engine) Send(id, text string) error {
 	card, t, unlock := e.lockGroup(id)
 	defer unlock()
 	e.mu.Lock()
 	if card != nil {
 		s := t.Sessions[store.MainSession]
+		if s != nil && s.Status == store.StatusSuspended {
+			driver := store.Driver(e.state.Tasks, t)
+			col, _, _ := e.board.Column(driver.ColumnID)
+			e.mu.Unlock()
+			if col.IsDone() {
+				return fmt.Errorf("#%d is in %s; resume its agent first", driver.Number, col.Name)
+			}
+			return e.startLocked(driver, t, text)
+		}
 		if s == nil || (s.Status != store.StatusRunning && s.Status != store.StatusQueued) {
 			t = nil
 		} else if s.StopPending {
@@ -1930,7 +2192,7 @@ func (e *Engine) Send(id, text string) error {
 func (e *Engine) LiveSession(id string) (string, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	card := e.find(id)
+	card := e.active(id)
 	if card == nil {
 		return "", false
 	}
@@ -1958,7 +2220,7 @@ func (e *Engine) liveSession(card *store.Task) (string, bool) {
 func (e *Engine) ExternalAttach(id string) (*exec.Cmd, bool) {
 	var owner *store.Task
 	e.mu.Lock()
-	if card := e.find(id); card != nil {
+	if card := e.active(id); card != nil {
 		owner = e.owner(card)
 	}
 	e.mu.Unlock()

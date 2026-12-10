@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/aapzu/drover/internal/store"
 )
 
 func writeRepoFile(t *testing.T, root, name, content string) {
@@ -165,5 +167,21 @@ func TestMigrateIgnoresEmptyLocalValues(t *testing.T) {
 	board, _, err := Load(root)
 	if a, _, _ := board.Column("a"); err != nil || a.ModelOverride != "haiku" || a.Color != "" || board.WorktreesDir != "a" {
 		t.Errorf("a=%+v dir=%q err=%v", a, board.WorktreesDir, err)
+	}
+}
+
+func TestMigrateRepoFilesSeedsAProfileWhoseDirExists(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	root := t.TempDir()
+	os.MkdirAll(store.MainDir(root), 0o755)
+	os.WriteFile(filepath.Join(store.MainDir(root), FileName), []byte(`{"maxConcurrent":3}`), 0o644)
+	t.Setenv(store.ProfileVar, "review")
+	os.MkdirAll(store.Dir(root), 0o755)
+
+	if _, err := MigrateRepoFiles(root); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(ProjectPath(root)); string(got) != `{"maxConcurrent":3}` {
+		t.Errorf("profile settings = %q, want the main board's", got)
 	}
 }
