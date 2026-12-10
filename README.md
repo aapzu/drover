@@ -260,8 +260,9 @@ When an Executing agent finishes a turn and its reply asks you for a decision or
   Moving a card never removes it: Done suspends the agent and keeps the
   worktree, and archiving the card suspends the agent again and removes it,
   asking first if there are uncommitted changes. To reopen a finished card,
-  press `r` on it in Done (or run `drover resume`): its agent resumes there, and the card is restored if
-  it was archived. `archiveDoneAfter` skips a card while its agent runs. Branches are never deleted, except the unused one of a
+  press `r` on it in Done (or run `drover resume`): its agent resumes there,
+  and the card is restored if it was archived. `archiveDoneAfter` skips a card
+  while its agent runs. Branches are never deleted, except the unused one of a
   new session left empty.
 - **Worktree setup.** With `"linkUntracked": true`, each new worktree gets
   symlinks to what git doesn't track in the main checkout, gitignored files

@@ -3227,6 +3227,64 @@ func TestStartInDoneLeavesASharedAgentToItsOtherCard(t *testing.T) {
 	}
 }
 
+func TestStartInDoneRestartsTheArchiveClock(t *testing.T) {
+	e, _ := running(t)
+	id, _ := finishedCard(t, e, "Old", false)
+	e.with(func() {
+		e.board.ArchiveDoneAfter = "7d"
+		e.find(id).UpdatedAt = time.Now().Add(-8 * 24 * time.Hour)
+	})
+	if err := e.Start(id); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, "the agent to resume", mainRunning)
+	e.Suspend(id)
+	e.with(func() { e.archiveStale(time.Now()) })
+	if cardWithID(e, id).Archived {
+		t.Error("a card just resumed in Done was archived as stale")
+	}
+}
+
+func TestArchiveSuspendsAnAgentWithoutItsOwnWorktree(t *testing.T) {
+	e, _ := running(t)
+	task := e.CreateTask("Root", "")
+	e.with(func() { task.ColumnID, task.WorktreePath = "done", e.Root })
+	if err := e.Start(task.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, "the agent to start", mainRunning)
+	if err := e.ArchiveTask(task.ID, true, false); err != nil {
+		t.Fatal(err)
+	}
+	card := cardWithID(e, task.ID)
+	if s := card.Sessions[store.MainSession]; !card.Archived || s.Status != store.StatusSuspended {
+		t.Errorf("archived=%v status=%s, want archived and suspended", card.Archived, s.Status)
+	}
+}
+
+func TestSharedAgentInDoneRunsUntilEveryCardIsArchived(t *testing.T) {
+	e, _ := running(t)
+	ownerID, path := finishedCard(t, e, "Owner", false)
+	sibling := &store.Task{ID: "sibling", Number: 99, Title: "Sibling", ColumnID: "done", GroupID: ownerID, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	e.with(func() { e.state.Tasks = append(e.state.Tasks, sibling) })
+	if err := e.Start(sibling.ID); err != nil {
+		t.Fatalf("Start on the sibling: %v", err)
+	}
+	waitForAll(t, e, "the shared agent to resume", func([]*store.Task) bool { return mainRunning(cardWithID(e, ownerID)) })
+	if err := e.ArchiveTask(ownerID, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if !mainRunning(cardWithID(e, ownerID)) || !exists(path) {
+		t.Error("archiving one of two cards stopped their shared agent or removed its worktree")
+	}
+	if err := e.ArchiveTask(sibling.ID, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if mainRunning(cardWithID(e, ownerID)) || exists(path) {
+		t.Error("archiving the last card kept the shared agent or its worktree")
+	}
+}
+
 func TestArchiveTaskKeepsAReopenedAgentUntilForced(t *testing.T) {
 	e, _ := running(t)
 	id, path := finishedCard(t, e, "Dirty", true)

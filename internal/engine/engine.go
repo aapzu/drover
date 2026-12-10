@@ -1529,7 +1529,9 @@ func (e *Engine) freeWorktree(owner, pending *store.Task, force bool) error {
 	if removable && !force && gitx.Dirty(path, e.Root) {
 		return ErrDirty
 	}
-	e.suspendRunning(owner)
+	if err := e.suspendRunning(owner); err != nil {
+		return err
+	}
 	if !removable {
 		return nil
 	}
@@ -1537,13 +1539,15 @@ func (e *Engine) freeWorktree(owner, pending *store.Task, force bool) error {
 }
 
 // suspendRunning suspends owner's agent if it has one running or queued.
-func (e *Engine) suspendRunning(owner *store.Task) {
+func (e *Engine) suspendRunning(owner *store.Task) error {
 	e.mu.Lock()
 	running := agentRunning(owner)
 	e.mu.Unlock()
-	if running {
-		e.stopSessions(owner, "", store.StatusSuspended)
+	if !running {
+		return nil
 	}
+	_, err := e.stopSessions(owner, "", store.StatusSuspended)
+	return err
 }
 
 // releaseIdle removes owner's worktree if no card sharing it needs it any
@@ -1551,6 +1555,7 @@ func (e *Engine) suspendRunning(owner *store.Task) {
 func (e *Engine) releaseIdle(owner *store.Task) error {
 	err := e.freeWorktree(owner, nil, false)
 	if errors.Is(err, ErrDirty) {
+		e.suspendRunning(owner)
 		e.logf(owner, "Worktree kept: it has uncommitted changes")
 		return nil
 	}
