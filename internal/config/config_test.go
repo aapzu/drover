@@ -721,6 +721,32 @@ func TestFind(t *testing.T) {
 	}
 }
 
+func TestFindFromPrefersTheLaneOfTheCard(t *testing.T) {
+	board := Default()
+	main, _, _ := board.Column("executing")
+	review, _, _ := board.Column("triage")
+	orphan := Column{ID: "gone"}
+	for _, tc := range []struct {
+		ref    string
+		from   Column
+		wantID string
+	}{
+		{"Done", review, "review-done"},
+		{"DONE", review, "review-done"},
+		{"Done", main, "done"},
+		{"Done", orphan, "done"},
+		{"done", review, "done"},
+		{"review-done", main, "review-done"},
+		{"Planning", review, "planning"},
+		{"missing", review, ""},
+	} {
+		col, ok := board.FindFrom(tc.ref, tc.from)
+		if col.ID != tc.wantID || ok != (tc.wantID != "") {
+			t.Errorf("FindFrom(%q, %s) = %q, %v, want %q", tc.ref, tc.from.ID, col.ID, ok, tc.wantID)
+		}
+	}
+}
+
 func TestLoadRejectsAnInvalidBoard(t *testing.T) {
 	cases := []struct {
 		name, shared, wantErr string

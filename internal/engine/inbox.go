@@ -175,13 +175,22 @@ func (e *Engine) inboxImport(ref string, first, col config.Column) (inbox.Result
 
 func (e *Engine) inboxMove(r inbox.Request) (inbox.Result, error) {
 	res := inbox.Result{Number: r.Number}
-	id, err := e.taskID(r.Number)
-	if err != nil {
-		return res, err
+	e.mu.Lock()
+	t := e.byNumber(r.Number)
+	var id string
+	var col config.Column
+	found := false
+	if t != nil {
+		id = t.ID
+		from, _, _ := e.board.Column(t.ColumnID)
+		col, found = e.board.FindFrom(r.Column, from)
 	}
-	col, err := e.findColumn(r.Column)
-	if err != nil {
-		return res, err
+	e.mu.Unlock()
+	switch {
+	case t == nil:
+		return res, fmt.Errorf("no card #%d", r.Number)
+	case !found:
+		return res, fmt.Errorf("unknown column %q", r.Column)
 	}
 	if err := e.Move(id, col.ID, MoveOptions{}); err != nil {
 		return res, err
