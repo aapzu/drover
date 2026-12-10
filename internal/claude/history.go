@@ -47,6 +47,8 @@ type Live struct {
 	Spare     bool   `json:"spare"`
 	Kind      string `json:"kind"`
 	UpdatedAt int64  `json:"updatedAt"`
+	// StatusUpdatedAt is when Status last changed, in Unix milliseconds.
+	StatusUpdatedAt int64 `json:"statusUpdatedAt"`
 }
 
 func (l Live) Busy() bool { return l.Status == "busy" }
