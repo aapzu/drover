@@ -141,6 +141,10 @@ type Model struct {
 	previewAt   time.Time
 	follow      string
 	followUntil time.Time
+
+	boardFirstCol string
+	boardFirst    int
+
 	// previewScroll is how many lines above the bottom the preview shows.
 	previewScroll              int
 	previewHistory             int
@@ -657,6 +661,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.cards = &boardCache{}
 	next, cmd := m.dispatch(msg)
 	nm := next.(Model)
+	nm.keepBoardScroll()
 	nm.cards = nil
 	return nm, cmd
 }
@@ -671,6 +676,17 @@ func (m Model) dispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m.handle(msg)
+}
+
+// keepBoardScroll remembers where the cursor's column is scrolled to, so the
+// next layout starts from what is on screen now.
+func (m *Model) keepBoardScroll() {
+	if m.snap.Board == nil {
+		return
+	}
+	if cols := m.columns(); m.col < len(cols) {
+		m.boardFirstCol, m.boardFirst = cols[m.col].ID, m.layout().firstShown(m.col)
+	}
 }
 
 // updateAndFollowSelection captures the agent of a card that a key or the
