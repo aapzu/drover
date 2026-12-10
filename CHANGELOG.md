@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.38.2](https://github.com/aapzu/drover/compare/v0.38.1...v0.38.2) - 2026-12-10
+
+- Waiting for me is now Waiting for you. Cards move there only when the agent waits for your answer, and show needs you only while a prompt is open.
+
 ## [0.38.1](https://github.com/aapzu/drover/compare/v0.38.0...v0.38.1) - 2026-12-10
 
 - Stop showing finished agents as waiting for you, and heal missed hook events ([#235](https://github.com/aapzu/drover/pull/235))
