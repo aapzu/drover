@@ -7,7 +7,8 @@ import (
 	"strings"
 )
 
-// MergeAction is what merging a pull request would do right now. It is stored
+// MergeAction is what merging a pull request would do right now, or for a pull
+// request you review, what approving it would do. It is stored
 // in the project state, so the values must stay as they are.
 type MergeAction string
 
@@ -16,12 +17,14 @@ const (
 	MergeNow        MergeAction = "merge"
 	MergeAuto       MergeAction = "auto"
 	MergeCancelAuto MergeAction = "disable-auto"
+	MergeApprove    MergeAction = "approve"
 )
 
 var mergeText = map[MergeAction]struct{ label, busy, prompt, done string }{
 	MergeNow:        {"merge", "merging", "Merge PR #%[1]d (%[2]s)? (y/N)", "Merging PR #%[1]d"},
 	MergeAuto:       {"auto merge", "enabling auto merge", "Auto merge PR #%[1]d (%[2]s) once its requirements are met? (y/N)", "PR #%[1]d merges once its requirements are met"},
 	MergeCancelAuto: {"cancel auto merge", "cancelling auto merge", "Cancel auto merge on PR #%[1]d? (y/N)", "Cancelled auto merge on PR #%[1]d"},
+	MergeApprove:    {"approve", "approving", "Approve PR #%[1]d? (y/N)", "Approved PR #%[1]d"},
 }
 
 // Label is how the action reads in the footer.
@@ -78,6 +81,18 @@ func (p PR) MergeAction(autoAllowed bool) (MergeAction, string) {
 	return MergeNone, "GitHub hasn't worked out whether it can merge yet"
 }
 
+// ApproveAction is MergeApprove while me can approve the pull request at its
+// head, or MergeNone and why not.
+func (p PR) ApproveAction(me string) (MergeAction, string) {
+	if p.State != "OPEN" {
+		return MergeNone, "it is " + strings.ToLower(p.State)
+	}
+	if r := p.ReviewedBy(me); r.State == "APPROVED" && r.Commit.OID == p.HeadSHA {
+		return MergeNone, "you already approved it"
+	}
+	return MergeApprove, ""
+}
+
 // RepoSettings is how merging works in a repository.
 type RepoSettings struct {
 	AutoMerge bool   `json:"autoMergeAllowed"`
@@ -127,6 +142,8 @@ func Merge(dir, url string, action MergeAction, s RepoSettings, headSHA string) 
 		return errors.New("gh pr merge: no head commit to guard the merge with")
 	}
 	switch action {
+	case MergeApprove:
+		return approve(dir, url, headSHA)
 	case MergeNow:
 		args = append(args, s.Flag(), "--match-head-commit", headSHA)
 	case MergeAuto:
@@ -137,5 +154,20 @@ func Merge(dir, url string, action MergeAction, s RepoSettings, headSHA string) 
 		return fmt.Errorf("gh pr merge: unknown action %q", action)
 	}
 	_, err := run(dir, "gh pr merge", args...)
+	return err
+}
+
+// approve approves the pull request at url as of headSHA, so a commit pushed
+// since then is not approved with it.
+func approve(dir, url, headSHA string) error {
+	m := prURL.FindStringSubmatch(url)
+	if m == nil {
+		return fmt.Errorf("gh api: %q is not a pull request URL", url)
+	}
+	if headSHA == "" {
+		return errors.New("gh api: no head commit to approve")
+	}
+	path := fmt.Sprintf("repos/%s/%s/pulls/%d/reviews", m[2], m[3], Number(url))
+	_, err := run(dir, "gh api", "api", "--hostname", m[1], "-X", "POST", path, "-f", "event=APPROVE", "-f", "commit_id="+headSHA)
 	return err
 }

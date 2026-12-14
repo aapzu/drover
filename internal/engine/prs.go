@@ -381,6 +381,8 @@ func (e *Engine) refreshPR(id string) {
 	if err == nil && review {
 		if me, err = e.login(); err != nil {
 			err = fmt.Errorf("can't tell whether it is yours, so the card stays put: %w", err)
+		} else {
+			action, _ = info.ApproveAction(me)
 		}
 	}
 	if err == nil && !review && info.State == "OPEN" {

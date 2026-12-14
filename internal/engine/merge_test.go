@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/aapzu/drover/internal/gh"
+	"github.com/aapzu/drover/internal/store"
 )
 
 // mergeGh puts a gh on PATH that answers pr view with view, the repository's
@@ -110,15 +111,25 @@ func TestRefreshPRMergesAreNotOfferedForAPRInTheMergeQueue(t *testing.T) {
 	}
 }
 
-func TestRefreshPRLeavesReviewPRsWithoutAMergeAction(t *testing.T) {
-	pathGh(t, "case \"$*\" in\n*\"api user\"*) echo me;;\n*\"pr view\"*) echo '"+prView("OPEN", "CLEAN", `,"author":{"login":"them"}`)+"';;\n*isInMergeQueue*) echo false;;\nesac")
-	e := boardEngine(t, prFlowBoard)
-	card := prCard(e)
-	card.PR.Review = true
-	card.PR.MergeAction, card.PR.AutoMerge = gh.MergeNow, true
-	e.refreshPR(card.ID)
-	if card.PR.MergeAction != "" || card.PR.AutoMerge {
-		t.Errorf("a PR you review got MergeAction %q, AutoMerge %v", card.PR.MergeAction, card.PR.AutoMerge)
+func TestRefreshPROffersToApproveAReviewPRUntilYouApproveItsHead(t *testing.T) {
+	for name, tc := range map[string]struct {
+		reviews string
+		want    gh.MergeAction
+	}{
+		"unreviewed":        {"", gh.MergeApprove},
+		"approved earlier":  {`,"latestReviews":[{"author":{"login":"me"},"state":"APPROVED","submittedAt":"2026-01-01T00:00:00Z","commit":{"oid":"old"}}]`, gh.MergeApprove},
+		"approved its head": {approvedByMe, gh.MergeNone},
+	} {
+		t.Run(name, func(t *testing.T) {
+			approveGh(t, prView("OPEN", "CLEAN", `,"author":{"login":"them"}`+tc.reviews))
+			e := boardEngine(t, prFlowBoard)
+			card := reviewPRCard(e)
+			card.PR.AutoMerge = true
+			e.refreshPR(card.ID)
+			if card.PR.MergeAction != tc.want || card.PR.AutoMerge {
+				t.Errorf("MergeAction %q, AutoMerge %v; want %q", card.PR.MergeAction, card.PR.AutoMerge, tc.want)
+			}
+		})
 	}
 }
 
@@ -140,8 +151,6 @@ func TestPlanMergeSaysWhyThereIsNothingToDo(t *testing.T) {
 		"conflicts":                  {view: prView("OPEN", "DIRTY", ""), settings: squashAuto, want: "merge conflicts"},
 		"a draft":                    {view: prView("OPEN", "CLEAN", `,"isDraft":true`), settings: squashAuto, want: "draft"},
 		"pending without auto merge": {view: prView("OPEN", "BLOCKED", ""), settings: squashOnly, want: "auto-merge is off"},
-		"a review card": {view: prView("OPEN", "CLEAN", ""), settings: squashAuto, want: "reviews a pull request",
-			change: func(e *Engine) { e.state.Tasks[0].PR.Review = true }},
 		"no PR": {view: prView("OPEN", "CLEAN", ""), settings: squashAuto, want: "no pull request",
 			change: func(e *Engine) { e.state.Tasks[0].PR = nil }},
 	} {
@@ -299,5 +308,82 @@ echo '`+squashAuto+`'`)
 	wg.Wait()
 	if got, _ := os.ReadFile(calls); strings.Count(string(got), "x") != 1 {
 		t.Errorf("gh ran %d times", strings.Count(string(got), "x"))
+	}
+}
+
+// approveGh puts a gh on PATH that answers pr view with view, the signed-in
+// user with "me", and records every approval's arguments in the file it returns.
+func approveGh(t *testing.T, view string) string {
+	t.Helper()
+	approvals := filepath.Join(t.TempDir(), "approvals")
+	pathGh(t, `case "$*" in
+*"/reviews"*) echo "$@" >> "`+approvals+`";;
+*"pr view"*) echo '`+view+`';;
+*"api user"*) echo me;;
+esac`)
+	return approvals
+}
+
+func reviewPRCard(e *Engine) *store.Task {
+	card := prCard(e)
+	card.PR.Review = true
+	return card
+}
+
+const approvedByMe = `,"latestReviews":[{"author":{"login":"me"},"state":"APPROVED","submittedAt":"2026-01-01T00:00:00Z","commit":{"oid":"abc"}}]`
+
+func TestPlanMergeApprovesAReviewPRAtItsHead(t *testing.T) {
+	approveGh(t, prView("OPEN", "BLOCKED", ""))
+	e := boardEngine(t, prFlowBoard)
+	card := reviewPRCard(e)
+	plan, err := e.PlanMerge(card.ID)
+	if err != nil || plan.Action != gh.MergeApprove || plan.Number != 7 || plan.HeadSHA != "abc" {
+		t.Errorf("plan %+v, %v; want approving #7 at abc", plan, err)
+	}
+}
+
+func TestPlanMergeSaysWhyAReviewPRCannotBeApproved(t *testing.T) {
+	for name, tc := range map[string]struct{ view, want string }{
+		"closed":           {prView("CLOSED", "CLEAN", ""), "PR #7 can't be approved: it is closed"},
+		"approved at head": {prView("OPEN", "CLEAN", approvedByMe), "PR #7 can't be approved: you already approved it"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			approveGh(t, tc.view)
+			e := boardEngine(t, prFlowBoard)
+			card := reviewPRCard(e)
+			if _, err := e.PlanMerge(card.ID); err == nil || err.Error() != tc.want {
+				t.Errorf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestMergePRApprovesAReviewPRsHeadLogsAndRefreshes(t *testing.T) {
+	approvals := approveGh(t, prView("OPEN", "CLEAN", approvedByMe))
+	e := boardEngine(t, prFlowBoard)
+	card := reviewPRCard(e)
+	if err := e.MergePR(card.ID, MergePlan{Number: 7, URL: card.PR.URL, HeadSHA: "abc", Action: gh.MergeApprove}); err != nil {
+		t.Fatal(err)
+	}
+	argv, _ := os.ReadFile(approvals)
+	if got := strings.TrimSpace(string(argv)); got != "api --hostname github.com -X POST repos/o/r/pulls/7/reviews -f event=APPROVE -f commit_id=abc" {
+		t.Errorf("gh ran %q", got)
+	}
+	if !hasLog(card, "Approved PR #7") || card.PR.MyReview != "APPROVED" || card.PR.ReviewedSHA != "abc" || card.PR.MergeAction != gh.MergeNone {
+		t.Errorf("log %v, MyReview %q at %q, action %q", card.Log, card.PR.MyReview, card.PR.ReviewedSHA, card.PR.MergeAction)
+	}
+}
+
+func TestMergePRReportsAFailedApprovalAndRefreshes(t *testing.T) {
+	pathGh(t, `case "$*" in
+*"/reviews"*) echo 'Can not approve your own pull request' >&2; exit 1;;
+*"pr view"*) echo '`+prView("OPEN", "CLEAN", "")+`';;
+*"api user"*) echo me;;
+esac`)
+	e := boardEngine(t, prFlowBoard)
+	card := reviewPRCard(e)
+	err := e.MergePR(card.ID, MergePlan{Number: 7, URL: card.PR.URL, HeadSHA: "abc", Action: gh.MergeApprove})
+	if err == nil || !strings.Contains(err.Error(), "Can not approve") || hasLog(card, "Approved") || card.PR.HeadSHA != "abc" {
+		t.Errorf("err %v, log %v, head %q; want the error and the card refreshed", err, card.Log, card.PR.HeadSHA)
 	}
 }

@@ -487,6 +487,8 @@ more in that column), so a pile of merged PRs doesn't fill Done.
   one behind its base. The footer follows the once-a-minute refresh; the key
   checks the PR again and says why if there is nothing to do. After it runs,
   Drover refreshes the card at once rather than at the next refresh.
+  On a review card, `Y approve` approves the PR's head commit instead, after
+  asking; it's hidden once you've approved that commit.
 
 ### Following a PR to release
 
