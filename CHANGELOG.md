@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.42.0](https://github.com/aapzu/drover/compare/v0.41.1...v0.42.0) - 2026-12-14
+
+- Y on a review card approves its PR, after asking, and the footer offers it
+
 ## [0.41.1](https://github.com/aapzu/drover/compare/v0.41.0...v0.41.1) - 2026-12-14
 
 - Messages sent to an agent that is still starting, such as "The plan is approved" after it moves into its worktree, now submit instead of leaving a newline in the prompt.
