@@ -48,6 +48,7 @@ const (
 	modeSchedules
 	modeReviewLevel
 	modeQuick
+	modeNewModel
 )
 
 type tickMsg time.Time
@@ -169,6 +170,7 @@ type Model struct {
 
 	sendInput   textinput.Model
 	renameInput textinput.Model
+	modelInput  textinput.Model
 	filter      string
 	filterInput textinput.Model
 
@@ -244,6 +246,7 @@ func New(eng *engine.Engine) Model {
 		promptInput: ta,
 		sendInput:   si,
 		renameInput: ri,
+		modelInput:  newModelInput(),
 		filterInput: fi,
 		detail:      viewport.New(80, 20),
 		imp:         newImportState(),
@@ -691,6 +694,7 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.titleInput.Width = min(100, m.width-8)
 		m.sendInput.Width = max(20, m.width-14)
 		m.renameInput.Width = max(20, m.width-14)
+		m.modelInput.Width = max(20, m.width-24)
 		m.filterInput.Width = max(20, m.width-14)
 		m.configFilterInput.Width = max(20, m.width-14)
 		m.paletteInput.Width = max(20, m.paletteWidth()-10)
@@ -951,6 +955,8 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateSend(msg)
 		case modeRename:
 			return m.updateRename(msg)
+		case modeNewModel:
+			return m.updateNewModel(msg)
 		case modeMove:
 			return m.updateMove(msg)
 		case modeConfirm:
@@ -1454,12 +1460,9 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case "n":
-		m.setFlash("Starting a new session…")
-		eng := m.eng
-		return m, func() tea.Msg {
-			t, err := eng.NewSession()
-			return sessionStartedMsg{task: t, err: err, snap: eng.Snapshot()}
-		}
+		return m, m.startSession("")
+	case newModelKey:
+		return m, m.openNewModel()
 	case newReviewKey:
 		if !m.hasReviewLane() {
 			m.setFlash(noReviewLane)

@@ -53,7 +53,9 @@ type Task struct {
 	Prompt   string `json:"prompt"`
 	ColumnID string `json:"columnId"`
 	// Quick marks a session with no column and no PR handling.
-	Quick bool   `json:"quick,omitempty"`
+	Quick bool `json:"quick,omitempty"`
+	// Model, when set, replaces every column's model for this card's agent.
+	Model string `json:"model,omitempty"`
 	Issue *Issue `json:"issue,omitempty"`
 	PR    *PR    `json:"pr,omitempty"`
 	// GroupID is set on cards split off when one session opens several PRs.

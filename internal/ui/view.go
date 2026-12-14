@@ -170,6 +170,9 @@ func (m Model) renderFooter() string {
 	if m.mode == modeRename {
 		return " " + bold.Render("Rename ›") + " " + m.renameInput.View()
 	}
+	if m.mode == modeNewModel {
+		return " " + bold.Render("New card on model ›") + " " + m.modelInput.View()
+	}
 	if m.mode == modeFilter {
 		return " " + bold.Render("Filter ›") + " " + m.filterInput.View()
 	}
@@ -892,6 +895,7 @@ var helpKeys = [][2]string{
 	{"shift+↑↓", "extend the selection while moving the cursor"},
 	{"esc", "clear the selection, or the filter"},
 	{"n", "new card with an agent in the first column"},
+	{newModelKey, "new card with an agent on a model you pick; it keeps that model in every column"},
 	{newReviewKey, "new card with an agent in the review lane"},
 	{"e", "edit title and prompt"},
 	{"E", "rename card; suggests a title unless you type"},

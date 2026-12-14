@@ -42,6 +42,7 @@ type Request struct {
 	Prompt *string `json:"prompt,omitempty"`
 	Column string  `json:"column,omitempty"`
 	Linear string  `json:"linear,omitempty"`
+	Model  string  `json:"model,omitempty"`
 	Force  bool    `json:"force,omitempty"`
 }
 

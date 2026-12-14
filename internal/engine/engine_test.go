@@ -681,18 +681,21 @@ func TestSettingsDiffer(t *testing.T) {
 		mode string
 		dir  string
 		want bool
+		card store.Task
 	}{
-		{"inherited, hooks report a mode", store.Session{PermissionMode: "default", ModeInherited: true}, config.Column{}, "", "", false},
-		{"forced plan leaving for inherited", store.Session{PermissionMode: "plan"}, config.Column{}, "", "", true},
-		{"saved before ModeInherited", store.Session{PermissionMode: "auto"}, config.Column{}, "", "", true},
-		{"same forced mode", store.Session{PermissionMode: "acceptEdits"}, config.Column{}, "acceptEdits", "", false},
-		{"inherited entering a forced mode", store.Session{PermissionMode: "default", ModeInherited: true}, config.Column{}, "plan", "", true},
-		{"model differs", store.Session{PermissionMode: "plan", Model: "opus"}, config.Column{ModelOverride: "sonnet"}, "plan", "", true},
-		{"launched in the root, card has a worktree", store.Session{PermissionMode: "plan", Cwd: "/root"}, config.Column{}, "plan", "/root/wt", true},
-		{"launched in the worktree", store.Session{PermissionMode: "plan", Cwd: "/root/wt"}, config.Column{}, "plan", "/root/wt", false},
-		{"launch directory not recorded", store.Session{PermissionMode: "plan"}, config.Column{}, "plan", "/root/wt", false},
+		{"inherited, hooks report a mode", store.Session{PermissionMode: "default", ModeInherited: true}, config.Column{}, "", "", false, store.Task{}},
+		{"forced plan leaving for inherited", store.Session{PermissionMode: "plan"}, config.Column{}, "", "", true, store.Task{}},
+		{"saved before ModeInherited", store.Session{PermissionMode: "auto"}, config.Column{}, "", "", true, store.Task{}},
+		{"same forced mode", store.Session{PermissionMode: "acceptEdits"}, config.Column{}, "acceptEdits", "", false, store.Task{}},
+		{"inherited entering a forced mode", store.Session{PermissionMode: "default", ModeInherited: true}, config.Column{}, "plan", "", true, store.Task{}},
+		{"model differs", store.Session{PermissionMode: "plan", Model: "opus"}, config.Column{ModelOverride: "sonnet"}, "plan", "", true, store.Task{}},
+		{"card keeps its own model", store.Session{PermissionMode: "plan", Model: "haiku"}, config.Column{ModelOverride: "sonnet"}, "plan", "", false, store.Task{Model: "haiku"}},
+		{"card model differs", store.Session{PermissionMode: "plan", Model: "sonnet"}, config.Column{ModelOverride: "sonnet"}, "plan", "", true, store.Task{Model: "haiku"}},
+		{"launched in the root, card has a worktree", store.Session{PermissionMode: "plan", Cwd: "/root"}, config.Column{}, "plan", "/root/wt", true, store.Task{}},
+		{"launched in the worktree", store.Session{PermissionMode: "plan", Cwd: "/root/wt"}, config.Column{}, "plan", "/root/wt", false, store.Task{}},
+		{"launch directory not recorded", store.Session{PermissionMode: "plan"}, config.Column{}, "plan", "/root/wt", false, store.Task{}},
 	} {
-		if got := settingsDiffer(&tc.s, tc.col, tc.mode, tc.dir); got != tc.want {
+		if got := settingsDiffer(&tc.s, &tc.card, tc.col, tc.mode, tc.dir); got != tc.want {
 			t.Errorf("%s: settingsDiffer = %v, want %v", tc.name, got, tc.want)
 		}
 	}

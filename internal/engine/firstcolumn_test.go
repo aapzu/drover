@@ -631,10 +631,47 @@ func TestNewReviewSessionNeedsAnAgentInTheReviewLane(t *testing.T) {
 
 func TestAReviewedPRStaysOnTheCardStartedInTheReviewLane(t *testing.T) {
 	e := startWithBoard(t, reviewLaneBoard)
-	card := e.createTask("", "", "triage")
+	card := e.addTask(&store.Task{ColumnID: "triage"})
 	e.with(func() { e.addPRs(card, []string{"https://github.com/o/r/pull/7"}, true) })
 	tasks := e.Snapshot().Tasks
 	if len(tasks) != 1 || tasks[0].PR == nil || !tasks[0].PR.Review || tasks[0].PR.Number != 7 {
 		t.Errorf("the reviewed PR should sit on the card that reviews it: %+v", tasks)
+	}
+}
+
+func TestNewSessionWithModelKeepsItsModelInEveryColumn(t *testing.T) {
+	root, log := setupProject(t)
+	writeBoard(root, []byte(`{"columns":[
+	  {"id":"planning","name":"Planning","autoSpawn":true,"permissionMode":"plan","modelOverride":"opus","noWorktree":true},
+	  {"id":"exec","name":"Executing","autoSpawn":true,"permissionMode":"acceptEdits","modelOverride":"sonnet"},
+	  {"id":"done","name":"Done","role":"done"}]}`))
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runEngine(t, e)
+
+	task, err := e.NewSessionWithModel("haiku")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := waitFor(t, e, "the agent to start", func(t *store.Task) bool {
+		s := t.Sessions[store.MainSession]
+		return s != nil && s.Status == store.StatusRunning && s.Activity != store.ActivityStarting
+	})
+	if got.Model != "haiku" || got.Sessions[store.MainSession].Model != "haiku" {
+		t.Fatalf("card model %q, session model %q; want haiku", got.Model, got.Sessions[store.MainSession].Model)
+	}
+	if err := e.Move(task.ID, "exec", MoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	got = waitFor(t, e, "the agent to run in the worktree", inWorktree)
+	if s := got.Sessions[store.MainSession]; s.Model != "haiku" {
+		t.Errorf("after the move the agent runs %q, want haiku", s.Model)
+	}
+	for i, launch := range strings.Split(readFile(log), "---") {
+		if strings.Contains(launch, "--model") && !strings.Contains(launch, "--model\nhaiku") {
+			t.Errorf("launch %d isn't on haiku:\n%s", i, launch)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"time"
@@ -27,6 +28,11 @@ func (e *Engine) sessionColumn(owner *store.Task) config.Column {
 	}
 	col, _, _ := e.board.Column(store.Driver(e.state.Tasks, owner).ColumnID)
 	return col
+}
+
+// agentModel is the model owner's agent runs on: the card's own, or col's.
+func agentModel(owner *store.Task, col config.Column) string {
+	return cmp.Or(owner.Model, col.ModelOverride)
 }
 
 // live reports whether s is a running agent that has finished starting. A
@@ -169,7 +175,7 @@ func (e *Engine) handOver(old, heir *store.Task) {
 	}
 	heir.Sessions, old.Sessions = old.Sessions, nil
 	heir.WorktreePath, heir.Branch, heir.BaseBranch = old.WorktreePath, old.Branch, old.BaseBranch
-	heir.Visit, heir.SeenPRs = old.Visit, old.SeenPRs
+	heir.Visit, heir.SeenPRs, heir.Model = old.Visit, old.SeenPRs, old.Model
 	heir.ActiveCard = old.ActiveCard
 	if heir.ActiveCard == old.ID {
 		heir.ActiveCard = heir.ID

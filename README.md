@@ -63,7 +63,8 @@ Then bring in the Claude Code work you already have:
    switches to [Linear](#linear) or [GitHub](#github-issues) issues and
    [PRs to review](#importing-prs-to-review).
 2. Or press `n` to start a new card with an agent, or `ctrl+n` to start one
-   in the [review lane](#the-review-lane). For a throwaway session with no
+   in the [review lane](#the-review-lane). `K` asks for a model first, and the
+   card keeps that model in every column. For a throwaway session with no
    card, column or PR, press `w` and then `n` to start a
    [quick task](#quick-tasks).
 
@@ -152,7 +153,7 @@ Each column takes these fields:
 | `autoSpawn` | Makes an agent column. |
 | `keepAgent` | On a plain column: keeps a running agent when a card moves in, instead of suspending it. Not allowed with `autoSpawn` or Done. |
 | `permissionMode` | Passed as `claude --permission-mode`. Without it, the board's `defaultPermissionMode`, or Claude Code's own default. |
-| `modelOverride` | Passed as `claude --model`. Without it, the board's `defaultModel`, which defaults to `default`: Claude Code's own default model, as in `/model`. |
+| `modelOverride` | Passed as `claude --model`. Without it, the board's `defaultModel`, which defaults to `default`: Claude Code's own default model, as in `/model`. A card started on a model of its own (`K`, `drover add --model`) keeps it in every column. |
 | `effortOverride` | Passed as `claude --effort`. |
 | `planExitTarget` | Where a card goes once its plan is approved. Only meaningful in a column with `permissionMode` `plan`. |
 | `noWorktree` | On an agent column: runs the agent in the project root until the card has a worktree. The default Planning column sets it, so a new session starts without waiting for one. Moving the card into an agent column without it creates the worktree and resumes the conversation there (for a review-lane column, in the background; see [The review lane](#the-review-lane)). Use it only for agents that don't edit files, such as plan mode. |
@@ -760,6 +761,7 @@ drover list [--json]
 drover add "Fix the login bug" -p "Steps to reproduce…" -c planning
 drover add --linear DX-123
 drover add "Review PR 123" --review
+drover add "Try the refactor" --model haiku
 drover move 4 "In review"
 drover edit 4 --title "Fix signup" --prompt "…"
 drover rm 4
@@ -768,6 +770,8 @@ drover ask "which cards are waiting on review?"
 
 - Cards are addressed by the number `list` shows (`4`; quote it as `'#4'` if you
   write the `#`). Columns are ids or names. A prompt of `-` is read from stdin.
+- `add --model` gives the card a model of its own, used instead of every
+  column's `modelOverride`.
 - Without `--force`, `rm` fails when the card's worktree has uncommitted
   changes. `--force` discards them. The branch is kept.
 - `add` puts the card in the first column and starts no agent. `add -c` creates

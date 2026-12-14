@@ -118,13 +118,13 @@ func (e *Engine) inboxAdd(r inbox.Request) (inbox.Result, error) {
 		}
 	}
 	if r.Linear != "" {
-		return e.inboxImport(r.Linear, first, col)
+		return e.inboxImport(r.Linear, r.Model, first, col)
 	}
 	title := strings.TrimSpace(deref(r.Title))
 	if title == "" {
 		return inbox.Result{}, errors.New("a card needs a title")
 	}
-	task := e.createTask(title, deref(r.Prompt), col.ID)
+	task := e.addTask(&store.Task{Title: title, Prompt: deref(r.Prompt), ColumnID: col.ID, Model: r.Model})
 	res := inbox.Result{Number: task.Number, Title: task.Title, Column: col.Name}
 	switch {
 	case col.ID == first.ID:
@@ -146,7 +146,7 @@ func (e *Engine) inboxAdd(r inbox.Request) (inbox.Result, error) {
 // inboxImport imports the Linear issue into the first column and moves it to
 // col. The card stays in the first column when the move fails, because a card
 // that holds an issue is never discarded.
-func (e *Engine) inboxImport(ref string, first, col config.Column) (inbox.Result, error) {
+func (e *Engine) inboxImport(ref, model string, first, col config.Column) (inbox.Result, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	issue, err := e.LinearIssue(ctx, ref)
@@ -158,6 +158,9 @@ func (e *Engine) inboxImport(ref string, first, col config.Column) (inbox.Result
 		return inbox.Result{}, fmt.Errorf("%s is already on the board", issue.Key)
 	}
 	task := added[0]
+	if model != "" {
+		e.with(func() { task.Model = model })
+	}
 	res := inbox.Result{Number: task.Number, Title: task.Title, Column: first.Name}
 	if col.ID == first.ID {
 		return res, nil

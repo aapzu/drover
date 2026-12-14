@@ -22,6 +22,7 @@ type paletteCommand struct{ name, key string }
 
 var paletteCommands = []paletteCommand{
 	{"New card with an agent", "n"},
+	{"New card with an agent on a model you pick", newModelKey},
 	{"New review card with an agent", newReviewKey},
 	{"Attach to the agent's terminal, starting it if needed", "enter"},
 	{"Type into the agent from the preview", "tab"},

@@ -24,8 +24,8 @@ import (
 
 const cliUsage = `Change the board from outside it:
   drover list [--json]                      list the cards
-  drover add <title> [-p prompt] [-c column | --review]
-  drover add --linear <key or url> [-c column | --review]
+  drover add <title> [-p prompt] [-c column | --review] [--model m]
+  drover add --linear <key or url> [-c column | --review] [--model m]
   drover move <number> <column>
   drover edit <number> [--title t] [--prompt p]
   drover rm <number> [--force]
@@ -299,13 +299,14 @@ func agentState(owner *store.Task, col config.Column) string {
 
 func cmdAdd(root string, args []string) error {
 	fs := flag.NewFlagSet("add", flag.ContinueOnError)
-	var prompt, column, issue string
+	var prompt, column, issue, model string
 	review := fs.Bool("review", false, "")
 	fs.StringVar(&prompt, "p", "", "")
 	fs.StringVar(&prompt, "prompt", "", "")
 	fs.StringVar(&column, "c", "", "")
 	fs.StringVar(&column, "column", "", "")
 	fs.StringVar(&issue, "linear", "", "")
+	fs.StringVar(&model, "model", "", "")
 	rest, err := parseArgs(fs, args)
 	if err != nil {
 		return err
@@ -324,12 +325,12 @@ func cmdAdd(root string, args []string) error {
 		}
 		column = entry.ID
 	}
-	req := inbox.Request{Op: inbox.OpAdd, Column: column, Linear: issue}
+	req := inbox.Request{Op: inbox.OpAdd, Column: column, Linear: issue, Model: strings.TrimSpace(model)}
 	switch {
 	case issue != "" && (len(rest) > 0 || prompt != ""):
 		return errors.New("--linear takes the title and prompt from the issue")
 	case issue == "" && (len(rest) != 1 || strings.TrimSpace(rest[0]) == ""):
-		return errors.New("usage: drover add <title> [-p prompt] [-c column | --review]")
+		return errors.New("usage: drover add <title> [-p prompt] [-c column | --review] [--model m]")
 	}
 	if len(rest) == 1 {
 		req.Title = &rest[0]

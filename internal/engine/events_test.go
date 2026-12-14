@@ -559,6 +559,22 @@ func TestQueuedSessionWhoseWorktreeFailsExitsAndTellsYou(t *testing.T) {
 	}
 }
 
+func TestQueuedSessionLaunchesOnTheCardsModel(t *testing.T) {
+	e := bareEngine(t)
+	e.isRepo = true
+	card := &store.Task{ID: "t1", Number: 3, ColumnID: "exec", Model: "haiku", Sessions: map[string]*store.Session{
+		store.MainSession: {Key: store.MainSession, Status: store.StatusRunning, Activity: store.ActivityStarting, Tmux: "repo-3-gone"},
+	}}
+	e.state.Tasks = []*store.Task{card}
+	e.board = &config.Board{Columns: []config.Column{{ID: "exec", Name: "Executing", AutoSpawn: true, ModelOverride: "sonnet"}}}
+
+	e.launchQueued(card, store.MainSession)
+
+	if m := card.Sessions[store.MainSession].Model; m != "haiku" {
+		t.Errorf("queued launch on %q, want haiku", m)
+	}
+}
+
 func TestReviewPromptNominatesTheCardsOwnPR(t *testing.T) {
 	e := bareEngine(t)
 	task := &store.Task{ID: "t1", Number: 1, Title: "Review it", ColumnID: e.board.FirstColumn().ID}

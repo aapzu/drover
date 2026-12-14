@@ -110,6 +110,20 @@ func TestCLIAddIntoAColumnStartsTheCard(t *testing.T) {
 	}
 }
 
+func TestCLIAddWithAModelKeepsIt(t *testing.T) {
+	e, root := running(t)
+
+	res := ask(t, root, inbox.Request{Op: inbox.OpAdd, Title: ptr("Dark mode"), Column: "exec", Model: "haiku"})
+	if res.Error != "" {
+		t.Fatalf("add = %+v", res)
+	}
+	waitNotBusy(t, e)
+	c := cardNumbered(e, 1)
+	if s := c.Sessions[store.MainSession]; c.Model != "haiku" || s == nil || s.Model != "haiku" {
+		t.Errorf("want the card and its agent on haiku: %+v", c)
+	}
+}
+
 func TestCLIAddIntoAColumnWithoutAnAgent(t *testing.T) {
 	root, _ := setupProject(t)
 	writeBoard(root, []byte(`{"columns": [
@@ -337,6 +351,21 @@ func TestCLIAddLinearIntoAColumn(t *testing.T) {
 	}
 	if c := cardNumbered(e, 1); c.ColumnID != "done" || c.Issue == nil {
 		t.Errorf("imported card = %+v", c)
+	}
+}
+
+func TestCLIAddLinearWithAModelKeepsIt(t *testing.T) {
+	e, root := running(t)
+	e.linear = fakeLinearIssue(t)
+
+	res := ask(t, root, inbox.Request{Op: inbox.OpAdd, Linear: "DX-1", Column: "exec", Model: "haiku"})
+	if res.Error != "" {
+		t.Fatalf("add = %+v", res)
+	}
+	waitNotBusy(t, e)
+	c := cardNumbered(e, 1)
+	if s := c.Sessions[store.MainSession]; c.Model != "haiku" || s == nil || s.Model != "haiku" {
+		t.Errorf("want the imported card and its agent on haiku: %+v", c)
 	}
 }
 
