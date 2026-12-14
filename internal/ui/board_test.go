@@ -395,6 +395,8 @@ func TestMatchesSearchesCardIssueAndPRFields(t *testing.T) {
 		"github.com/acme/app/pull/42":         true,
 		"https://github.com/acme/app/pull/42": true,
 		"OCTOCAT":                             true,
+		"@octocat":                            true,
+		"@octo":                               true,
 		"octocat open approved":               true,
 		"linear.app dx-1":                     true,
 		"in progress":                         true,
@@ -409,6 +411,9 @@ func TestMatchesSearchesCardIssueAndPRFields(t *testing.T) {
 	}
 	if matches(&store.Task{Number: 1, Title: "x"}, "octocat") {
 		t.Error("a card without a PR matched a PR author")
+	}
+	if matches(&store.Task{Number: 1, Title: "x", PR: &store.PR{Number: 2}}, "@") {
+		t.Error("a PR without an author matched @")
 	}
 }
 
