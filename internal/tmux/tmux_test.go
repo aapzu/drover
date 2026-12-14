@@ -676,8 +676,6 @@ func TestSendTextAndScreen(t *testing.T) {
 	}
 }
 
-// Claude Code switches its tty out of line mode only once it has started; an
-// Enter typed before that reaches it as a newline instead of a submit.
 func TestSendTextWaitsForRawInput(t *testing.T) {
 	useSocket(t)
 

@@ -18,6 +18,7 @@ import (
 	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/term"
 	"golang.org/x/sys/unix"
 )
 
@@ -409,9 +410,7 @@ func Screen(name string) (string, error) {
 // SendText types a message into the agent and submits it. Multi-line text is
 // pasted as one bracketed paste so newlines do not submit early.
 func SendText(name, text string) error {
-	if err := waitRaw(name, rawTimeout); err != nil {
-		return err
-	}
+	waitRaw(name)
 	if err := WaitStable(name, stableTimeout); err != nil {
 		return err
 	}
@@ -459,23 +458,23 @@ func WaitStable(name string, timeout time.Duration) error {
 }
 
 // waitRaw returns once the pane's program reads its input unbuffered, or
-// after timeout. Keys typed while the tty is still in line mode, as it is
-// while Claude Code starts, arrive with Enter turned into a newline.
-func waitRaw(name string, timeout time.Duration) error {
+// after rawTimeout.
+// Enter typed before then arrives as a newline, not a submit.
+func waitRaw(name string) {
 	tty, err := run("display-message", "-p", "-t", "="+name+":", "#{pane_tty}")
 	if err != nil {
-		return err
+		return
 	}
 	fd, err := unix.Open(strings.TrimSpace(tty), unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
 	if err != nil {
-		return nil
+		return
 	}
 	defer unix.Close(fd)
-	deadline := time.Now().Add(timeout)
+	deadline := time.Now().Add(rawTimeout)
 	for {
-		t, err := unix.IoctlGetTermios(fd, ioctlReadTermios)
-		if err != nil || t.Lflag&unix.ICANON == 0 || time.Now().After(deadline) {
-			return nil
+		st, err := term.GetState(uintptr(fd))
+		if err != nil || st.Lflag&unix.ICANON == 0 || time.Now().After(deadline) {
+			return
 		}
 		time.Sleep(stablePoll)
 	}
