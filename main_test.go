@@ -40,15 +40,23 @@ func TestProjectRoot(t *testing.T) {
 	plain := realPath(t, t.TempDir())
 
 	for name, tc := range map[string]struct{ dir, want string }{
-		"repo root":         {repo, repo},
-		"subdirectory":      {sub, repo},
-		"linked worktree":   {worktree, repo},
-		"outside any repo":  {plain, plain},
-		"missing directory": {filepath.Join(plain, "gone"), filepath.Join(plain, "gone")},
+		"repo root":        {repo, repo},
+		"subdirectory":     {sub, repo},
+		"linked worktree":  {worktree, repo},
+		"outside any repo": {plain, plain},
 	} {
 		got, err := projectRoot(tc.dir)
 		if err != nil || got != tc.want {
 			t.Errorf("%s: projectRoot = %q, %v, want %q", name, got, err, tc.want)
+		}
+	}
+	file := filepath.Join(plain, "f")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{filepath.Join(plain, "gone"), file} {
+		if got, err := projectRoot(dir); err == nil {
+			t.Errorf("projectRoot(%s) = %q, want an error", dir, got)
 		}
 	}
 
@@ -59,22 +67,15 @@ func TestProjectRoot(t *testing.T) {
 }
 
 func TestBoardDir(t *testing.T) {
-	dir := t.TempDir()
-	file := filepath.Join(dir, "f")
-	if err := os.WriteFile(file, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
 	for _, tc := range []struct {
 		args    []string
 		want    string
 		wantErr bool
 	}{
 		{args: nil, want: "."},
-		{args: []string{dir}, want: dir},
-		{args: []string{filepath.Join(dir, "gone")}, wantErr: true},
-		{args: []string{file}, wantErr: true},
+		{args: []string{"some-dir"}, want: "some-dir"},
 		{args: []string{"-x"}, wantErr: true},
-		{args: []string{dir, "--profile", "review"}, wantErr: true},
+		{args: []string{"some-dir", "--profile", "review"}, wantErr: true},
 	} {
 		got, err := boardDir(tc.args)
 		if (err != nil) != tc.wantErr || got != tc.want {
@@ -145,7 +146,7 @@ func TestMainDispatch(t *testing.T) {
 		"update on a dev build":       {"update", 1, "", "development build"},
 		"cli command error":           {"move 1 nowhere", 1, "", `drover: unknown column "nowhere"`},
 		"a directory opens the board": {"..", 1, "", "drover: tmux is required"},
-		"a missing directory":         {"some-dir", 1, "", "drover: stat some-dir: no such file"},
+		"a missing directory":         {"some-dir", 1, "", "some-dir: no such file or directory"},
 		"an unknown flag":             {"-x review", 1, "", `drover: unknown flag "-x"`},
 		"no arguments open the board": {"", 1, "", "drover: tmux is required"},
 	} {

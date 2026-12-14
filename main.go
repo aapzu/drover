@@ -140,6 +140,10 @@ func startProfile(cpuPath, memPath string) (func(), error) {
 }
 
 func run(dir string) error {
+	root, err := projectRoot(dir)
+	if err != nil {
+		return err
+	}
 	if err := tmux.Available(); err != nil {
 		return fmt.Errorf("tmux is required to run agents: %w", err)
 	}
@@ -151,10 +155,6 @@ func run(dir string) error {
 		return err
 	}
 	defer stopProfile()
-	root, err := projectRoot(dir)
-	if err != nil {
-		return err
-	}
 	// A second board would save its own copy of the state over the first's.
 	release, ok := inbox.Hold(root)
 	if !ok {
@@ -264,13 +264,6 @@ func boardDir(args []string) (string, error) {
 	case len(args) > 1:
 		return "", fmt.Errorf("unexpected argument %q; put --profile <name> before the project directory", args[1])
 	}
-	info, err := os.Stat(args[0])
-	if err != nil {
-		return "", err
-	}
-	if !info.IsDir() {
-		return "", fmt.Errorf("%s is not a directory", args[0])
-	}
 	return args[0], nil
 }
 
@@ -280,6 +273,13 @@ func projectRoot(dir string) (string, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return "", err
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("%s is not a directory", abs)
 	}
 	if main, err := gitx.MainRoot(abs); err == nil {
 		abs = main

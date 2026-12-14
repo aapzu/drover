@@ -146,6 +146,9 @@ func Available() error {
 
 // NewSession starts argv detached in dir. The session ends when argv exits.
 func NewSession(name, dir string, argv []string, env map[string]string) error {
+	if err := checkDir(dir); err != nil {
+		return err
+	}
 	_, err := run(newSessionArgs(name, dir, argv, env)...)
 	return err
 }
@@ -154,6 +157,9 @@ func NewSession(name, dir string, argv []string, env map[string]string) error {
 // signalled the session stays until Kill or Stop, so Died can say why. Has and
 // List report it as gone.
 func NewAgentSession(name, dir string, argv []string, env map[string]string) error {
+	if err := checkDir(dir); err != nil {
+		return err
+	}
 	// Set in the same tmux invocation, so it applies before tmux can reap an
 	// argv that fails at once.
 	args := append(escapeSeparators(newSessionArgs(name, dir, argv, env)), ";",
@@ -165,6 +171,19 @@ func NewAgentSession(name, dir string, argv []string, env map[string]string) err
 		return nil
 	}
 	return err
+}
+
+// checkDir refuses a missing start directory, which tmux would quietly swap
+// for another one.
+func checkDir(dir string) error {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a directory", dir)
+	}
+	return nil
 }
 
 func newSessionArgs(name, dir string, argv []string, env map[string]string) []string {
