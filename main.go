@@ -224,13 +224,14 @@ func restartSelf(exe string) error {
 // selectProfile takes a leading --profile <name> (or -p <name>), and a
 // --profile <name> after a command's name, off args and sets DROVER_PROFILE
 // from it, so the board's agents and commands inherit it. -p isn't taken after
-// a command's name, where add reads it as the prompt.
+// a command's name, where add reads it as the prompt, and nothing is taken
+// after ask, whose question may be unquoted words.
 func selectProfile(args []string) ([]string, error) {
 	args, name, err := cutProfileFlag(args, 0, true)
 	if err != nil {
 		return nil, err
 	}
-	if len(args) > 0 && cliCommands[args[0]] != nil {
+	if len(args) > 0 && cliCommands[args[0]] != nil && args[0] != "ask" {
 		for i := 1; i < len(args); {
 			if args[i] == "--" {
 				i += 2

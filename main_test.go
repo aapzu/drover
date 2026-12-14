@@ -243,6 +243,7 @@ func TestSelectProfile(t *testing.T) {
 		{args: []string{"add", "--", "title", "--profile", "review"}, want: []string{"add", "--", "title"}, profile: "review"},
 		{args: []string{"list", "--profile"}, wantErr: true},
 		{args: []string{"list", "--profile", "Bad"}, wantErr: true},
+		{args: []string{"ask", "what", "does", "--profile", "do"}, want: []string{"ask", "what", "does", "--profile", "do"}},
 		{args: []string{"proj", "--profile", "review"}, want: []string{"proj", "--profile", "review"}},
 	} {
 		t.Setenv("DROVER_PROFILE", tc.env)

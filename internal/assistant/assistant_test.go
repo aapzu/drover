@@ -1222,7 +1222,7 @@ func TestPromptAndRulesNameTheProfile(t *testing.T) {
 			t.Errorf("allow is missing %q: %q", want, allow)
 		}
 	}
-	for _, want := range []string{"Bash('/bin/drover' --profile 'review' rm *-force*)", "Bash(/bin/drover --profile review rm *-force*)"} {
+	for _, want := range []string{"Bash('/bin/drover' --profile 'review' rm *-force*)", "Bash(/bin/drover --profile review rm *-force*)", "Bash('/bin/drover' * --profile*)"} {
 		if !slices.Contains(deny, want) {
 			t.Errorf("deny is missing %q: %q", want, deny)
 		}

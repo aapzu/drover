@@ -435,11 +435,12 @@ func TestSessionsCarryTheProfile(t *testing.T) {
 			t.Setenv("SHELL", "/bin/sh")
 			var mu sync.Mutex
 			var agentEnv, shellEnv map[string]string
+			var agentArgv []string
 			origAgent, origShell := newAgentSession, newShellSession
 			t.Cleanup(func() { newAgentSession, newShellSession = origAgent, origShell })
 			newAgentSession = func(name, dir string, argv []string, env map[string]string) error {
 				mu.Lock()
-				agentEnv = env
+				agentEnv, agentArgv = env, argv
 				mu.Unlock()
 				return origAgent(name, dir, argv, env)
 			}
@@ -469,6 +470,9 @@ func TestSessionsCarryTheProfile(t *testing.T) {
 				if got, ok := env[store.ProfileVar]; !ok || got != profile {
 					t.Errorf("%s session %s = %q (set: %v), want %q", what, store.ProfileVar, got, ok, profile)
 				}
+			}
+			if want := claude.BoardPrompt(e.exe, profile); !slices.Contains(agentArgv, want) {
+				t.Errorf("the agent's system prompt should name profile %q: %q", profile, agentArgv)
 			}
 		})
 	}
