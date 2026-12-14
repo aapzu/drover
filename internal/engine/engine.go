@@ -2103,7 +2103,7 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch claude.La
 		store.ProfileVar:     store.Profile(),
 	}
 	e.mu.Unlock()
-	launch.SystemPrompt = claude.BoardPrompt(e.exe)
+	launch.SystemPrompt = claude.BoardPrompt(e.exe, store.Profile())
 	if t.Quick {
 		launch.SystemPrompt = claude.QuickPrompt
 	}

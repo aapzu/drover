@@ -374,8 +374,9 @@ func settings(root string, plugins []string) string {
 }
 
 // rules lists what the assistant may do: read the repo, run read-only git
-// commands, run gh except the commands in ghDenied, and run the board's own CLI
-// without the forced removal that discards uncommitted work.
+// commands, run gh except the commands in ghDenied, and run the board's own CLI,
+// with or without the board's profile, without the forced removal that
+// discards uncommitted work.
 func rules(exe string) (allow, deny []string) {
 	allow = append(allow, "Bash(gh *)", "Bash(gh)")
 	for _, sub := range gitReadOnly {
@@ -385,7 +386,15 @@ func rules(exe string) (allow, deny []string) {
 		deny = append(deny, fmt.Sprintf("Bash(%s)", pattern))
 	}
 	deny = append(deny, "Edit", "Write", "NotebookEdit")
-	for _, bin := range []string{claude.ShellQuote(exe), exe} {
+	bins := []string{claude.ShellQuote(exe), exe}
+	if p := store.Profile(); p != "" {
+		for _, bin := range bins[:2] {
+			for _, name := range []string{claude.ShellQuote(p), p} {
+				bins = append(bins, bin+" --profile "+name)
+			}
+		}
+	}
+	for _, bin := range bins {
 		for _, sub := range []string{"list", "move", "add", "edit", "rm", "suspend", "resume"} {
 			allow = append(allow, fmt.Sprintf("Bash(%s %s *)", bin, sub), fmt.Sprintf("Bash(%s %s)", bin, sub))
 		}
@@ -397,7 +406,7 @@ func rules(exe string) (allow, deny []string) {
 // systemPrompt is the --append-system-prompt text that makes a Claude session the
 // assistant of the board at root; exe is the drover binary it should run.
 func systemPrompt(exe, root string, board *config.Board) string {
-	cmd := claude.ShellQuote(exe)
+	cmd := claude.Command(exe, store.Profile())
 	return "You are the assistant of a drover kanban board: cards move through columns, and entering an agent column starts a Claude Code agent in the card's own git worktree, or in the project root until the card has one when the column skips it (noWorktree). " +
 		"The board belongs to the git repository " + filepath.Base(root) + " at " + root + baseBranch(board) + ".\n" +
 		"Its columns, in order, are:\n" + describeColumns(board) + "\n" +

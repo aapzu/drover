@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -1207,6 +1208,56 @@ func TestStartPassesTheProfileOn(t *testing.T) {
 		}
 		if got, ok := p.envs[0][store.ProfileVar]; !ok || got != profile {
 			t.Errorf("%s = %q (set: %v), want %q", store.ProfileVar, got, ok, profile)
+		}
+	}
+}
+
+func TestPromptAndRulesNameTheProfile(t *testing.T) {
+	t.Setenv(store.ProfileVar, "review")
+	if got := systemPrompt("/bin/drover", "/work/my-app", &config.Board{}); !strings.Contains(got, "`'/bin/drover' --profile 'review' list --json`") {
+		t.Errorf("the prompt should run drover with the profile:\n%s", got)
+	}
+	allow, deny := rules("/bin/drover")
+	for _, want := range []string{"Bash('/bin/drover' --profile 'review' move *)", "Bash(/bin/drover --profile review list *)"} {
+		if !slices.Contains(allow, want) {
+			t.Errorf("allow is missing %q: %q", want, allow)
+		}
+	}
+	for _, want := range []string{"Bash('/bin/drover' --profile 'review' rm *-force*)", "Bash(/bin/drover --profile review rm *-force*)"} {
+		if !slices.Contains(deny, want) {
+			t.Errorf("deny is missing %q: %q", want, deny)
+		}
+	}
+	requireAllowed(t, allow, deny, "'/bin/drover' --profile 'review' list --json", "/bin/drover --profile review move 3 Done", "'/bin/drover' --profile 'review' add 'Fix --profile parsing' -p x")
+
+	t.Setenv(store.ProfileVar, "")
+	if got := systemPrompt("/bin/drover", "/work/my-app", &config.Board{}); strings.Contains(got, "--profile") {
+		t.Errorf("the main board's prompt names a profile:\n%s", got)
+	}
+	allow, deny = rules("/bin/drover")
+	requireAllowed(t, allow, deny, "'/bin/drover' list --json", "/bin/drover move 3 Done", "'/bin/drover' add 'Fix --profile parsing' -p x")
+}
+
+// requireAllowed fails unless an allow rule matches each command and no deny
+// rule does, reading * in a rule as any characters.
+func requireAllowed(t *testing.T, allow, deny []string, commands ...string) {
+	t.Helper()
+	matches := func(rules []string, command string) bool {
+		return slices.ContainsFunc(rules, func(rule string) bool {
+			pattern, ok := strings.CutPrefix(rule, "Bash(")
+			if !ok {
+				return false
+			}
+			parts := strings.Split(strings.TrimSuffix(pattern, ")"), "*")
+			for i := range parts {
+				parts[i] = regexp.QuoteMeta(parts[i])
+			}
+			return regexp.MustCompile("^" + strings.Join(parts, ".*") + "$").MatchString(command)
+		})
+	}
+	for _, c := range commands {
+		if !matches(allow, c) || matches(deny, c) {
+			t.Errorf("%q isn't allowed (allow match: %v, deny match: %v)", c, matches(allow, c), matches(deny, c))
 		}
 	}
 }
