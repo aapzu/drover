@@ -613,7 +613,10 @@ func matches(t *store.Task, filter string) bool {
 	}
 	if t.PR != nil {
 		fields = append(fields, fmt.Sprintf("#%d", t.PR.Number),
-			t.PR.URL, t.PR.Title, t.PR.Branch, t.PR.Author, t.PR.State, t.PR.ReviewDecision)
+			t.PR.URL, t.PR.Title, t.PR.Branch, t.PR.State, t.PR.ReviewDecision)
+		if t.PR.Author != "" {
+			fields = append(fields, "@"+t.PR.Author)
+		}
 	}
 	return containsAllWords(strings.Join(fields, " "), filter)
 }
