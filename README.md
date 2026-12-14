@@ -280,9 +280,10 @@ When an Executing agent finishes a turn and its reply asks you for something it 
   worktree writes into the main checkout; list them in `linkExclude`.
   `initScript` then runs with `sh -c` in the new worktree before the agent
   starts, for example `pnpm i`. If it fails, so does the move, and the next
-  start runs it again. Moving an agent that is already working in the project
-  root into a review-lane column is the exception: the move doesn't wait for
-  setup and succeeds even if it fails; see [The review lane](#the-review-lane).
+  start runs it again. [Quick tasks](#quick-tasks) skip it. Moving an agent
+  that is already working in the project root into a review-lane column is the
+  exception: the move doesn't wait for setup and succeeds even if it fails; see
+  [The review lane](#the-review-lane).
 - **Keeping up with the base branch.** `u` fetches the card's base branch and
   fast-forwards the worktree to it. When the branch has commits of its own,
   a running agent is asked to merge it instead. `u` refuses while the agent
@@ -700,8 +701,10 @@ open a pull request, and drover doesn't watch for one. They count against
 **`quickWorkdir`** (`"worktree"`, the default, or `"root"`) says where they run.
 `worktree` gives each its own worktree and branch, so its edits never touch your
 checkout; closing the task removes the worktree and keeps the branch, as
-deleting a card does. `root` runs them in the main checkout, which starts
-faster but shares your uncommitted changes.
+deleting a card does. That worktree doesn't run `initScript`, so a quick task
+starts without waiting for it; its agent installs dependencies itself if it
+needs them. `root` runs them in the main checkout, which starts faster but
+shares your uncommitted changes.
 
 ## Importing Claude Code agents
 
