@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.40.0](https://github.com/aapzu/drover/compare/v0.39.2...v0.40.0) - 2026-12-14
+
+- `ctrl+a` selects every card in the column, and shift+scroll extends the selection like `shift+↑↓`.
+
 ## [0.39.2](https://github.com/aapzu/drover/compare/v0.39.1...v0.39.2) - 2026-12-14
 
 - The board filter also matches a PR author written as @login, as review cards show it.
