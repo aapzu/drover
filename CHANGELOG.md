@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.41.1](https://github.com/aapzu/drover/compare/v0.41.0...v0.41.1) - 2026-12-14
+
+- Messages sent to an agent that is still starting, such as "The plan is approved" after it moves into its worktree, now submit instead of leaving a newline in the prompt.
+
 ## [0.41.0](https://github.com/aapzu/drover/compare/v0.40.0...v0.41.0) - 2026-12-14
 
 - Start a card on a model of your choice with `K`, the command palette or `drover add --model`, and change or clear it with `drover edit --model`; the card keeps that model in every column.
