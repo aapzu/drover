@@ -40,21 +40,47 @@ func TestProjectRoot(t *testing.T) {
 	plain := realPath(t, t.TempDir())
 
 	for name, tc := range map[string]struct{ dir, want string }{
-		"repo root":         {repo, repo},
-		"subdirectory":      {sub, repo},
-		"linked worktree":   {worktree, repo},
-		"outside any repo":  {plain, plain},
-		"missing directory": {filepath.Join(plain, "gone"), filepath.Join(plain, "gone")},
+		"repo root":        {repo, repo},
+		"subdirectory":     {sub, repo},
+		"linked worktree":  {worktree, repo},
+		"outside any repo": {plain, plain},
 	} {
 		got, err := projectRoot(tc.dir)
 		if err != nil || got != tc.want {
 			t.Errorf("%s: projectRoot = %q, %v, want %q", name, got, err, tc.want)
 		}
 	}
+	file := filepath.Join(plain, "f")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{filepath.Join(plain, "gone"), file} {
+		if got, err := projectRoot(dir); err == nil {
+			t.Errorf("projectRoot(%s) = %q, want an error", dir, got)
+		}
+	}
 
 	t.Chdir(sub)
 	if got, err := projectRoot("."); err != nil || got != repo {
 		t.Errorf("projectRoot(.) from a subdirectory = %q, %v, want %q", got, err, repo)
+	}
+}
+
+func TestBoardDir(t *testing.T) {
+	for _, tc := range []struct {
+		args    []string
+		want    string
+		wantErr bool
+	}{
+		{args: nil, want: "."},
+		{args: []string{"some-dir"}, want: "some-dir"},
+		{args: []string{"-x"}, wantErr: true},
+		{args: []string{"some-dir", "--profile", "review"}, wantErr: true},
+	} {
+		got, err := boardDir(tc.args)
+		if (err != nil) != tc.wantErr || got != tc.want {
+			t.Errorf("boardDir(%v) = %q, %v", tc.args, got, err)
+		}
 	}
 }
 
@@ -119,7 +145,9 @@ func TestMainDispatch(t *testing.T) {
 		"hook without a file":         {"hook", 0, "", ""},
 		"update on a dev build":       {"update", 1, "", "development build"},
 		"cli command error":           {"move 1 nowhere", 1, "", `drover: unknown column "nowhere"`},
-		"a directory opens the board": {"some-dir", 1, "", "drover: tmux is required"},
+		"a directory opens the board": {"..", 1, "", "drover: tmux is required"},
+		"a missing directory":         {"some-dir", 1, "", "some-dir: no such file or directory"},
+		"an unknown flag":             {"-x review", 1, "", `drover: unknown flag "-x"`},
 		"no arguments open the board": {"", 1, "", "drover: tmux is required"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -199,6 +227,11 @@ func TestSelectProfile(t *testing.T) {
 		{args: []string{"--profile"}, wantErr: true},
 		{args: []string{"--profile="}, wantErr: true},
 		{args: []string{"--profile", "../x"}, wantErr: true},
+		{args: []string{"-p", "review", "list"}, want: []string{"list"}, profile: "review"},
+		{args: []string{"-p=review"}, want: []string{}, profile: "review"},
+		{args: []string{"-p"}, wantErr: true},
+		{args: []string{"-p="}, wantErr: true},
+		{args: []string{"--profile-x", "list"}, want: []string{"--profile-x", "list"}},
 	} {
 		t.Setenv("DROVER_PROFILE", tc.env)
 		got, err := selectProfile(tc.args)

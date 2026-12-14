@@ -818,3 +818,13 @@ func TestWaitStable(t *testing.T) {
 		t.Error("WaitStable on a missing session is not an error")
 	}
 }
+
+func TestNewSessionRefusesMissingDir(t *testing.T) {
+	gone := filepath.Join(t.TempDir(), "gone")
+	if err := NewSession("gone", gone, []string{"cat"}, nil); err == nil {
+		t.Error("NewSession in a missing directory: no error")
+	}
+	if err := NewAgentSession("gone", gone, []string{"cat"}, nil); err == nil {
+		t.Error("NewAgentSession in a missing directory: no error")
+	}
+}
