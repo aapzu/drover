@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.39.1](https://github.com/aapzu/drover/compare/v0.39.0...v0.39.1) - 2026-12-14
+
+- Quick tasks no longer run the board's init script, so they start without waiting for it.
+
 ## [0.39.0](https://github.com/aapzu/drover/compare/v0.38.4...v0.39.0) - 2026-12-14
 
 - Agents and the assistant run drover commands with their board's profile, and `--profile` also works after a command, as in `drover list --profile review`.
