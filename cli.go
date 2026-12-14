@@ -24,10 +24,10 @@ import (
 
 const cliUsage = `Change the board from outside it:
   drover list [--json]                      list the cards
-  drover add <title> [-p prompt] [-c column | --review]
-  drover add --linear <key or url> [-c column | --review]
+  drover add <title> [-p prompt] [-c column | --review] [--model m]
+  drover add --linear <key or url> [-c column | --review] [--model m]
   drover move <number> <column>
-  drover edit <number> [--title t] [--prompt p]
+  drover edit <number> [--title t] [--prompt p] [--model m]
   drover rm <number> [--force]
   drover suspend <number>                   stop a card's agent, keeping its conversation
   drover resume <number>                    start or resume a card's agent in place
@@ -35,8 +35,10 @@ const cliUsage = `Change the board from outside it:
 
 Cards are addressed by the number list shows. Columns are ids or names. A
 prompt of - is read from stdin, as is a question of -. --review adds to the
-review lane. --force lets rm discard a dirty worktree. Changes go through the
-open board, or are applied the next time it opens.
+review lane. --model gives the card its own model in every column, and
+edit --model "" hands it back to the columns. --force lets rm discard a dirty
+worktree. Changes go through the open board, or are applied the next time it
+opens.
 `
 
 // ask is replaced in tests.
@@ -198,6 +200,7 @@ type card struct {
 	Worktree string  `json:"worktree,omitempty"`
 	Agent    string  `json:"agent,omitempty"`
 	Session  string  `json:"session,omitempty"`
+	Model    string  `json:"model,omitempty"`
 	order    int
 }
 
@@ -254,7 +257,7 @@ func buildCards(board *config.Board, tasks []*store.Task) []card {
 			col, idx = config.Column{ID: t.ColumnID, Name: t.ColumnID}, len(board.Columns)
 		}
 		owner := store.Owner(tasks, t)
-		c := card{Number: t.Number, Title: t.Title, Prompt: t.Prompt, Column: col.Name, ColumnID: col.ID, Branch: owner.Branch, Worktree: owner.WorktreePath, Agent: agentState(owner, col), order: idx}
+		c := card{Number: t.Number, Title: t.Title, Prompt: t.Prompt, Column: col.Name, ColumnID: col.ID, Branch: owner.Branch, Worktree: owner.WorktreePath, Agent: agentState(owner, col), Model: owner.Model, order: idx}
 		if s := owner.AgentSession(); s != nil && s.Started {
 			c.Session = s.AgentSessionID
 		}
@@ -306,15 +309,19 @@ func agentState(owner *store.Task, col config.Column) string {
 
 func cmdAdd(root string, args []string) error {
 	fs := flag.NewFlagSet("add", flag.ContinueOnError)
-	var prompt, column, issue string
+	var prompt, column, issue, model string
 	review := fs.Bool("review", false, "")
 	fs.StringVar(&prompt, "p", "", "")
 	fs.StringVar(&prompt, "prompt", "", "")
 	fs.StringVar(&column, "c", "", "")
 	fs.StringVar(&column, "column", "", "")
 	fs.StringVar(&issue, "linear", "", "")
+	fs.StringVar(&model, "model", "", "")
 	rest, err := parseArgs(fs, args)
 	if err != nil {
+		return err
+	}
+	if err := modelArg(fs, model); err != nil {
 		return err
 	}
 	if *review {
@@ -336,10 +343,13 @@ func cmdAdd(root string, args []string) error {
 	case issue != "" && (len(rest) > 0 || prompt != ""):
 		return errors.New("--linear takes the title and prompt from the issue")
 	case issue == "" && (len(rest) != 1 || strings.TrimSpace(rest[0]) == ""):
-		return errors.New("usage: drover add <title> [-p prompt] [-c column | --review]")
+		return errors.New("usage: drover add <title> [-p prompt] [-c column | --review] [--model m]")
 	}
 	if len(rest) == 1 {
 		req.Title = &rest[0]
+	}
+	if model = strings.TrimSpace(model); model != "" {
+		req.Model = &model
 	}
 	if prompt, err = promptArg(prompt); err != nil {
 		return err
@@ -350,6 +360,17 @@ func cmdAdd(root string, args []string) error {
 	return send(root, req, func(r inbox.Result) string {
 		return fmt.Sprintf("Added #%d %s (%s)", r.Number, r.Title, r.Column)
 	})
+}
+
+// modelArg rejects a --model that was given but is blank.
+func modelArg(fs *flag.FlagSet, model string) error {
+	var err error
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "model" && strings.TrimSpace(model) == "" {
+			err = errors.New("--model needs a model; leave it out to follow the columns")
+		}
+	})
+	return err
 }
 
 // promptArg returns s, or what stdin holds when s is -.
@@ -389,12 +410,13 @@ func cmdEdit(root string, args []string) error {
 	fs := flag.NewFlagSet("edit", flag.ContinueOnError)
 	title := fs.String("title", "", "")
 	prompt := fs.String("prompt", "", "")
+	model := fs.String("model", "", "")
 	rest, err := parseArgs(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(rest) != 1 {
-		return errors.New("usage: drover edit <number> [--title t] [--prompt p]")
+		return errors.New("usage: drover edit <number> [--title t] [--prompt p] [--model m]")
 	}
 	n, err := parseNumber(rest[0])
 	if err != nil {
@@ -407,10 +429,13 @@ func cmdEdit(root string, args []string) error {
 			req.Title = title
 		case "prompt":
 			req.Prompt = prompt
+		case "model":
+			*model = strings.TrimSpace(*model)
+			req.Model = model
 		}
 	})
-	if req.Title == nil && req.Prompt == nil {
-		return errors.New("nothing to change: pass --title or --prompt")
+	if req.Title == nil && req.Prompt == nil && req.Model == nil {
+		return errors.New("nothing to change: pass --title, --prompt or --model")
 	}
 	if req.Title != nil && strings.TrimSpace(*req.Title) == "" {
 		return errors.New("a card needs a title")

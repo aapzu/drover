@@ -58,7 +58,7 @@ func TestHandOverMovesTheGroupToTheHeir(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	old := &store.Task{ID: "old", Number: 1, WorktreePath: "/wt/1", Branch: "feat", BaseBranch: "main", ActiveCard: "old", Visit: 3, SeenPRs: []string{"x"},
+	old := &store.Task{ID: "old", Number: 1, WorktreePath: "/wt/1", Branch: "feat", BaseBranch: "main", ActiveCard: "old", Visit: 3, SeenPRs: []string{"x"}, Model: "haiku",
 		Sessions: map[string]*store.Session{store.MainSession: {Status: store.StatusSuspended}}}
 	heir := &store.Task{ID: "heir", Number: 2, GroupID: "old"}
 	third := &store.Task{ID: "third", Number: 3, GroupID: "old"}
@@ -69,7 +69,7 @@ func TestHandOverMovesTheGroupToTheHeir(t *testing.T) {
 	if heir.GroupID != "" || third.GroupID != "heir" {
 		t.Errorf("group ids: heir %q, third %q, want the heir to own the group", heir.GroupID, third.GroupID)
 	}
-	if heir.WorktreePath != "/wt/1" || heir.Branch != "feat" || heir.BaseBranch != "main" || heir.Visit != 3 || len(heir.SeenPRs) != 1 || heir.ActiveCard != "heir" {
+	if heir.WorktreePath != "/wt/1" || heir.Branch != "feat" || heir.BaseBranch != "main" || heir.Visit != 3 || len(heir.SeenPRs) != 1 || heir.ActiveCard != "heir" || heir.Model != "haiku" {
 		t.Errorf("heir did not take over: %+v", heir)
 	}
 	if old.Sessions != nil || heir.Sessions[store.MainSession] == nil || heir.Sessions[store.MainSession].Dir == "" {

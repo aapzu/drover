@@ -615,13 +615,7 @@ func (e *Engine) Lost() []LostAgent {
 }
 
 func (e *Engine) CreateTask(title, prompt string) *store.Task {
-	return e.createTask(title, prompt, "")
-}
-
-// createTask adds a card in the column with the given id, or the first column
-// when it is empty.
-func (e *Engine) createTask(title, prompt, columnID string) *store.Task {
-	return e.addTask(&store.Task{Title: title, Prompt: prompt, ColumnID: columnID})
+	return e.addTask(&store.Task{Title: title, Prompt: prompt})
 }
 
 // addTask gives t its id, number and timestamps and adds it to the board. A
@@ -638,18 +632,25 @@ func (e *Engine) addTask(t *store.Task) *store.Task {
 		t.CreatedAt, t.UpdatedAt = now, now
 		e.state.NextNumber++
 		t.AddLog("Created")
+		if t.Model != "" {
+			logModel(t)
+		}
 		e.state.Tasks = append(e.state.Tasks, t)
 	})
 	return t
 }
 
 // NewSession adds a card in the first column and starts its agent right away.
-func (e *Engine) NewSession() (*store.Task, error) {
+func (e *Engine) NewSession() (*store.Task, error) { return e.NewSessionWithModel("") }
+
+// NewSessionWithModel is NewSession for a card that keeps model in every
+// column; an empty model follows the columns.
+func (e *Engine) NewSessionWithModel(model string) (*store.Task, error) {
 	col := e.firstColumn()
 	if !col.IsAgent() {
 		return nil, fmt.Errorf("%s, the first column, runs no agent; make it an agent column in your config to start sessions with n", col.Name)
 	}
-	return e.startSession(col)
+	return e.startSession(col, model)
 }
 
 // NewReviewSession adds a card in the review lane's entry column and starts
@@ -664,7 +665,7 @@ func (e *Engine) NewReviewSession() (*store.Task, error) {
 	case !col.IsAgent():
 		return nil, fmt.Errorf("%s, where reviews start, runs no agent; make it an agent column in your config to start reviews with ctrl+n", col.Name)
 	}
-	return e.startSession(col)
+	return e.startSession(col, "")
 }
 
 // NewQuick adds a quick task and starts its agent in a worktree of its own, or
@@ -676,9 +677,10 @@ func (e *Engine) NewQuick() (*store.Task, error) {
 	return e.startCard(e.addTask(&store.Task{Quick: true}), col, false, "quick task")
 }
 
-// startSession adds a card in col and starts its agent.
-func (e *Engine) startSession(col config.Column) (*store.Task, error) {
-	return e.startCard(e.createTask("", "", col.ID), col, true, "session")
+// startSession adds a card in col and starts its agent, on model when it is
+// set and on col's model otherwise.
+func (e *Engine) startSession(col config.Column, model string) (*store.Task, error) {
+	return e.startCard(e.addTask(&store.Task{ColumnID: col.ID, Model: model}), col, true, "session")
 }
 
 // startCard starts task's agent under col, running col's enter group when
@@ -1413,9 +1415,9 @@ func (e *Engine) carryTranscript(t *store.Task, key, worktree string) {
 	e.moveConversation(t, claude.TranscriptPath(id, e.Root), worktree)
 }
 
-// settingsDiffer reports whether s runs with other settings than col wants, or
-// in another directory than worktree.
-func settingsDiffer(s *store.Session, col config.Column, mode, worktree string) bool {
+// settingsDiffer reports whether owner's session s runs with other settings
+// than col wants, or in another directory than worktree.
+func settingsDiffer(s *store.Session, owner *store.Task, col config.Column, mode, worktree string) bool {
 	if s.MovedFrom(worktree) {
 		return true
 	}
@@ -1423,15 +1425,15 @@ func settingsDiffer(s *store.Session, col config.Column, mode, worktree string) 
 	if mode == "" {
 		modeDiffers = !s.ModeInherited
 	}
-	return modeDiffers || s.Model != col.ModelOverride || s.Effort != col.EffortOverride
+	return modeDiffers || s.Model != agentModel(owner, col) || s.Effort != col.EffortOverride
 }
 
 // restarts reports whether switching s to col's settings needs a new process,
 // which kills its background tasks, rather than a retune: a move, a mode left
 // to Claude Code, or a model or effort change, since /model and /effort save
 // your pick as the default for every new session.
-func restarts(s *store.Session, col config.Column, mode, worktree string) bool {
-	return s.MovedFrom(worktree) || s.Model != col.ModelOverride || s.Effort != col.EffortOverride || mode == ""
+func restarts(s *store.Session, owner *store.Task, col config.Column, mode, worktree string) bool {
+	return s.MovedFrom(worktree) || s.Model != agentModel(owner, col) || s.Effort != col.EffortOverride || mode == ""
 }
 
 // dropBackground forgets s's background tasks, which stopping it kills, and
@@ -1464,7 +1466,7 @@ func (e *Engine) switchSettings(t *store.Task, key string, col config.Column, wo
 	e.mu.Lock()
 	s := t.Sessions[key]
 	name, lost := s.Tmux, s.HasBackground()
-	restart := restarts(s, col, e.board.PermissionMode(col), worktree)
+	restart := restarts(s, t, col, e.board.PermissionMode(col), worktree)
 	e.mu.Unlock()
 	if !restart && e.retune(t, key, col) {
 		return nil
@@ -1760,10 +1762,10 @@ func (e *Engine) activate(card *store.Task, col, from config.Column, message str
 	if live && sess.MovedFrom(worktree) && !e.talkedTo(t, key) {
 		stale, live = sess.Tmux, false
 	}
-	changed := live && settingsDiffer(sess, col, mode, worktree)
+	changed := live && settingsDiffer(sess, t, col, mode, worktree)
 	busy := changed && sess.Activity != store.ActivityIdle && sess.Activity != store.ActivityStarting
 	interrupt := busy && mode == "plan" && sess.PermissionMode != "plan" && !sess.RespawnPending
-	waits := changed && !busy && !later && restarts(sess, col, mode, worktree) && waitsForBackground(sess, mode)
+	waits := changed && !busy && !later && restarts(sess, t, col, mode, worktree) && waitsForBackground(sess, mode)
 	name := ""
 	if waits || busy {
 		sess.RespawnPending = true
@@ -1881,7 +1883,7 @@ func (e *Engine) moveIntoWorktree(cardID string) {
 	key := store.MainSession
 	var idle bool
 	e.mu.Lock()
-	if s := owner.Sessions[key]; s != nil && s.Status == store.StatusRunning && settingsDiffer(s, cur, e.board.PermissionMode(cur), e.dirOf(owner)) {
+	if s := owner.Sessions[key]; s != nil && s.Status == store.StatusRunning && settingsDiffer(s, owner, cur, e.board.PermissionMode(cur), e.dirOf(owner)) {
 		s.RespawnPending = true
 		e.touch()
 		idle = s.Activity == store.ActivityIdle || s.Activity == store.ActivityStarting
@@ -2040,7 +2042,7 @@ func (e *Engine) spawn(t *store.Task, col config.Column, key, worktree string, f
 			// Skip events the previous process wrote while shutting down.
 			s.EventsOffset = info.Size()
 		}
-		s.Model, s.Effort = col.ModelOverride, col.EffortOverride
+		s.Model, s.Effort = agentModel(t, col), col.EffortOverride
 		want := e.board.PermissionMode(col)
 		// Read before SetMode overwrites the observed mode.
 		launchMode := resumeMode(want, s.PermissionMode, fresh)
@@ -2052,7 +2054,7 @@ func (e *Engine) spawn(t *store.Task, col config.Column, key, worktree string, f
 			SessionID:      s.AgentSessionID,
 			Resume:         !fresh,
 			PermissionMode: launchMode,
-			Model:          col.ModelOverride,
+			Model:          s.Model,
 			Effort:         col.EffortOverride,
 			Prompt:         prompt,
 		}

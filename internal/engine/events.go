@@ -953,7 +953,7 @@ func (e *Engine) respawnLocked(taskID, key string) {
 		worktree = e.dirOf(t)
 	}
 	due := s != nil && s.RespawnPending && s.Status == store.StatusRunning &&
-		key == store.MainSession && !col.KeepAgent && settingsDiffer(s, col, mode, worktree)
+		key == store.MainSession && !col.KeepAgent && settingsDiffer(s, t, col, mode, worktree)
 	if due && waitsForBackground(s, mode) {
 		e.mu.Unlock()
 		return
@@ -1040,7 +1040,7 @@ func (e *Engine) launchQueued(t *store.Task, key string) {
 		SessionID:      s.AgentSessionID,
 		Resume:         s.Started,
 		PermissionMode: resumeMode(want, s.PermissionMode, !s.Started),
-		Model:          col.ModelOverride,
+		Model:          agentModel(t, col),
 		Effort:         col.EffortOverride,
 	}
 	s.Model, s.Effort = launch.Model, launch.Effort
