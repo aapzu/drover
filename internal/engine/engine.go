@@ -1064,7 +1064,7 @@ func (e *Engine) dirOf(t *store.Task) string {
 func (e *Engine) ensureWorktree(t *store.Task, col config.Column, busyID string) (string, error) {
 	e.mu.Lock()
 	path, branch, base := t.WorktreePath, t.Branch, t.BaseBranch
-	title, id, number := t.Title, t.ID, t.Number
+	title, id, number, quick := t.Title, t.ID, t.Number, t.Quick
 	defaultBase := e.board.DefaultBaseBranch
 	board := e.board
 	imported, rootBound := false, true
@@ -1102,7 +1102,7 @@ func (e *Engine) ensureWorktree(t *store.Task, col config.Column, busyID string)
 			err = gitx.LinkFiles(e.Root, path, e.worktreesDir(), board.LinkFiles, board.LinkExclude)
 		}
 	}
-	if err == nil && board.InitScript != "" {
+	if err == nil && board.InitScript != "" && !quick {
 		e.setBusy(busyID, "running init script")
 		env := []string{"DROVER_PROJECTPATH=" + e.Root, "DROVER_WORKTREEPATH=" + path, "DROVER_BRANCHNAME=" + branch}
 		if err = runShell(e.stopping, path, board.InitScript, env, 10*time.Minute, shellWaitDelay); err != nil {

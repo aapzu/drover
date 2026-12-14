@@ -2,6 +2,7 @@ package engine
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -75,6 +76,21 @@ func TestQuickTaskRunsInAWorktreeAndIgnoresTheLifecycle(t *testing.T) {
 	}
 	if n := len(e.Snapshot().Tasks); n != 0 {
 		t.Errorf("%d tasks left after closing the quick task", n)
+	}
+}
+
+func TestQuickTaskSkipsTheInitScript(t *testing.T) {
+	e, _ := quickEngine(t, `"initScript":"touch init-ran",`)
+
+	task, err := e.NewQuick()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.WorktreePath == "" {
+		t.Fatal("the quick task got no worktree")
+	}
+	if _, err := os.Stat(filepath.Join(task.WorktreePath, "init-ran")); err == nil {
+		t.Error("the init script ran for a quick task")
 	}
 }
 
