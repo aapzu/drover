@@ -18,6 +18,8 @@ import (
 	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/term"
+	"golang.org/x/sys/unix"
 )
 
 // Socket names the private tmux server; DROVER_TMUX_SOCKET overrides it.
@@ -427,6 +429,7 @@ func Screen(name string) (string, error) {
 // SendText types a message into the agent and submits it. Multi-line text is
 // pasted as one bracketed paste so newlines do not submit early.
 func SendText(name, text string) error {
+	waitRaw(name)
 	if err := WaitStable(name, stableTimeout); err != nil {
 		return err
 	}
@@ -444,6 +447,7 @@ func SendText(name, text string) error {
 }
 
 const (
+	rawTimeout    = 15 * time.Second
 	stableTimeout = 3 * time.Second
 	stableFor     = 300 * time.Millisecond
 	stablePoll    = 100 * time.Millisecond
@@ -467,6 +471,29 @@ func WaitStable(name string, timeout time.Duration) error {
 		}
 		if now.After(deadline) {
 			return nil
+		}
+		time.Sleep(stablePoll)
+	}
+}
+
+// waitRaw returns once the pane's program reads its input unbuffered, or
+// after rawTimeout.
+// Enter typed before then arrives as a newline, not a submit.
+func waitRaw(name string) {
+	tty, err := run("display-message", "-p", "-t", "="+name+":", "#{pane_tty}")
+	if err != nil {
+		return
+	}
+	fd, err := unix.Open(strings.TrimSpace(tty), unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
+	if err != nil {
+		return
+	}
+	defer unix.Close(fd)
+	deadline := time.Now().Add(rawTimeout)
+	for {
+		st, err := term.GetState(uintptr(fd))
+		if err != nil || st.Lflag&unix.ICANON == 0 || time.Now().After(deadline) {
+			return
 		}
 		time.Sleep(stablePoll)
 	}

@@ -82,6 +82,7 @@ turn() {
   emit "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"$reply\"$bg}"
 }
 emit "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"$sid\"}"
+stty -icanon
 [ -n "$prompt" ] && turn "$prompt"
 while IFS= read -r line; do
   echo "typed:$line" >> "$FAKE_LOG"
