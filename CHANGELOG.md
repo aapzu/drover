@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.39.2](https://github.com/aapzu/drover/compare/v0.39.1...v0.39.2) - 2026-12-14
+
+- The board filter also matches a PR author written as @login, as review cards show it.
+
 ## [0.39.1](https://github.com/aapzu/drover/compare/v0.39.0...v0.39.1) - 2026-12-14
 
 - Quick tasks no longer run the board's init script, so they start without waiting for it.
