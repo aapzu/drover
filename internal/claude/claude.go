@@ -56,12 +56,21 @@ func (l Launch) Argv() []string {
 	return argv
 }
 
+// Command is the shell command that runs the drover binary at exe on the
+// board of profile, "" for the main board.
+func Command(exe, profile string) string {
+	if profile == "" {
+		return ShellQuote(exe)
+	}
+	return ShellQuote(exe) + " --profile " + ShellQuote(profile)
+}
+
 // BoardPrompt is the text passed through --append-system-prompt that tells an
 // agent it runs on a drover board and how to move its own card with the drover
-// binary at exe. The card's number comes from $DROVER_TASK_NUMBER, which
-// Engine.startTmux sets in the agent's environment.
-func BoardPrompt(exe string) string {
-	cmd := ShellQuote(exe)
+// binary at exe, on the board of profile. The card's number comes from
+// $DROVER_TASK_NUMBER, which Engine.startTmux sets in the agent's environment.
+func BoardPrompt(exe, profile string) string {
+	cmd := Command(exe, profile)
 	return "You are running as an agent on a drover kanban board. Your task is a card on that board, numbered in $DROVER_TASK_NUMBER.\n" +
 		"To move your card, for example when the user asks you to, run `" + cmd + " move $DROVER_TASK_NUMBER <column>`. Columns are ids or names; an unknown one is refused with the list of valid ones. " +
 		"A move can change your model or permission mode, and into a column that runs no agent it stops you; both apply once your turn ends and your background tasks finish. " +
@@ -72,8 +81,13 @@ func BoardPrompt(exe string) string {
 const QuickPrompt = "You are running as a quick task in drover: a session with no kanban card, no columns and no lifecycle. " +
 	"Don't open a pull request and don't run `drover move`; the user decides what happens to your changes."
 
+// ContinuePrompt resumes an agent whose turn was cut off when its terminal
+// closed.
+const ContinuePrompt = "Your previous turn was cut off when your terminal closed (a restart or crash). " +
+	"Check where you got to, rerun anything that was interrupted, and continue."
+
 var hookEvents = []string{
-	"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
+	"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure",
 	"Notification", "PermissionRequest", "Stop", "StopFailure",
 }
 
@@ -96,13 +110,13 @@ func PlanGatePath(eventsPath string) string {
 // eventsPath through `<exe> hook`, and hold the agent after ExitPlanMode while
 // the plan gate exists. Claude merges it with the user's settings.
 func WriteSettings(settingsPath, exe, eventsPath string) error {
-	command := fmt.Sprintf("%s hook %s", ShellQuote(exe), ShellQuote(eventsPath))
+	command := hookCommand(exe, "hook", eventsPath)
 	hook := []map[string]any{{"type": "command", "command": command, "timeout": 10}}
-	gate := fmt.Sprintf("%s hook-gate %s", ShellQuote(exe), ShellQuote(PlanGatePath(eventsPath)))
+	gate := hookCommand(exe, "hook-gate", PlanGatePath(eventsPath))
 	hooks := map[string]any{}
 	for _, name := range hookEvents {
 		entry := map[string]any{"hooks": hook}
-		if name == "PreToolUse" || name == "PostToolUse" || name == "PermissionRequest" {
+		if name == "PreToolUse" || name == "PostToolUse" || name == "PostToolUseFailure" || name == "PermissionRequest" {
 			entry["matcher"] = "*"
 		}
 		entries := []any{entry}
@@ -127,6 +141,13 @@ func WriteSettings(settingsPath, exe, eventsPath string) error {
 		return err
 	}
 	return os.WriteFile(settingsPath, data, 0o644)
+}
+
+// hookCommand runs exe with args, or the drover on PATH once exe is gone, so a
+// running agent keeps reporting after the binary is moved.
+func hookCommand(exe, sub, file string) string {
+	args := sub + " " + ShellQuote(file)
+	return fmt.Sprintf("if [ -x %[1]s ]; then exec %[1]s %[2]s; else exec drover %[2]s; fi", ShellQuote(exe), args)
 }
 
 // ShellQuote single-quotes s for a POSIX shell.
@@ -230,6 +251,7 @@ type Event struct {
 	TranscriptPath       string `json:"transcript_path"`
 	LastAssistantMessage string `json:"last_assistant_message"`
 	StopHookActive       bool   `json:"stop_hook_active"`
+	IsInterrupt          bool   `json:"is_interrupt"`
 	PermissionMode       string `json:"permission_mode"`
 	Error                string `json:"error"`
 	// ToolInput stays raw: other tools put any type in the fields a typed struct
@@ -272,6 +294,8 @@ func (e Event) RunningBackgrounds() ([]string, bool) {
 var (
 	prCommand = regexp.MustCompile(`\bgh\s+(pr\s+create|stack)\b`)
 	prURL     = regexp.MustCompile(`https://github\.com/[\w.-]+/[\w.-]+/pull/\d+`)
+	verdict   = regexp.MustCompile(`(?i)^\W*(?:line\s*\d\W*)?(yes|no)\W*$`)
+	lineLabel = regexp.MustCompile(`(?i)^line\s*\d\s*:\s*`)
 	prAsk     = regexp.MustCompile(`(?i)\b(open|create|raise|submit|put up|make)\s+(((a|an|new|draft)\s+)+(pr|pull request)s?|prs|pull requests)\b`)
 	prReview  = regexp.MustCompile(`(?i)\breview(?:ing)?\b(\s+(?:comments?|feedback|changes|threads?)\b)?`)
 	prNegated = regexp.MustCompile(`(?i)\b(don['’]?t|do not|not|never|no need to|without|before|until)\b[^.?!\n]{0,30}$`)
@@ -577,6 +601,52 @@ func EvalCondition(ctx context.Context, dir, condition, reply string) (bool, str
 		return false, "", fmt.Errorf("condition check failed: %w", err)
 	}
 	return strings.HasPrefix(strings.ToUpper(answer), "YES"), answer, nil
+}
+
+// Summarize asks AskHaiku for a short summary of the agent's reply and whether
+// the agent is blocked on you: it ends by asking a question, asking you to
+// choose, or asking you to approve something before it carries on. The verdict
+// comes after the summary so Haiku reads the reply before judging it.
+func Summarize(ctx context.Context, dir, reply string) (string, bool, error) {
+	answer, err := AskHaiku(ctx, dir, "Answer on two lines about this coding agent's final reply to its user.\n"+
+		"Line 1: the reply summarized in at most 15 words: what it did, or what it asks the user.\n"+
+		"Line 2: YES or NO. YES only if the agent is blocked on the user: the reply ends by asking the user a question, "+
+		"asking them to choose between options, or asking them to approve or confirm something before the agent does it. "+
+		"NO if the reply reports finished work or findings, mentions steps left for the user or someone else to do on their own "+
+		"(an apply, someone's approval, CI still running), or ends with an optional offer such as \"let me know if…\" or \"if you want X, say so\".\n\n"+
+		"<reply>\n"+reply+"\n</reply>")
+	if err != nil {
+		return "", false, err
+	}
+	summary, asksYou := parseSummary(answer)
+	return summary, asksYou, nil
+}
+
+// parseSummary reads Summarize's answer: the summary, then a YES or NO line.
+// A verdict on the first line instead is accepted too; an answer without a
+// verdict line is taken as the summary alone.
+func parseSummary(answer string) (string, bool) {
+	var lines []string
+	for line := range strings.Lines(answer) {
+		if line = strings.TrimSpace(line); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) == 0 {
+		return "", false
+	}
+	asksYou := false
+	for _, i := range []int{len(lines) - 1, 0} {
+		if m := verdict.FindStringSubmatch(lines[i]); m != nil {
+			asksYou = strings.EqualFold(m[1], "yes")
+			lines = slices.Delete(lines, i, i+1)
+			break
+		}
+	}
+	if len(lines) == 0 {
+		return "", asksYou
+	}
+	return FirstLine(lineLabel.ReplaceAllString(lines[0], "")), asksYou
 }
 
 // Interrupted reports whether the transcript's last conversation entry is the

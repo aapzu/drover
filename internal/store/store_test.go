@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -15,6 +17,36 @@ func TestDirIsPerRoot(t *testing.T) {
 	a, b := Dir("/x/repo"), Dir("/y/repo")
 	if a == b || filepath.Dir(a) != "/state/drover" {
 		t.Fatalf("Dir = %s, %s", a, b)
+	}
+}
+
+func TestDirIsPerProfile(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", "/state")
+	t.Setenv(ProfileVar, "")
+	main := Dir("/x/repo")
+	t.Setenv(ProfileVar, "review")
+	if got := Dir("/x/repo"); got != main+"+review" || MainDir("/x/repo") != main {
+		t.Fatalf("Dir = %s, MainDir = %s, main board = %s", got, MainDir("/x/repo"), main)
+	}
+}
+
+func TestProfileEnvClearsTheProfileOnTheMainBoard(t *testing.T) {
+	t.Setenv(ProfileVar, "")
+	if got := ProfileEnv(); !reflect.DeepEqual(got, map[string]string{ProfileVar: ""}) {
+		t.Errorf("ProfileEnv = %v", got)
+	}
+}
+
+func TestCheckProfile(t *testing.T) {
+	for _, name := range []string{"", "review", "a1", "my_board-2"} {
+		if err := CheckProfile(name); err != nil {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	for _, name := range []string{"1", "Review", "../x", "a/b", "a b", "-a"} {
+		if CheckProfile(name) == nil {
+			t.Errorf("%q accepted", name)
+		}
 	}
 }
 
@@ -372,5 +404,436 @@ func TestPRWithoutABaseLoads(t *testing.T) {
 	}
 	if pr.Base != "" || pr.Branch != "feature" {
 		t.Errorf("pr = %+v", pr)
+	}
+}
+
+func BenchmarkSaveUnchanged(b *testing.B) {
+	b.Setenv("XDG_STATE_HOME", b.TempDir())
+	s := &State{NextNumber: 300}
+	for i := range 240 {
+		s.Tasks = append(s.Tasks, &Task{ID: fmt.Sprint(i), Number: i, Title: "task", Prompt: "a prompt that is long enough to matter"})
+	}
+	b.ResetTimer()
+	for range b.N {
+		if err := s.Save("/x/repo"); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func TestSaveWritesAgainWhenTheRootChanges(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := &State{NextNumber: 2}
+	if err := s.Save("/x/a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save("/x/b"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stateFile(Dir("/x/b"))); err != nil {
+		t.Errorf("unchanged state was not written for a new root: %v", err)
+	}
+}
+
+func TestLoadedStateIsNotRewrittenUntilItChanges(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if err := (&State{NextNumber: 2, Tasks: []*Task{{ID: "a"}}}).Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	file := stateFile(Dir("/x/repo"))
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(file, old, old); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Load("/x/repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(file); !info.ModTime().Equal(old) {
+		t.Error("a loaded, unchanged state was rewritten")
+	}
+}
+
+func TestSaveRetriesAfterAFailedWrite(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := &State{NextNumber: 2}
+	file := stateFile(Dir("/x/repo"))
+	if err := os.MkdirAll(file+".tmp", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save("/x/repo"); err == nil {
+		t.Fatal("Save wrote over a directory")
+	}
+	if err := os.Remove(file + ".tmp"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Load("/x/repo"); err != nil || got.NextNumber != 2 {
+		t.Errorf("retry did not write the state: %+v, %v", got, err)
+	}
+}
+
+func archivedCard(id string, n int) *Task {
+	return &Task{ID: id, Number: n, Archived: true}
+}
+
+func TestFreezeMovesWholeGroupsToTheArchiveFile(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := &State{NextNumber: 6, Tasks: []*Task{
+		{ID: "live", Number: 1},
+		archivedCard("old", 2),
+		archivedCard("owner", 3),
+		{ID: "member", Number: 4, GroupID: "owner", Archived: true},
+		archivedCard("kept", 5),
+	}}
+	moved := s.Freeze(func(group []*Task) bool { return group[0].ID != "kept" && group[0].Archived })
+	if moved != 3 {
+		t.Fatalf("Freeze moved %d cards, want 3", moved)
+	}
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := Load("/x/repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := func(tasks []*Task) (out []string) {
+		for _, t := range tasks {
+			out = append(out, t.ID)
+		}
+		return out
+	}
+	if want := []string{"live", "kept"}; !reflect.DeepEqual(ids(got.Tasks), want) {
+		t.Errorf("Tasks = %v, want %v", ids(got.Tasks), want)
+	}
+	if want := []string{"old", "owner", "member"}; !reflect.DeepEqual(ids(got.Archive), want) {
+		t.Errorf("Archive = %v, want %v", ids(got.Archive), want)
+	}
+	if got.ByNumber(4) == nil {
+		t.Error("ByNumber doesn't find an archived card")
+	}
+}
+
+func TestThawMovesCopiesOfTheGroupBack(t *testing.T) {
+	owner, member, other := archivedCard("owner", 1), &Task{ID: "member", Number: 2, GroupID: "owner", Archived: true}, archivedCard("other", 3)
+	s := &State{Archive: []*Task{owner, member, other}}
+
+	got := s.Thaw("member")
+	if got == nil || got == member || got.ID != "member" {
+		t.Fatalf("Thaw = %p, want a copy of member", got)
+	}
+	if len(s.Tasks) != 2 || s.Tasks[0] == owner || s.Tasks[0].ID != "owner" {
+		t.Errorf("Tasks = %+v, want copies of the owner and member", s.Tasks)
+	}
+	if len(s.Archive) != 1 || s.Archive[0] != other {
+		t.Errorf("Archive = %+v, want only the other card", s.Archive)
+	}
+	if s.Thaw("member") != nil {
+		t.Error("a card thawed twice")
+	}
+}
+
+func TestACardInBothFilesLoadsOnceFromTheState(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := &State{NextNumber: 2, Archive: []*Task{archivedCard("a", 1)}}
+	s.archiveDirty = true
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	s.Tasks = []*Task{{ID: "a", Number: 1, Title: "restored"}}
+	s.archiveDirty = false
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := Load("/x/repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Tasks) != 1 || got.Tasks[0].Title != "restored" || len(got.Archive) != 0 {
+		t.Fatalf("Tasks = %+v, Archive = %+v", got.Tasks, got.Archive)
+	}
+	if err := got.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if ids := archivedIDs(t); len(ids) != 0 {
+		t.Errorf("archive.json still holds %v", ids)
+	}
+}
+
+func TestAnUnchangedArchiveIsNotRewritten(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := &State{NextNumber: 2, Tasks: []*Task{archivedCard("a", 1), {ID: "b", Number: 2}}}
+	s.Freeze(func(group []*Task) bool { return group[0].Archived })
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	file := archiveFile(Dir("/x/repo"))
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(file, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	loaded, _ := Load("/x/repo")
+	loaded.Tasks[0].Title = "changed"
+	if err := loaded.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(file); !info.ModTime().Equal(old) {
+		t.Error("a save that changed only active cards rewrote archive.json")
+	}
+}
+
+func TestNoArchiveFileWithoutArchivedCards(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := &State{NextNumber: 2, Tasks: []*Task{{ID: "a", Number: 1}}}
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(archiveFile(Dir("/x/repo"))); err == nil {
+		t.Error("archive.json was written with nothing archived")
+	}
+}
+
+func TestArchiveSurvivesAMissingStateFile(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := &State{NextNumber: 4, Tasks: []*Task{archivedCard("a", 3)}}
+	s.Freeze(func(group []*Task) bool { return true })
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	dir := Dir("/x/repo")
+	if err := os.Remove(stateFile(dir)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load("/x/repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Archive) != 1 || got.NextNumber != 4 {
+		t.Fatalf("Archive = %+v, NextNumber = %d, want the archived card and 4", got.Archive, got.NextNumber)
+	}
+
+	if err := os.Remove(archiveFile(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := got.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(archiveFile(dir)) {
+		t.Error("a deleted archive.json was not rewritten")
+	}
+}
+
+func TestAFailedSaveNeverLosesAMovingCard(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	dir := Dir("/x/repo")
+	s := &State{NextNumber: 2, Tasks: []*Task{archivedCard("a", 1)}}
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	inBothOrEither := func(when string) {
+		t.Helper()
+		got, err := Load("/x/repo")
+		if err != nil || got.ByNumber(1) == nil {
+			t.Fatalf("%s: the card was lost: %+v, %v", when, got, err)
+		}
+	}
+
+	s.Freeze(func([]*Task) bool { return true })
+	os.MkdirAll(archiveFile(dir)+".tmp", 0o755)
+	if err := s.Save("/x/repo"); err == nil {
+		t.Fatal("Save wrote archive.json over a directory")
+	}
+	inBothOrEither("a failed freeze")
+	os.Remove(archiveFile(dir) + ".tmp")
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := Load("/x/repo"); len(got.Tasks) != 0 || len(got.Archive) != 1 {
+		t.Fatalf("after the retry Tasks = %+v, Archive = %+v", got.Tasks, got.Archive)
+	}
+
+	s.Thaw("a")
+	os.MkdirAll(stateFile(dir)+".tmp", 0o755)
+	if err := s.Save("/x/repo"); err == nil {
+		t.Fatal("Save wrote state.json over a directory")
+	}
+	inBothOrEither("a failed thaw")
+	os.Remove(stateFile(dir) + ".tmp")
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := Load("/x/repo"); len(got.Tasks) != 1 || len(got.Archive) != 0 {
+		t.Fatalf("after the retry Tasks = %+v, Archive = %+v", got.Tasks, got.Archive)
+	}
+}
+
+// archivedIDs reads archive.json directly, without Load's dedupe.
+func archivedIDs(t *testing.T) []string {
+	t.Helper()
+	data, err := os.ReadFile(archiveFile(Dir("/x/repo")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var a archive
+	if err := json.Unmarshal(data, &a); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, task := range a.Tasks {
+		ids = append(ids, task.ID)
+	}
+	return ids
+}
+
+// frozenState saves a state with a live card "live" and card "x" in archive.json.
+func frozenState(t *testing.T) {
+	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := &State{NextNumber: 3, Tasks: []*Task{{ID: "live", Number: 1}, archivedCard("x", 2)}}
+	s.Freeze(func(group []*Task) bool { return group[0].Archived })
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mustKeep(t *testing.T, when string) {
+	t.Helper()
+	got, err := Load("/x/repo")
+	if err != nil || got.ByNumber(2) == nil {
+		t.Fatalf("%s: card x is in neither file: %+v, %v", when, got, err)
+	}
+}
+
+func TestAnUnreadableArchiveFailsTheLoadAndIsKept(t *testing.T) {
+	for name, content := range map[string]string{"corrupt": `{"tasks":[`, "empty": ""} {
+		t.Run(name, func(t *testing.T) {
+			frozenState(t)
+			file := archiveFile(Dir("/x/repo"))
+			os.WriteFile(file, []byte(content), 0o644)
+			if _, err := Load("/x/repo"); err == nil || !strings.Contains(err.Error(), file) || !strings.Contains(err.Error(), `{"tasks":[]}`) {
+				t.Errorf("Load = %v, want an error naming %s with guidance", err, file)
+			}
+			if data, _ := os.ReadFile(file); string(data) != content {
+				t.Errorf("archive.json was changed to %q", data)
+			}
+		})
+	}
+}
+
+func TestAMissingArchiveFailsTheLoad(t *testing.T) {
+	frozenState(t)
+	os.Remove(archiveFile(Dir("/x/repo")))
+	if _, err := Load("/x/repo"); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Errorf("Load = %v, want an error about the missing archive.json", err)
+	}
+}
+
+func TestTwoProcessesNeverLoseAThawedCard(t *testing.T) {
+	frozenState(t)
+	a, _ := Load("/x/repo")
+	b, _ := Load("/x/repo")
+	if b.Thaw("x") == nil {
+		t.Fatal("x was not archived")
+	}
+	if err := b.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	a.Tasks[0].Title = "changed"
+	if err := a.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	mustKeep(t, "a stale process saved after another thawed x")
+}
+
+func TestAThawBeforeAFailedFirstSaveKeepsTheCard(t *testing.T) {
+	frozenState(t)
+	s, _ := Load("/x/repo")
+	s.Tasks = append(s.Tasks, archivedCard("y", 3))
+	s.Freeze(func(group []*Task) bool { return group[0].ID == "y" })
+	s.Thaw("x")
+	tmp := stateFile(Dir("/x/repo")) + ".tmp"
+	os.MkdirAll(tmp, 0o755)
+	if err := s.Save("/x/repo"); err == nil {
+		t.Fatal("Save wrote state.json over a directory")
+	}
+	os.Remove(tmp)
+	mustKeep(t, "a thaw while archive.json was due first")
+}
+
+func TestADeletedThawedCardLeavesTheArchive(t *testing.T) {
+	frozenState(t)
+	s, _ := Load("/x/repo")
+	s.Thaw("x")
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if ids := archivedIDs(t); !reflect.DeepEqual(ids, []string{"x"}) {
+		t.Fatalf("archive.json = %v, want x kept until the next start", ids)
+	}
+	s.Tasks = slices.DeleteFunc(s.Tasks, func(t *Task) bool { return t.ID == "x" })
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if ids := archivedIDs(t); len(ids) != 0 {
+		t.Errorf("archive.json = %v after x was deleted", ids)
+	}
+	if got, _ := Load("/x/repo"); got.ByNumber(2) != nil {
+		t.Error("the deleted card came back")
+	}
+}
+
+func TestAnEmptyArchiveReplacesAnUnreadableOrMissingOne(t *testing.T) {
+	for name, damage := range map[string]func(file string){
+		"corrupt": func(file string) { os.WriteFile(file, []byte(`{"tasks":[`), 0o644) },
+		"missing": func(file string) { os.Remove(file) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			frozenState(t)
+			file := archiveFile(Dir("/x/repo"))
+			damage(file)
+			if _, err := Load("/x/repo"); err == nil {
+				t.Fatal("Load accepted the damaged archive")
+			}
+			os.WriteFile(file, []byte(`{"tasks":[]}`), 0o644)
+			got, err := Load("/x/repo")
+			if err != nil || len(got.Archive) != 0 || got.ByNumber(1) == nil {
+				t.Fatalf("Load with an empty archive.json = %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestTheLoadDedupeWritesTheStateBeforeShrinkingTheArchive(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := &State{NextNumber: 4, Tasks: []*Task{archivedCard("x", 2), archivedCard("z", 3)}}
+	s.Freeze(func(group []*Task) bool { return true })
+	s.Thaw("x")
+	if err := s.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+
+	restarted, _ := Load("/x/repo")
+	tmp := stateFile(Dir("/x/repo")) + ".tmp"
+	os.MkdirAll(tmp, 0o755)
+	if err := restarted.Save("/x/repo"); err == nil {
+		t.Fatal("the dedupe's save skipped the unchanged state.json")
+	}
+	if ids := archivedIDs(t); !slices.Contains(ids, "x") {
+		t.Errorf("archive.json = %v, dropped x before state.json was written", ids)
+	}
+	os.Remove(tmp)
+	if err := restarted.Save("/x/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if ids := archivedIDs(t); slices.Contains(ids, "x") {
+		t.Errorf("archive.json = %v, still holds x after the retry", ids)
 	}
 }

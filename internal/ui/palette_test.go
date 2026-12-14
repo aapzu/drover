@@ -75,6 +75,7 @@ func TestPaletteRunsTheChosenCommand(t *testing.T) {
 		{"delete task", "x", modeConfirm, false, false},
 		{"next column", "L", modeBoard, true, false},
 		{"quit", "q", modeBoard, true, true},
+		{"changelog", "", modeChangelog, false, false},
 		{"zzz", "", modePalette, false, false},
 	}
 	for _, tt := range tests {
@@ -179,7 +180,7 @@ func TestEveryPaletteCommandIsListedInTheHelp(t *testing.T) {
 		}
 	}
 	for _, c := range paletteCommands {
-		if c.key == "?" {
+		if c.key == "?" || c.key == "" {
 			continue
 		}
 		if !listed[c.key] {

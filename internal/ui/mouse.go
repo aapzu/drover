@@ -23,6 +23,16 @@ const (
 	dragForward
 )
 
+// throttled reports whether motion during the drag may be dropped: the drag
+// only follows the pointer, and its release applies the final position.
+func (k dragKind) throttled() bool {
+	switch k {
+	case dragPending, dragCard, dragColumn, dragPreview, dragLane, dragAssistant:
+		return true
+	}
+	return false
+}
+
 type dragState struct {
 	kind     dragKind
 	task     string
@@ -37,6 +47,10 @@ type dragState struct {
 	target   mouseTarget
 	sel      selTarget
 }
+
+// moved reports whether the pointer at x, y is far enough from where the press
+// began to turn it into a drag.
+func (d dragState) moved(x, y int) bool { return abs(x-d.startX) >= 2 || y != d.startY }
 
 const doubleClick = 400 * time.Millisecond
 
@@ -54,6 +68,12 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	l := m.layout()
 	if target, ok := m.forwardTarget(msg, l); ok {
 		return m.forwardMouse(target, msg, l)
+	}
+	// macOS turns shift+wheel on a mouse into horizontal scrolling.
+	if msg.Shift && msg.Button == tea.MouseButtonWheelLeft {
+		msg.Button = tea.MouseButtonWheelUp
+	} else if msg.Shift && msg.Button == tea.MouseButtonWheelRight {
+		msg.Button = tea.MouseButtonWheelDown
 	}
 	switch {
 	case msg.Action == tea.MouseActionPress && (msg.Button == tea.MouseButtonWheelUp || msg.Button == tea.MouseButtonWheelDown):
@@ -78,18 +98,7 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			}
 			return m.scrollPreview(-3)
 		}
-		if m.mode == modeLive || m.mode == modeAssistant || (h.kind != hitCard && h.kind != hitColumn) || len(m.tasksForColumn(h.col)) == 0 {
-			return m, nil
-		}
-		m.col = h.col
-		if m.mode == modeQuick {
-			m.mode = modeBoard
-		}
-		key := tea.KeyMsg{Type: tea.KeyDown}
-		if msg.Button == tea.MouseButtonWheelUp {
-			key.Type = tea.KeyUp
-		}
-		return m.updateBoard(key)
+		return m.wheelBoard(msg, h)
 
 	case msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft:
 		h := l.hitTest(m, msg.X, msg.Y)
@@ -106,6 +115,9 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			clickFor := id
 			switch {
 			case msg.Ctrl:
+				if len(m.marked) == 0 && prev != nil && prev.ID != id && m.drag.clickFor == prev.ID {
+					m.setMarked(prev.ID, true)
+				}
 				m.toggleMark(id)
 				if !m.marked[id] {
 					return m, nil
@@ -173,23 +185,14 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	case msg.Action == tea.MouseActionMotion:
 		switch m.drag.kind {
 		case dragPending:
-			if abs(msg.X-m.drag.startX) >= 2 || msg.Y != m.drag.startY {
+			if m.drag.moved(msg.X, msg.Y) {
 				m.drag.kind = dragCard
 			}
 			m.drag.x, m.drag.y = msg.X, msg.Y
 		case dragCard:
 			m.drag.x, m.drag.y = msg.X, msg.Y
-		case dragColumn:
-			id := m.columns()[m.drag.col].ID
-			m.prefs.ColumnWidths[id] = clamp(msg.X-m.drag.colX+2, minResizedWidth, m.columnsWidth())
-		case dragPreview:
-			m.prefs.PreviewHeight = clamp(l.bodyY+l.bodyH-msg.Y, minPreviewHeight, l.bodyH-minBoardHeight)
-		case dragLane:
-			if lo, hi := laneBounds(l.boardH); lo <= hi {
-				m.prefs.ReviewLaneHeight = clamp(l.bodyY+l.boardH-msg.Y, lo, hi)
-			}
-		case dragAssistant:
-			m.prefs.AssistantWidth = m.clampAssistantWidth(m.width - msg.X)
+		case dragColumn, dragPreview, dragLane, dragAssistant:
+			m = m.resizeTo(m.drag, l, msg.X, msg.Y)
 		case dragSelect:
 			return m.extendSelection(l, msg.X, msg.Y)
 		}
@@ -197,6 +200,9 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	case msg.Action == tea.MouseActionRelease:
 		d := m.drag
 		m.drag = dragState{clickAt: d.clickAt, clickFor: d.clickFor}
+		if d.kind == dragPending && d.moved(msg.X, msg.Y) {
+			d.kind = dragCard
+		}
 		switch d.kind {
 		case dragPending:
 			if d.collapse {
@@ -204,6 +210,7 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			}
 		case dragCard:
 			m.drag = dragState{}
+			d.x, d.y = msg.X, msg.Y
 			col := m.dropColumn(l, d)
 			if col < 0 {
 				return m, nil
@@ -214,6 +221,7 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			cmd := m.moveCards(m.dragTasksFor(d.task), target)
 			return m, cmd
 		case dragColumn, dragPreview, dragLane, dragAssistant:
+			m = m.resizeTo(d, l, msg.X, msg.Y)
 			m.savePrefs()
 		case dragSelect:
 			if text := m.pane(d.sel, l).selectedText(); strings.TrimSpace(text) != "" {
@@ -222,6 +230,51 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// wheelBoard moves the cursor in the column under the wheel as ↑↓ would,
+// extending the selection as shift+↑↓ when Shift is held.
+func (m Model) wheelBoard(msg tea.MouseMsg, h hit) (tea.Model, tea.Cmd) {
+	if m.mode == modeLive || m.mode == modeAssistant || (h.kind != hitCard && h.kind != hitColumn) || len(m.tasksForColumn(h.col)) == 0 {
+		return m, nil
+	}
+	m.col = h.col
+	if m.mode == modeQuick {
+		m.mode = modeBoard
+	}
+	key := tea.KeyMsg{Type: tea.KeyDown}
+	if msg.Shift {
+		key.Type = tea.KeyShiftDown
+	}
+	if msg.Button == tea.MouseButtonWheelUp {
+		key.Type = tea.KeyUp
+		if msg.Shift {
+			key.Type = tea.KeyShiftUp
+		}
+	}
+	return m.updateBoard(key)
+}
+
+// resizeTo applies a resize drag d with the pointer at x, y. The release applies
+// it too, so a motion the event filter dropped can't leave the size stale.
+func (m Model) resizeTo(d dragState, l layout, x, y int) Model {
+	switch d.kind {
+	case dragColumn:
+		if d.col >= len(m.columns()) {
+			return m
+		}
+		id := m.columns()[d.col].ID
+		m.prefs.ColumnWidths[id] = clamp(x-d.colX+2, minResizedWidth, m.columnsWidth())
+	case dragPreview:
+		m.prefs.PreviewHeight = clamp(l.bodyY+l.bodyH-y, minPreviewHeight, l.bodyH-minBoardHeight)
+	case dragLane:
+		if lo, hi := laneBounds(l.boardH); lo <= hi {
+			m.prefs.ReviewLaneHeight = clamp(l.bodyY+l.boardH-y, lo, hi)
+		}
+	case dragAssistant:
+		m.prefs.AssistantWidth = m.clampAssistantWidth(m.width - x)
+	}
+	return m
 }
 
 // mouseTarget is a pane whose agent reads mouse reports.
@@ -267,7 +320,7 @@ func (m Model) forwardMouse(t mouseTarget, msg tea.MouseMsg, l layout) (tea.Mode
 		m.sel, m.assist.sel = selection{}, selection{}
 	case tea.MouseActionMotion:
 		if focused {
-			m.keys.send(mouseJob(t.session, msg, x, y))
+			m.keys.sendDroppable(mouseJob(t.session, msg, x, y))
 		}
 		return m, nil
 	case tea.MouseActionRelease:
