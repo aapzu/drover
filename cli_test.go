@@ -126,7 +126,7 @@ func TestQuickTasksAreHiddenFromTheAssistant(t *testing.T) {
 
 func TestCardsReportTheOwnersBranchAndAgent(t *testing.T) {
 	board := &config.Board{Columns: []config.Column{{ID: "inbox", Name: "Inbox"}, {ID: "exec", Name: "Executing"}}}
-	owner := &store.Task{ID: "a", Number: 1, ColumnID: "exec", Branch: "b/one", WorktreePath: "/wt/1", Sessions: map[string]*store.Session{
+	owner := &store.Task{ID: "a", Number: 1, ColumnID: "exec", Model: "haiku", Branch: "b/one", WorktreePath: "/wt/1", Sessions: map[string]*store.Session{
 		store.MainSession: {Status: store.StatusRunning, Activity: store.ActivityThinking, AgentSessionID: "sess-1", Started: true},
 	}}
 	split := &store.Task{ID: "b", Number: 2, ColumnID: "exec", GroupID: "a", PR: &store.PR{URL: "https://x/pr/2"}}
@@ -148,11 +148,11 @@ func TestCardsReportTheOwnersBranchAndAgent(t *testing.T) {
 		}
 	}
 	data, _ := json.Marshal(cards[0])
-	if strings.Contains(string(data), "branch") || strings.Contains(string(data), "agent") || strings.Contains(string(data), "session") || !strings.Contains(string(data), `"issue":"DX-1"`) {
+	if strings.Contains(string(data), "branch") || strings.Contains(string(data), "agent") || strings.Contains(string(data), "session") || strings.Contains(string(data), "model") || !strings.Contains(string(data), `"issue":"DX-1"`) {
 		t.Errorf("a card with no worktree should omit the empty fields: %s", data)
 	}
 	data, _ = json.Marshal(cards[2])
-	for _, key := range []string{`"branch":"b/one"`, `"worktree":"/wt/1"`, `"agent":"working"`, `"session":"sess-1"`} {
+	for _, key := range []string{`"branch":"b/one"`, `"worktree":"/wt/1"`, `"agent":"working"`, `"session":"sess-1"`, `"model":"haiku"`} {
 		if !strings.Contains(string(data), key) {
 			t.Errorf("json lacks %s: %s", key, data)
 		}
@@ -382,7 +382,7 @@ func openBoard(t *testing.T, root string, reply func(inbox.Request) inbox.Result
 }
 
 func TestCommandsSendTheRequestAndConfirm(t *testing.T) {
-	title, prompt, reviewTitle := "Fix it", "now", "Review it"
+	title, prompt, reviewTitle, haiku, noModel := "Fix it", "now", "Review it", "haiku", ""
 	for name, tc := range map[string]struct {
 		cmd   func(root string, args []string) error
 		args  []string
@@ -394,11 +394,13 @@ func TestCommandsSendTheRequestAndConfirm(t *testing.T) {
 		"add":              {cmdAdd, []string{"Fix it", "-p", "now", "-c", "executing"}, "", inbox.Result{Number: 3, Title: "Fix it", Column: "Executing"}, inbox.Request{Op: inbox.OpAdd, Title: &title, Prompt: &prompt, Column: "executing"}, "Added #3 Fix it (Executing)\n"},
 		"add from stdin":   {cmdAdd, []string{"Fix it", "--prompt", "-"}, "now", inbox.Result{Number: 3, Title: "Fix it", Column: "Planning"}, inbox.Request{Op: inbox.OpAdd, Title: &title, Prompt: &prompt}, "Added #3 Fix it (Planning)\n"},
 		"add linear":       {cmdAdd, []string{"--linear", "DX-9", "-c", "planning"}, "", inbox.Result{Number: 3, Title: "From Linear", Column: "Planning"}, inbox.Request{Op: inbox.OpAdd, Linear: "DX-9", Column: "planning"}, "Added #3 From Linear (Planning)\n"},
-		"add with a model": {cmdAdd, []string{"Fix it", "-p", "now", "--model", "haiku"}, "", inbox.Result{Number: 3, Title: "Fix it", Column: "Planning"}, inbox.Request{Op: inbox.OpAdd, Title: &title, Prompt: &prompt, Model: "haiku"}, "Added #3 Fix it (Planning)\n"},
+		"add with a model": {cmdAdd, []string{"Fix it", "-p", "now", "--model", "haiku"}, "", inbox.Result{Number: 3, Title: "Fix it", Column: "Planning"}, inbox.Request{Op: inbox.OpAdd, Title: &title, Prompt: &prompt, Model: &haiku}, "Added #3 Fix it (Planning)\n"},
 		"add to review":    {cmdAdd, []string{"Review it", "--review"}, "", inbox.Result{Number: 3, Title: "Review it", Column: "Reviewing"}, inbox.Request{Op: inbox.OpAdd, Title: &reviewTitle, Column: "reviewing"}, "Added #3 Review it (Reviewing)\n"},
 		"move":             {cmdMove, []string{"#1", "In review"}, "", inbox.Result{Number: 1, Column: "In review"}, inbox.Request{Op: inbox.OpMove, Number: 1, Column: "In review"}, "Moved #1 to In review\n"},
 		"edit title":       {cmdEdit, []string{"1", "--title", "Fix it"}, "", inbox.Result{Number: 1}, inbox.Request{Op: inbox.OpEdit, Number: 1, Title: &title}, "Updated #1\n"},
 		"edit from stdin":  {cmdEdit, []string{"1", "--prompt", "-"}, "now", inbox.Result{Number: 1}, inbox.Request{Op: inbox.OpEdit, Number: 1, Prompt: &prompt}, "Updated #1\n"},
+		"edit model":       {cmdEdit, []string{"1", "--model", " haiku "}, "", inbox.Result{Number: 1}, inbox.Request{Op: inbox.OpEdit, Number: 1, Model: &haiku}, "Updated #1\n"},
+		"edit model clear": {cmdEdit, []string{"1", "--model", ""}, "", inbox.Result{Number: 1}, inbox.Request{Op: inbox.OpEdit, Number: 1, Model: &noModel}, "Updated #1\n"},
 		"edit both":        {cmdEdit, []string{"1", "--prompt", "now", "--title", "Fix it"}, "", inbox.Result{Number: 1}, inbox.Request{Op: inbox.OpEdit, Number: 1, Title: &title, Prompt: &prompt}, "Updated #1\n"},
 		"remove":           {cmdRemove, []string{"2"}, "", inbox.Result{Number: 2}, inbox.Request{Op: inbox.OpRemove, Number: 2}, "Deleted #2\n"},
 		"remove and force": {cmdRemove, []string{"2", "--force"}, "", inbox.Result{Number: 2}, inbox.Request{Op: inbox.OpRemove, Number: 2, Force: true}, "Deleted #2\n"},
@@ -444,6 +446,7 @@ func TestCommandsRejectBadInputBeforeSending(t *testing.T) {
 		"move an unknown card":       {cmdMove, []string{"9", "done"}, "", "no card #9"},
 		"edit without a number":      {cmdEdit, []string{"--title", "x"}, "", "usage: drover edit"},
 		"edit a bad number":          {cmdEdit, []string{"0", "--title", "x"}, "", `"0" is not a card number`},
+		"add with a blank model":     {cmdAdd, []string{"Fix it", "--model", " "}, "", "--model needs a model"},
 		"edit nothing":               {cmdEdit, []string{"1"}, "", "nothing to change"},
 		"edit to a blank title":      {cmdEdit, []string{"1", "--title", " "}, "", "a card needs a title"},
 		"edit with an empty stdin":   {cmdEdit, []string{"1", "--prompt", "-"}, "", "stdin is empty"},

@@ -122,13 +122,13 @@ func (e *Engine) inboxAdd(r inbox.Request) (inbox.Result, error) {
 		}
 	}
 	if r.Linear != "" {
-		return e.inboxImport(r.Linear, r.Model, first, col)
+		return e.inboxImport(r.Linear, deref(r.Model), first, col)
 	}
 	title := strings.TrimSpace(deref(r.Title))
 	if title == "" {
 		return inbox.Result{}, errors.New("a card needs a title")
 	}
-	task := e.addTask(&store.Task{Title: title, Prompt: deref(r.Prompt), ColumnID: col.ID, Model: r.Model})
+	task := e.addTask(&store.Task{Title: title, Prompt: deref(r.Prompt), ColumnID: col.ID, Model: deref(r.Model)})
 	res := inbox.Result{Number: task.Number, Title: task.Title, Column: col.Name}
 	switch {
 	case col.ID == first.ID:
@@ -163,7 +163,10 @@ func (e *Engine) inboxImport(ref, model string, first, col config.Column) (inbox
 	}
 	task := added[0]
 	if model != "" {
-		e.with(func() { task.Model = model })
+		e.with(func() {
+			task.Model = model
+			logModel(task)
+		})
 	}
 	res := inbox.Result{Number: task.Number, Title: task.Title, Column: first.Name}
 	if col.ID == first.ID {
@@ -195,6 +198,7 @@ func (e *Engine) inboxMove(r inbox.Request) (inbox.Result, error) {
 
 func (e *Engine) inboxEdit(r inbox.Request) (res inbox.Result, err error) {
 	res.Number = r.Number
+	switchNow := ""
 	e.with(func() {
 		t := e.byNumber(r.Number)
 		if t == nil {
@@ -212,8 +216,43 @@ func (e *Engine) inboxEdit(r inbox.Request) (res inbox.Result, err error) {
 		if r.Prompt != nil {
 			t.Prompt = *r.Prompt
 		}
+		if r.Model != nil {
+			switchNow = e.setModel(t, strings.TrimSpace(*r.Model))
+		}
 	})
+	if switchNow != "" {
+		e.respawnPending(switchNow, store.MainSession)
+	}
 	return res, err
+}
+
+// setModel gives t's group its own model, or with "" hands it back to the
+// columns. A running agent switches to it once it is idle; setModel returns
+// the owner's id when that is now. Called with mu held.
+func (e *Engine) setModel(t *store.Task, model string) string {
+	owner := e.owner(t)
+	if owner.Model == model {
+		return ""
+	}
+	owner.Model = model
+	logModel(owner)
+	s := owner.Sessions[store.MainSession]
+	if s == nil || s.Status != store.StatusRunning {
+		return ""
+	}
+	s.RespawnPending = true
+	if s.Activity != store.ActivityIdle {
+		return ""
+	}
+	return owner.ID
+}
+
+func logModel(t *store.Task) {
+	if t.Model == "" {
+		t.AddLog("Model cleared: the agent follows its columns' models")
+		return
+	}
+	t.AddLog("Runs on model " + t.Model + " in every column")
 }
 
 func (e *Engine) inboxRemove(r inbox.Request) (inbox.Result, error) {

@@ -113,7 +113,7 @@ func TestCLIAddIntoAColumnStartsTheCard(t *testing.T) {
 func TestCLIAddWithAModelKeepsIt(t *testing.T) {
 	e, root := running(t)
 
-	res := ask(t, root, inbox.Request{Op: inbox.OpAdd, Title: ptr("Dark mode"), Column: "exec", Model: "haiku"})
+	res := ask(t, root, inbox.Request{Op: inbox.OpAdd, Title: ptr("Dark mode"), Column: "exec", Model: ptr("haiku")})
 	if res.Error != "" {
 		t.Fatalf("add = %+v", res)
 	}
@@ -284,6 +284,44 @@ func TestCLIEditChangesOnlyWhatItIsGiven(t *testing.T) {
 	}
 }
 
+func TestCLIEditModelSwitchesTheRunningAgentAndClearsBack(t *testing.T) {
+	root, _ := setupProject(t)
+	writeBoard(root, []byte(`{"columns":[
+	  {"id":"planning","name":"Planning"},
+	  {"id":"exec","name":"Executing","autoSpawn":true,"modelOverride":"sonnet"},
+	  {"id":"done","name":"Done","role":"done"}]}`))
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runEngine(t, e)
+	ask(t, root, inbox.Request{Op: inbox.OpAdd, Title: ptr("Dark mode"), Column: "exec"})
+	idle := func(model string) func(*store.Task) bool {
+		return func(t *store.Task) bool {
+			s := t.Sessions[store.MainSession]
+			return s != nil && s.Status == store.StatusRunning && s.Activity == store.ActivityIdle && s.Model == model && !s.RespawnPending
+		}
+	}
+	waitFor(t, e, "the agent to go idle", func(t *store.Task) bool {
+		s := t.Sessions[store.MainSession]
+		return s != nil && s.Activity == store.ActivityIdle
+	})
+
+	if res := ask(t, root, inbox.Request{Op: inbox.OpEdit, Number: 1, Model: ptr("haiku")}); res.Error != "" {
+		t.Fatalf("edit = %+v", res)
+	}
+	c := waitFor(t, e, "the agent to switch to haiku", idle("haiku"))
+	if c.Model != "haiku" || !hasLog(c, "Runs on model haiku") {
+		t.Errorf("card model %q, log %v", c.Model, c.Log)
+	}
+
+	ask(t, root, inbox.Request{Op: inbox.OpEdit, Number: 1, Model: ptr("")})
+	c = waitFor(t, e, "the agent to go back to the column's model", idle("sonnet"))
+	if c.Model != "" || !hasLog(c, "Model cleared") {
+		t.Errorf("card model %q, log %v", c.Model, c.Log)
+	}
+}
+
 func TestCLIAddToTheFirstColumnStartsNoAgent(t *testing.T) {
 	e, root := running(t)
 	for _, column := range []string{"planning", "PLANNING"} {
@@ -398,7 +436,7 @@ func TestCLIAddLinearWithAModelKeepsIt(t *testing.T) {
 	e, root := running(t)
 	e.linear = fakeLinearIssue(t)
 
-	res := ask(t, root, inbox.Request{Op: inbox.OpAdd, Linear: "DX-1", Column: "exec", Model: "haiku"})
+	res := ask(t, root, inbox.Request{Op: inbox.OpAdd, Linear: "DX-1", Column: "exec", Model: ptr("haiku")})
 	if res.Error != "" {
 		t.Fatalf("add = %+v", res)
 	}

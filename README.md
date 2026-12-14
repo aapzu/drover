@@ -776,6 +776,7 @@ drover add "Fix the login bug" -p "Steps to reproduce…" -c planning
 drover add --linear DX-123
 drover add "Review PR 123" --review
 drover add "Try the refactor" --model haiku
+drover edit 4 --model sonnet
 drover move 4 "In review"
 drover edit 4 --title "Fix signup" --prompt "…"
 drover rm 4
@@ -789,8 +790,10 @@ drover ask "which cards are waiting on review?"
   [profile's](#profiles) board.
 - Cards are addressed by the number `list` shows (`4`; quote it as `'#4'` if you
   write the `#`). Columns are ids or names. A prompt of `-` is read from stdin.
-- `add --model` gives the card a model of its own, used instead of every
-  column's `modelOverride`.
+- `add --model` and `edit --model` give the card a model of its own, used
+  instead of every column's `modelOverride`, and the card's log records it.
+  A running agent switches once it is idle. `edit --model ""` hands the card
+  back to the columns' models. `list --json` shows the card's own model.
 - Without `--force`, `rm` fails when the card's worktree has uncommitted
   changes. `--force` discards them. The branch is kept.
 - `add` puts the card in the first column and starts no agent. `add -c` creates

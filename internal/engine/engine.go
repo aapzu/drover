@@ -632,6 +632,9 @@ func (e *Engine) addTask(t *store.Task) *store.Task {
 		t.CreatedAt, t.UpdatedAt = now, now
 		e.state.NextNumber++
 		t.AddLog("Created")
+		if t.Model != "" {
+			logModel(t)
+		}
 		e.state.Tasks = append(e.state.Tasks, t)
 	})
 	return t
