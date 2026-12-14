@@ -1210,3 +1210,26 @@ func TestStartPassesTheProfileOn(t *testing.T) {
 		}
 	}
 }
+
+func TestPromptAndRulesNameTheProfile(t *testing.T) {
+	t.Setenv(store.ProfileVar, "review")
+	if got := systemPrompt("/bin/drover", "/work/my-app", &config.Board{}); !strings.Contains(got, "`'/bin/drover' --profile 'review' list --json`") {
+		t.Errorf("the prompt should run drover with the profile:\n%s", got)
+	}
+	allow, deny := rules("/bin/drover")
+	for _, want := range []string{"Bash('/bin/drover' --profile 'review' move *)", "Bash(/bin/drover --profile review list *)"} {
+		if !slices.Contains(allow, want) {
+			t.Errorf("allow is missing %q: %q", want, allow)
+		}
+	}
+	for _, want := range []string{"Bash('/bin/drover' --profile 'review' rm *-force*)", "Bash(/bin/drover --profile review rm *-force*)"} {
+		if !slices.Contains(deny, want) {
+			t.Errorf("deny is missing %q: %q", want, deny)
+		}
+	}
+
+	t.Setenv(store.ProfileVar, "")
+	if got := systemPrompt("/bin/drover", "/work/my-app", &config.Board{}); strings.Contains(got, "--profile") {
+		t.Errorf("the main board's prompt names a profile:\n%s", got)
+	}
+}

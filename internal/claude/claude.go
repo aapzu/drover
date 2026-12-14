@@ -56,12 +56,21 @@ func (l Launch) Argv() []string {
 	return argv
 }
 
+// Command is the shell command that runs the drover binary at exe on the
+// board of profile, "" for the main board.
+func Command(exe, profile string) string {
+	if profile == "" {
+		return ShellQuote(exe)
+	}
+	return ShellQuote(exe) + " --profile " + ShellQuote(profile)
+}
+
 // BoardPrompt is the text passed through --append-system-prompt that tells an
 // agent it runs on a drover board and how to move its own card with the drover
-// binary at exe. The card's number comes from $DROVER_TASK_NUMBER, which
-// Engine.startTmux sets in the agent's environment.
-func BoardPrompt(exe string) string {
-	cmd := ShellQuote(exe)
+// binary at exe, on the board of profile. The card's number comes from
+// $DROVER_TASK_NUMBER, which Engine.startTmux sets in the agent's environment.
+func BoardPrompt(exe, profile string) string {
+	cmd := Command(exe, profile)
 	return "You are running as an agent on a drover kanban board. Your task is a card on that board, numbered in $DROVER_TASK_NUMBER.\n" +
 		"To move your card, for example when the user asks you to, run `" + cmd + " move $DROVER_TASK_NUMBER <column>`. Columns are ids or names; an unknown one is refused with the list of valid ones. " +
 		"A move can change your model or permission mode, and into a column that runs no agent it stops you; both apply once your turn ends and your background tasks finish. " +

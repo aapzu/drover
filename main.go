@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/pprof"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -35,7 +36,8 @@ Usage:
   drover [project-dir]          open the board for a git repository (default: .)
   drover --profile <name> ...   use a second board for the same repository, seeded
                                 with the main board's settings (also -p <name>, or set
-                                DROVER_PROFILE)
+                                DROVER_PROFILE); --profile <name> can also follow
+                                a command, as in drover list --profile <name>
   drover version                print the version (also --version, -v)
   drover update [--check]       install the latest release (--check only looks)
   drover hook <file>            internal: record a Claude Code hook event
@@ -219,28 +221,59 @@ func restartSelf(exe string) error {
 	return fmt.Errorf("updated, but can't restart; start drover again to use it: %w", err)
 }
 
-// selectProfile takes a leading --profile <name> (or -p <name>) off args and
-// sets DROVER_PROFILE from it, so the board's agents and commands inherit it.
+// selectProfile takes a leading --profile <name> (or -p <name>), and a
+// --profile <name> after a command's name, off args and sets DROVER_PROFILE
+// from it, so the board's agents and commands inherit it. -p isn't taken after
+// a command's name, where add reads it as the prompt.
 func selectProfile(args []string) ([]string, error) {
-	if len(args) == 0 {
-		return args, store.CheckProfile(store.Profile())
-	}
-	flag, name, hasValue := strings.Cut(args[0], "=")
-	switch {
-	case flag != "--profile" && flag != "-p":
-		return args, store.CheckProfile(store.Profile())
-	case hasValue:
-		args = args[1:]
-	case len(args) > 1:
-		name, args = args[1], args[2:]
-	}
-	if name == "" {
-		return nil, fmt.Errorf("%s needs a name", flag)
-	}
-	if err := store.CheckProfile(name); err != nil {
+	args, name, err := cutProfileFlag(args, 0, true)
+	if err != nil {
 		return nil, err
 	}
+	if len(args) > 0 && cliCommands[args[0]] != nil {
+		for i := 1; i < len(args); {
+			if args[i] == "--" {
+				i += 2
+				continue
+			}
+			rest, after, err := cutProfileFlag(args, i, false)
+			if err != nil {
+				return nil, err
+			}
+			if after == "" {
+				i++
+				continue
+			}
+			if name != "" && after != name {
+				return nil, fmt.Errorf("two profiles given: %q and %q", name, after)
+			}
+			args, name = rest, after
+		}
+	}
+	if name == "" {
+		return args, store.CheckProfile(store.Profile())
+	}
 	return args, os.Setenv(store.ProfileVar, name)
+}
+
+// cutProfileFlag takes the profile flag at args[i], and its value, off args;
+// name is "" when args[i] isn't one. short also accepts -p.
+func cutProfileFlag(args []string, i int, short bool) (rest []string, name string, err error) {
+	if i >= len(args) {
+		return args, "", nil
+	}
+	flag, name, hasValue := strings.Cut(args[i], "=")
+	if flag != "--profile" && (!short || flag != "-p") {
+		return args, "", nil
+	}
+	n := 1
+	if !hasValue && i+1 < len(args) {
+		name, n = args[i+1], 2
+	}
+	if name == "" {
+		return nil, "", fmt.Errorf("%s needs a name", flag)
+	}
+	return slices.Concat(args[:i], args[i+n:]), name, store.CheckProfile(name)
 }
 
 // migrateConfig imports a repo's old drover.json files before a command reads

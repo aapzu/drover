@@ -778,7 +778,8 @@ drover resume 4
 drover ask "which cards are waiting on review?"
 ```
 
-- Put `--profile <name>` (or `-p <name>`) first (`drover -p review list`) to reach a
+- Put `--profile <name>` (or `-p <name>`) first (`drover -p review list`), or
+  `--profile <name>` after the command (`drover list --profile review`), to reach a
   [profile's](#profiles) board.
 - Cards are addressed by the number `list` shows (`4`; quote it as `'#4'` if you
   write the `#`). Columns are ids or names. A prompt of `-` is read from stdin.
@@ -932,15 +933,16 @@ the repo leaves its project config behind, as it does its tasks.
 
 To run a second board on the same repo, start it with a profile:
 `drover --profile review` (or `drover -p review`, or set
-`DROVER_PROFILE=review`). The flag goes before any other argument. A profile has its
+`DROVER_PROFILE=review`). The flag goes before the project directory. A profile has its
 own cards, settings and layout in `<repo>-<hash>+<profile>/` next to the main
 board's state directory. The first time it opens, it copies the main board's
 `config.json` and `ui.json`; after that the two boards are configured
 separately. Its worktrees are named `drover-<profile>-<N>`, so they never
 clash with the main board's `drover-<N>`. Agents, card shells and the
-assistant inherit the profile, so `drover move` and `drover list` run inside
-them reach the board they belong to; elsewhere, put `--profile <name>` before
-the command. Each board counts `maxConcurrent` on its own, and the same PR or
+assistant inherit the profile, and the commands their instructions give carry
+`--profile <name>`, so `drover move` and `drover list` run inside them reach the
+board they belong to; elsewhere, add `--profile <name>` before or after the
+command. Each board counts `maxConcurrent` on its own, and the same PR or
 issue can be imported on both.
 
 Older versions read `drover.json` and `drover.local.json` from the repo root.

@@ -232,6 +232,18 @@ func TestSelectProfile(t *testing.T) {
 		{args: []string{"-p"}, wantErr: true},
 		{args: []string{"-p="}, wantErr: true},
 		{args: []string{"--profile-x", "list"}, want: []string{"--profile-x", "list"}},
+		{args: []string{"list", "--profile", "review", "--json"}, want: []string{"list", "--json"}, profile: "review"},
+		{args: []string{"move", "3", "Done", "--profile=review"}, want: []string{"move", "3", "Done"}, profile: "review"},
+		{args: []string{"list", "--profile", "other"}, want: []string{"list"}, env: "review", profile: "other"},
+		{args: []string{"-p", "review", "list", "--profile", "review"}, want: []string{"list"}, profile: "review"},
+		{args: []string{"-p", "review", "list", "--profile", "other"}, wantErr: true},
+		{args: []string{"add", "t", "-p", "prompt"}, want: []string{"add", "t", "-p", "prompt"}},
+		{args: []string{"add", "--", "--profile", "x"}, want: []string{"add", "--", "--profile", "x"}},
+		{args: []string{"add", "--", "--profile=x"}, want: []string{"add", "--", "--profile=x"}},
+		{args: []string{"add", "--", "title", "--profile", "review"}, want: []string{"add", "--", "title"}, profile: "review"},
+		{args: []string{"list", "--profile"}, wantErr: true},
+		{args: []string{"list", "--profile", "Bad"}, wantErr: true},
+		{args: []string{"proj", "--profile", "review"}, want: []string{"proj", "--profile", "review"}},
 	} {
 		t.Setenv("DROVER_PROFILE", tc.env)
 		got, err := selectProfile(tc.args)
