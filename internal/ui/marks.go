@@ -39,6 +39,20 @@ func (m *Model) clearMarks() { m.marked = nil }
 
 func (m *Model) toggleMark(id string) { m.setMarked(id, !m.marked[id]) }
 
+// toggleMarks marks cards, or unmarks them when all are marked already.
+func (m *Model) toggleMarks(cards []*store.Task) {
+	all := !slices.ContainsFunc(cards, func(t *store.Task) bool { return !m.marked[t.ID] })
+	m.editMarks(func(set map[string]bool) {
+		for _, t := range cards {
+			if all {
+				delete(set, t.ID)
+			} else {
+				set[t.ID] = true
+			}
+		}
+	})
+}
+
 // markRange marks the block of cards shown between prev in column fromCol and
 // id in column toCol: every column of their lane from one to the other, in the
 // rows on screen from prev's to id's. l is the layout the click was made on,

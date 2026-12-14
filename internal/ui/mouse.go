@@ -55,6 +55,12 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if target, ok := m.forwardTarget(msg, l); ok {
 		return m.forwardMouse(target, msg, l)
 	}
+	// macOS turns shift+wheel on a mouse into horizontal scrolling.
+	if msg.Shift && msg.Button == tea.MouseButtonWheelLeft {
+		msg.Button = tea.MouseButtonWheelUp
+	} else if msg.Shift && msg.Button == tea.MouseButtonWheelRight {
+		msg.Button = tea.MouseButtonWheelDown
+	}
 	switch {
 	case msg.Action == tea.MouseActionPress && (msg.Button == tea.MouseButtonWheelUp || msg.Button == tea.MouseButtonWheelDown):
 		h := l.hitTest(m, msg.X, msg.Y)
@@ -78,18 +84,7 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			}
 			return m.scrollPreview(-3)
 		}
-		if m.mode == modeLive || m.mode == modeAssistant || (h.kind != hitCard && h.kind != hitColumn) || len(m.tasksForColumn(h.col)) == 0 {
-			return m, nil
-		}
-		m.col = h.col
-		if m.mode == modeQuick {
-			m.mode = modeBoard
-		}
-		key := tea.KeyMsg{Type: tea.KeyDown}
-		if msg.Button == tea.MouseButtonWheelUp {
-			key.Type = tea.KeyUp
-		}
-		return m.updateBoard(key)
+		return m.wheelBoard(msg, h)
 
 	case msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft:
 		h := l.hitTest(m, msg.X, msg.Y)
@@ -222,6 +217,29 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// wheelBoard moves the cursor in the column under the wheel as ↑↓ would,
+// extending the selection as shift+↑↓ when Shift is held.
+func (m Model) wheelBoard(msg tea.MouseMsg, h hit) (tea.Model, tea.Cmd) {
+	if m.mode == modeLive || m.mode == modeAssistant || (h.kind != hitCard && h.kind != hitColumn) || len(m.tasksForColumn(h.col)) == 0 {
+		return m, nil
+	}
+	m.col = h.col
+	if m.mode == modeQuick {
+		m.mode = modeBoard
+	}
+	key := tea.KeyMsg{Type: tea.KeyDown}
+	if msg.Shift {
+		key.Type = tea.KeyShiftDown
+	}
+	if msg.Button == tea.MouseButtonWheelUp {
+		key.Type = tea.KeyUp
+		if msg.Shift {
+			key.Type = tea.KeyShiftUp
+		}
+	}
+	return m.updateBoard(key)
 }
 
 // mouseTarget is a pane whose agent reads mouse reports.
