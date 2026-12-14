@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.38.4](https://github.com/aapzu/drover/compare/v0.38.3...v0.38.4) - 2026-12-14
+
+- The board header highlights the profile's name, so a profile's board is easy to tell from the main one.
+
 ## [0.38.3](https://github.com/aapzu/drover/compare/v0.38.2...v0.38.3) - 2026-12-14
 
 - `drover -p <name>` opens a profile's board, and drover refuses an unknown flag or a missing project directory instead of starting agents in the wrong directory.
