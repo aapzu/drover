@@ -18,6 +18,7 @@ import (
 	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
+	"golang.org/x/sys/unix"
 )
 
 // Socket names the private tmux server; DROVER_TMUX_SOCKET overrides it.
@@ -408,6 +409,9 @@ func Screen(name string) (string, error) {
 // SendText types a message into the agent and submits it. Multi-line text is
 // pasted as one bracketed paste so newlines do not submit early.
 func SendText(name, text string) error {
+	if err := waitRaw(name, rawTimeout); err != nil {
+		return err
+	}
 	if err := WaitStable(name, stableTimeout); err != nil {
 		return err
 	}
@@ -425,6 +429,7 @@ func SendText(name, text string) error {
 }
 
 const (
+	rawTimeout    = 15 * time.Second
 	stableTimeout = 3 * time.Second
 	stableFor     = 300 * time.Millisecond
 	stablePoll    = 100 * time.Millisecond
@@ -447,6 +452,29 @@ func WaitStable(name string, timeout time.Duration) error {
 			return nil
 		}
 		if now.After(deadline) {
+			return nil
+		}
+		time.Sleep(stablePoll)
+	}
+}
+
+// waitRaw returns once the pane's program reads its input unbuffered, or
+// after timeout. Keys typed while the tty is still in line mode, as it is
+// while Claude Code starts, arrive with Enter turned into a newline.
+func waitRaw(name string, timeout time.Duration) error {
+	tty, err := run("display-message", "-p", "-t", "="+name+":", "#{pane_tty}")
+	if err != nil {
+		return err
+	}
+	fd, err := unix.Open(strings.TrimSpace(tty), unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
+	if err != nil {
+		return nil
+	}
+	defer unix.Close(fd)
+	deadline := time.Now().Add(timeout)
+	for {
+		t, err := unix.IoctlGetTermios(fd, ioctlReadTermios)
+		if err != nil || t.Lflag&unix.ICANON == 0 || time.Now().After(deadline) {
 			return nil
 		}
 		time.Sleep(stablePoll)

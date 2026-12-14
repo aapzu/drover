@@ -647,17 +647,17 @@ func TestSendTextAndScreen(t *testing.T) {
 	useSocket(t)
 
 	name := "send"
-	if err := NewSession(name, t.TempDir(), []string{"cat"}, nil); err != nil {
+	if err := NewSession(name, t.TempDir(), []string{"sh", "-c", "stty -icanon -echo; cat"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := SendText(name, "short line"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, name, "short line\nshort line")
+	waitFor(t, name, "short line\n")
 	if err := SendText(name, "first\nsecond"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, name, "secondfirst")
+	waitFor(t, name, "first\nsecond")
 	screen, err := Screen(name)
 	if err != nil {
 		t.Fatal(err)
@@ -674,6 +674,21 @@ func TestSendTextAndScreen(t *testing.T) {
 	if err := SendText("missing", strings.Repeat("x", 300)); err == nil {
 		t.Error("pasting into a missing session is not an error")
 	}
+}
+
+// Claude Code switches its tty out of line mode only once it has started; an
+// Enter typed before that reaches it as a newline instead of a submit.
+func TestSendTextWaitsForRawInput(t *testing.T) {
+	useSocket(t)
+
+	name := "late"
+	if err := NewSession(name, t.TempDir(), []string{"sh", "-c", "sleep 1; stty raw -echo; head -c 3 | od -c; sleep 5"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := SendText(name, "go"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, name, `g   o  \r`)
 }
 
 func TestNewSessionStartsInDirWithEnv(t *testing.T) {
@@ -750,7 +765,7 @@ func TestSendTextPastesWhatCouldSubmitEarly(t *testing.T) {
 	useSocket(t)
 
 	const bracketedPasteStart = "^[[200~"
-	script := `printf '\033[?2004h'; echo ready; cat -v`
+	script := `stty -icanon -echo; printf '\033[?2004h'; echo ready; cat -v`
 	for _, c := range []struct {
 		name, text string
 		pasted     bool
@@ -773,7 +788,7 @@ func TestSendTextPastesWhatCouldSubmitEarly(t *testing.T) {
 				waitFor(t, name, bracketedPasteStart)
 				return
 			}
-			out := waitFor(t, name, c.text+"\n"+c.text)
+			out := waitFor(t, name, "ready\n"+c.text+"\n")
 			if strings.Contains(out, bracketedPasteStart) {
 				t.Errorf("a short single line was pasted:\n%s", out)
 			}
