@@ -17,10 +17,12 @@ import (
 )
 
 const (
-	OpAdd    = "add"
-	OpMove   = "move"
-	OpEdit   = "edit"
-	OpRemove = "rm"
+	OpAdd     = "add"
+	OpMove    = "move"
+	OpEdit    = "edit"
+	OpRemove  = "rm"
+	OpSuspend = "suspend"
+	OpResume  = "resume"
 )
 
 // staleAfter is how long an unclaimed result or leftover temp file is kept, for
@@ -50,6 +52,7 @@ type Result struct {
 	Number int    `json:"number,omitempty"`
 	Title  string `json:"title,omitempty"`
 	Column string `json:"column,omitempty"`
+	Queued bool   `json:"queued,omitempty"`
 	Error  string `json:"error,omitempty"`
 }
 

@@ -17,8 +17,15 @@ const paletteKey = "ctrl+k"
 
 const mergeKey = "Y"
 
-// paletteCommand is a board key the command palette can press for you.
+// paletteCommand is a board key the command palette can press for you, or,
+// without a key, an action in paletteActions under its name.
 type paletteCommand struct{ name, key string }
+
+const changelogCommand = "Changelog: what's new in each release"
+
+var paletteActions = map[string]func(Model) (tea.Model, tea.Cmd){
+	changelogCommand: Model.openChangelog,
+}
 
 var paletteCommands = []paletteCommand{
 	{"New card with an agent", "n"},
@@ -71,10 +78,18 @@ var paletteCommands = []paletteCommand{
 	{"Toggle mouse", "M"},
 	{"Check for updates", "V"},
 	{"Install the latest drover release", "U"},
+	{changelogCommand, ""},
 	{"Write the default board to the project config", "W"},
 	{"Help", "?"},
 	{"Suspend every agent and quit", "Q"},
 	{"Quit", "q"},
+}
+
+func (m Model) runPaletteCommand(c paletteCommand) (tea.Model, tea.Cmd) {
+	if c.key == "" {
+		return paletteActions[c.name](m)
+	}
+	return m.updateBoard(keyPress(c.key))
 }
 
 func keyPress(key string) tea.KeyMsg {
@@ -155,7 +170,7 @@ func (m Model) updatePalette(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m.openCard(cards[m.paletteSel])
 		}
 		m.mode = modeBoard
-		return m.updateBoard(keyPress(matches[m.paletteSel-len(cards)].key))
+		return m.runPaletteCommand(matches[m.paletteSel-len(cards)])
 	}
 	before := m.paletteInput.Value()
 	var cmd tea.Cmd

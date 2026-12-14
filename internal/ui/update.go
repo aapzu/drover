@@ -51,6 +51,13 @@ func (m Model) WithVersion(version string) Model {
 	return m
 }
 
+// WithChangelog sets the release notes the Changelog command shows, as
+// markdown in the format of CHANGELOG.md.
+func (m Model) WithChangelog(changelog string) Model {
+	m.changelog = changelog
+	return m
+}
+
 // checkUpdateCmd is the check at startup, which asks GitHub at most once a day.
 func (m Model) checkUpdateCmd() tea.Cmd {
 	if m.snap.Board.DisableUpdateCheck || !selfupdate.Releasable(m.version) {

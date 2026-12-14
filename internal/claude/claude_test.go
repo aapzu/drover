@@ -41,8 +41,8 @@ func TestWriteSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	const recorder = `'/bin/it'\''s drover' hook '/state/main/events.jsonl'`
-	for _, event := range []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "PermissionRequest", "Stop", "StopFailure"} {
+	const recorder = `if [ -x '/bin/it'\''s drover' ]; then exec '/bin/it'\''s drover' hook '/state/main/events.jsonl'; else exec drover hook '/state/main/events.jsonl'; fi`
+	for _, event := range []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Notification", "PermissionRequest", "Stop", "StopFailure"} {
 		var recorders int
 		for _, entry := range got.Hooks[event] {
 			for _, h := range entry.Hooks {
@@ -67,7 +67,7 @@ func TestWriteSettings(t *testing.T) {
 				continue
 			}
 			gates++
-			if entry.Matcher != "ExitPlanMode" || !strings.HasSuffix(h.Command, " hook-gate '/state/main/plan-gate'") || h.Timeout <= 10 {
+			if entry.Matcher != "ExitPlanMode" || !strings.Contains(h.Command, " hook-gate '/state/main/plan-gate';") || h.Timeout <= 10 {
 				t.Errorf("gate hook = matcher %q, %+v; it must run only after ExitPlanMode and outlast the recorder's 10s timeout", entry.Matcher, h)
 			}
 		}
@@ -222,8 +222,14 @@ func TestArgv(t *testing.T) {
 }
 
 func TestBoardPrompt(t *testing.T) {
-	got := BoardPrompt("/opt/it's/drover")
-	for _, want := range []string{"'/opt/it'\\''s/drover' move $DROVER_TASK_NUMBER <column>", "'/opt/it'\\''s/drover' list"} {
+	got := BoardPrompt("/opt/it's/drover", "")
+	for _, want := range []string{"`'/opt/it'\\''s/drover' move $DROVER_TASK_NUMBER <column>`", "`'/opt/it'\\''s/drover' list`"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("BoardPrompt is missing %q:\n%s", want, got)
+		}
+	}
+	got = BoardPrompt("/opt/drover", "review")
+	for _, want := range []string{"`'/opt/drover' --profile 'review' move $DROVER_TASK_NUMBER <column>`", "`'/opt/drover' --profile 'review' list`"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("BoardPrompt is missing %q:\n%s", want, got)
 		}
@@ -552,6 +558,64 @@ func TestEvalConditionFailure(t *testing.T) {
 	got, _, err := EvalCondition(context.Background(), t.TempDir(), "c", "r")
 	if err == nil || got || !strings.Contains(err.Error(), "condition check failed") {
 		t.Errorf("got %v, err %v", got, err)
+	}
+}
+
+func TestSummarize(t *testing.T) {
+	cases := []struct {
+		answer, summary string
+		asksYou         bool
+	}{
+		{"Asks which branch to merge\nYES", "Asks which branch to merge", true},
+		{"\n  Needs approval to push\n\nyes.\n", "Needs approval to push", true},
+		{"Opened PR #12\n**NO**", "Opened PR #12", false},
+		{"Line 1: Asks which branch\nLine 2: YES", "Asks which branch", true},
+		{"No changes needed\nNO", "No changes needed", false},
+		{"Yes, the tests pass now\nNO", "Yes, the tests pass now", false},
+		{"YES\nAsks which branch to merge", "Asks which branch to merge", true},
+		{"Fixed the flaky test", "Fixed the flaky test", false},
+		{"NO", "", false},
+		{"Nothing to change\nmore", "Nothing to change", false},
+		{"No-op refactor\nmore", "No-op refactor", false},
+	}
+	for _, c := range cases {
+		argsFile := fakeClaude(t, c.answer, 0)
+		summary, asksYou, err := Summarize(context.Background(), t.TempDir(), "done")
+		if err != nil || summary != c.summary || asksYou != c.asksYou {
+			t.Errorf("answer %q: got %q, %v, err %v, want %q, %v", c.answer, summary, asksYou, err, c.summary, c.asksYou)
+		}
+		recorded, _ := os.ReadFile(argsFile)
+		if !strings.Contains(string(recorded), "<reply>\ndone\n</reply>") {
+			t.Errorf("prompt is missing the reply:\n%s", recorded)
+		}
+	}
+}
+
+func TestHookCommandFallsBackToDroverOnPath(t *testing.T) {
+	bin, dir := t.TempDir(), t.TempDir()
+	onPath := filepath.Join(dir, "on-path")
+	script := "#!/bin/sh\nprintf '%s ' \"$@\" > '" + onPath + "'\n"
+	os.WriteFile(filepath.Join(bin, "drover"), []byte(script), 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	events := filepath.Join(dir, "it's events.jsonl")
+
+	moved := filepath.Join(dir, "moved", "drover")
+	if out, err := exec.Command("sh", "-c", hookCommand(moved, "hook", events)).CombinedOutput(); err != nil {
+		t.Fatalf("hook with a moved binary failed: %v: %s", err, out)
+	}
+	if got, _ := os.ReadFile(onPath); string(got) != "hook "+events+" " {
+		t.Errorf("drover on PATH got %q, want the hook and its events file", got)
+	}
+
+	os.Remove(onPath)
+	installed := filepath.Join(dir, "installed")
+	os.WriteFile(installed, []byte("#!/bin/sh\nexit 3\n"), 0o755)
+	err := exec.Command("sh", "-c", hookCommand(installed, "hook-gate", events)).Run()
+	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 3 {
+		t.Errorf("hook with the binary in place = %v, want its own exit code 3", err)
+	}
+	if _, err := os.Stat(onPath); err == nil {
+		t.Error("the drover on PATH ran though the binary was in place")
 	}
 }
 

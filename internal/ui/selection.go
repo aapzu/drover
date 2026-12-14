@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -128,7 +129,7 @@ func (p selPane) selectedText() string {
 func (p selPane) body(n int) string {
 	lines := captureLines(p.txt)
 	start, end := previewBounds(len(lines), n, p.scroll)
-	return strings.Join(p.highlight(lines[start:end], len(lines)-end), "\n")
+	return strings.Join(p.highlight(slices.Clone(lines[start:end]), len(lines)-end), "\n")
 }
 
 // highlight reverses the selected part of the window's lines, the last of

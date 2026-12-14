@@ -502,3 +502,37 @@ func TestForwardedClickClearsTheAssistantSelection(t *testing.T) {
 		t.Errorf("sel %+v", m.assist.sel)
 	}
 }
+
+func TestHighlightingTheSelectionLeavesTheSplitCaptureAlone(t *testing.T) {
+	txt := "\x1b[31mfirst line\x1b[0m\nsecond line\nthird"
+	m := selectModel(t, txt)
+	y := m.layout().previewY + 1
+	m, _ = update(m, mousePress(1, y))
+	m, _ = update(m, mouseMotion(8, y+1))
+	before := strings.Join(captureLines(txt), "\n")
+
+	pane := m.pane(selPreview, m.layout())
+	if pane.body(3) == before {
+		t.Fatal("the selection isn't highlighted, so this checks nothing")
+	}
+	if got := strings.Join(captureLines(txt), "\n"); got != before {
+		t.Errorf("rendering the selection changed the cached lines:\n%q\nwant\n%q", got, before)
+	}
+	if got := selText(m); strings.Contains(got, "\x1b") {
+		t.Errorf("copied text holds escape codes: %q", got)
+	}
+}
+
+func TestCaptureLinesKeepsTheLastTwoCaptures(t *testing.T) {
+	a, b, c := "a1\na2", "b1\nb2", "c1\nc2"
+	first := captureLines(a)
+	captureLines(b)
+	if again := captureLines(a); &again[0] != &first[0] {
+		t.Error("the first capture was split again after one other capture")
+	}
+	captureLines(c)
+	captureLines(b)
+	if got := captureLines(""); len(got) != 0 {
+		t.Errorf("empty capture = %q", got)
+	}
+}

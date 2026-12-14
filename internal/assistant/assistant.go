@@ -59,9 +59,20 @@ func SessionName(root string) string {
 	return tmux.SafeName(filepath.Base(store.Dir(root))) + "-assistant"
 }
 
-func SessionID(root string) string {
+func sessionID(root string) string {
 	id, _ := loadID(root)
 	return id
+}
+
+// AllSessionIDs are the side panel conversations of every board of the project.
+func AllSessionIDs(root string) []string {
+	var ids []string
+	for _, dir := range store.BoardDirs(root) {
+		if id, _ := loadIDFrom(dir); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // running reports whether the project's side panel has a Claude session, which
@@ -249,7 +260,7 @@ func launch(root, exe string, board *config.Board) error {
 	}
 	args := argv(exe, root, id, resume, systemPrompt(exe, root, board), board)
 	name := SessionName(root)
-	return newSession(name, root, append([]string{"claude"}, args...), nil)
+	return newSession(name, root, append([]string{"claude"}, args...), store.ProfileEnv())
 }
 
 func Restart(root, exe string, board *config.Board) error {
@@ -363,8 +374,9 @@ func settings(root string, plugins []string) string {
 }
 
 // rules lists what the assistant may do: read the repo, run read-only git
-// commands, run gh except the commands in ghDenied, and run the board's own CLI
-// without the forced removal that discards uncommitted work.
+// commands, run gh except the commands in ghDenied, and run the board's own CLI,
+// with or without the board's profile, without the forced removal that
+// discards uncommitted work.
 func rules(exe string) (allow, deny []string) {
 	allow = append(allow, "Bash(gh *)", "Bash(gh)")
 	for _, sub := range gitReadOnly {
@@ -374,8 +386,16 @@ func rules(exe string) (allow, deny []string) {
 		deny = append(deny, fmt.Sprintf("Bash(%s)", pattern))
 	}
 	deny = append(deny, "Edit", "Write", "NotebookEdit")
-	for _, bin := range []string{claude.ShellQuote(exe), exe} {
-		for _, sub := range []string{"list", "move", "add", "edit", "rm"} {
+	bins := []string{claude.ShellQuote(exe), exe}
+	if p := store.Profile(); p != "" {
+		for _, bin := range bins[:2] {
+			for _, name := range []string{claude.ShellQuote(p), p} {
+				bins = append(bins, bin+" --profile "+name)
+			}
+		}
+	}
+	for _, bin := range bins {
+		for _, sub := range []string{"list", "move", "add", "edit", "rm", "suspend", "resume"} {
 			allow = append(allow, fmt.Sprintf("Bash(%s %s *)", bin, sub), fmt.Sprintf("Bash(%s %s)", bin, sub))
 		}
 		deny = append(deny, fmt.Sprintf("Bash(%s rm *-force*)", bin))
@@ -386,7 +406,7 @@ func rules(exe string) (allow, deny []string) {
 // systemPrompt is the --append-system-prompt text that makes a Claude session the
 // assistant of the board at root; exe is the drover binary it should run.
 func systemPrompt(exe, root string, board *config.Board) string {
-	cmd := claude.ShellQuote(exe)
+	cmd := claude.Command(exe, store.Profile())
 	return "You are the assistant of a drover kanban board: cards move through columns, and entering an agent column starts a Claude Code agent in the card's own git worktree, or in the project root until the card has one when the column skips it (noWorktree). " +
 		"The board belongs to the git repository " + filepath.Base(root) + " at " + root + baseBranch(board) + ".\n" +
 		"Its columns, in order, are:\n" + describeColumns(board) + "\n" +
@@ -411,7 +431,8 @@ func systemPrompt(exe, root string, board *config.Board) string {
 		"`" + cmd + " move <number> <column>` moves a card; columns are ids or names, and an unknown one is refused with the valid ones. " +
 		"`add <title> [-p prompt] [-c column]`, `edit <number> [--title t] [--prompt p]` and `rm <number>` change cards. " +
 		"`add` puts the card in the first column and starts no agent: its `agent` reads `not started` until the user starts one. " +
-		"A move into an agent column starts an agent, and into a column without one stops it.\n" +
+		"A move into an agent column starts an agent, and into a column without one stops it. " +
+		"`suspend <number>` stops a card's agent but keeps its conversation, and `resume <number>` starts or resumes it in place without moving the card.\n" +
 		"Change the board only when asked. Before `rm`, say what you are about to do and wait for the user to agree. " +
 		"`rm` refuses while the worktree has uncommitted changes; " +
 		"report that instead of working around it, and never pass --force.\n" +
@@ -472,7 +493,7 @@ func describeColumns(b *config.Board) string {
 		what := "no agent runs here"
 		switch {
 		case c.IsDone():
-			what = "finished cards; the agent stops and the worktree is kept until the card is archived"
+			what = "finished cards; the agent is suspended on entry but can be resumed here, and the worktree is kept until the card is archived"
 		case c.KeepAgent:
 			what = "a running agent is kept instead of suspended, and none starts here"
 		case c.IsAgent():
@@ -486,8 +507,10 @@ func describeColumns(b *config.Board) string {
 	return strings.Join(lines, "\n")
 }
 
-func loadID(root string) (string, error) {
-	data, err := os.ReadFile(sessionPath(root))
+func loadID(root string) (string, error) { return loadIDFrom(store.Dir(root)) }
+
+func loadIDFrom(dir string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(dir, sessionFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}

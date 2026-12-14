@@ -696,3 +696,70 @@ func TestForwardedDragKeepsItsSessionAndStopsWhenLiveModeEnds(t *testing.T) {
 		t.Errorf("release job = %+v, drag %v", job, m.drag.kind)
 	}
 }
+
+func TestAFastFlickDropsTheCardWhereTheButtonIsReleased(t *testing.T) {
+	m := mouseModel(t)
+	y := firstCardY(m)
+	m, _ = update(m, mousePress(5, y))
+	m, cmd := update(m, mouseRelease(45, y))
+	if cmd == nil || m.col != 1 || m.busy["c0-t0"].column != "c1" {
+		t.Fatalf("release without motion: cmd nil %v col %d busy %+v", cmd == nil, m.col, m.busy["c0-t0"])
+	}
+
+	m = mouseModel(t)
+	m, _ = update(m, mousePress(5, y))
+	m, _ = update(m, mouseMotion(10, y))
+	m, cmd = update(m, mouseRelease(45, y))
+	if cmd == nil || m.col != 1 || m.busy["c0-t0"].column != "c1" {
+		t.Fatalf("release after stale motion: cmd nil %v col %d busy %+v", cmd == nil, m.col, m.busy["c0-t0"])
+	}
+}
+
+func TestReleasingADividerAppliesTheFinalPosition(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	m := mouseModel(t)
+	l := m.layout()
+	m.drag = dragState{kind: dragPreview}
+	y := l.bodyY + l.boardH/2
+	m, _ = update(m, mouseMotion(5, y+3))
+	got := m.prefs.PreviewHeight
+	m, _ = update(m, mouseRelease(5, y))
+	if m.prefs.PreviewHeight == got || m.prefs.PreviewHeight != clamp(l.bodyY+l.bodyH-y, minPreviewHeight, l.bodyH-minBoardHeight) {
+		t.Errorf("PreviewHeight = %d after a release at %d, was %d", m.prefs.PreviewHeight, y, got)
+	}
+}
+
+// clickedTopOfScrolledColumn scrolls the first column of a tall board and
+// clicks the top card in view, returning the model and that card's position.
+func clickedTopOfScrolledColumn(t *testing.T) (Model, int) {
+	t.Helper()
+	m := mouseModelWith(t, 30)
+	for range m.layout().cols[0].slots + 2 {
+		m, _ = update(m, key("j"))
+	}
+	first := m.layout().firstShown(0)
+	if first == 0 {
+		t.Fatal("the fixture's column doesn't scroll")
+	}
+	return click(m, colX0, firstCardY(m)), first
+}
+
+func TestClickingACardInAScrolledColumnKeepsItsScroll(t *testing.T) {
+	m, first := clickedTopOfScrolledColumn(t)
+	top := fmt.Sprintf("c0-t%d", first)
+	if got := m.layout().firstShown(0); got != first || m.selected["c0"] != top {
+		t.Fatalf("after a click on the top card the column shows from %d with %s selected, want %d and %s", got, m.selected["c0"], first, top)
+	}
+	m, _ = update(m, mousePress(colX0, firstCardY(m)))
+	if m.busy[top].label != "starting agent" {
+		t.Errorf("a double click on the top card started %v, want %s", m.busy, top)
+	}
+}
+
+func TestMovingAboveAScrolledColumnsTopScrollsByOne(t *testing.T) {
+	m, first := clickedTopOfScrolledColumn(t)
+	m, _ = update(m, key("k"))
+	if got := m.layout().firstShown(0); got != first-1 {
+		t.Errorf("moving up past the top shows from %d, want %d", got, first-1)
+	}
+}

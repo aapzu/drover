@@ -52,7 +52,7 @@ type prefs struct {
 	AssistantWidth int `json:"assistantWidth,omitempty"`
 }
 
-func prefsPath(root string) string { return filepath.Join(store.Dir(root), "ui.json") }
+func prefsPath(root string) string { return filepath.Join(store.Dir(root), store.LayoutFile) }
 
 func loadPrefs(root string) prefs {
 	var p prefs
