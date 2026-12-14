@@ -978,7 +978,7 @@ var helpKeys = [][2]string{
 	{"Z", "show the assistant panel fullscreen (Ctrl-q or a click on its top border leaves it)"},
 	{"/", "filter cards by number, title, branch, issue, PR link, author or state (esc clears)"},
 	{"u", "update the worktree from its base branch; acts on all selected cards"},
-	{mergeKey, "merge the card's PR, enable auto merge when it can't merge yet, or cancel auto merge (asks first; the footer says which)"},
+	{mergeKey, "merge the card's PR, turn auto merge on or off, or approve a PR you review (asks first; the footer says which)"},
 	{"p", "toggle live preview"},
 	{"+ / -", "taller / shorter preview"},
 	{"< / >", "narrower / wider column"},

@@ -44,7 +44,7 @@ func (e *Engine) repoMergeSettings(url string) (gh.RepoSettings, error) {
 	return s, err
 }
 
-// MergePlan is what merging a card's PR will do.
+// MergePlan is what merging, or approving, a card's PR will do.
 type MergePlan struct {
 	Number   int
 	URL      string
@@ -55,7 +55,7 @@ type MergePlan struct {
 
 // PlanMerge looks at the card's PR as GitHub has it now, with the repository's
 // merge settings as last read, and says what merging it would do, or why
-// nothing can be done.
+// nothing can be done. For a PR you review, the plan is to approve it.
 func (e *Engine) PlanMerge(id string) (MergePlan, error) {
 	e.mu.Lock()
 	t := e.find(id)
@@ -67,11 +67,7 @@ func (e *Engine) PlanMerge(id string) (MergePlan, error) {
 		e.mu.Unlock()
 		return MergePlan{}, errors.New("this card has no pull request")
 	}
-	if t.PR.Review {
-		e.mu.Unlock()
-		return MergePlan{}, errors.New("this card reviews a pull request; merge it on GitHub")
-	}
-	url, number, queued := t.PR.URL, t.PR.Number, t.PR.InMergeQueue
+	url, number, queued, review := t.PR.URL, t.PR.Number, t.PR.InMergeQueue, t.PR.Review
 	e.mu.Unlock()
 	if queued {
 		return MergePlan{}, fmt.Errorf("PR #%d is already in the merge queue", number)
@@ -80,6 +76,17 @@ func (e *Engine) PlanMerge(id string) (MergePlan, error) {
 	info, err := gh.View(e.Root, url)
 	if err != nil {
 		return MergePlan{}, err
+	}
+	if review {
+		me, err := e.login()
+		if err != nil {
+			return MergePlan{}, err
+		}
+		action, reason := info.ApproveAction(me)
+		if action == gh.MergeNone {
+			return MergePlan{}, fmt.Errorf("PR #%d can't be approved: %s", number, reason)
+		}
+		return MergePlan{Number: number, URL: url, HeadSHA: info.HeadSHA, Action: action}, nil
 	}
 	settings, err := e.repoMergeSettings(url)
 	if err != nil {

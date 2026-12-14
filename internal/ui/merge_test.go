@@ -34,6 +34,7 @@ func TestMergeAsksWhatItWillDoThenDoesItOnlyOnYes(t *testing.T) {
 		gh.MergeNow:        {"Merge PR #7 (squash)? (y/N)", "Merging PR #7"},
 		gh.MergeAuto:       {"Auto merge PR #7 (squash) once its requirements are met? (y/N)", "PR #7 merges once its requirements are met"},
 		gh.MergeCancelAuto: {"Cancel auto merge on PR #7? (y/N)", "Cancelled auto merge on PR #7"},
+		gh.MergeApprove:    {"Approve PR #7? (y/N)", "Approved PR #7"},
 	} {
 		t.Run(string(action), func(t *testing.T) {
 			for _, k := range []string{"y", "n"} {
@@ -104,6 +105,7 @@ func TestFooterShowsWhatTheMergeKeyWouldDo(t *testing.T) {
 		"merge":         {&store.PR{Number: 7, State: "OPEN", MergeAction: "merge"}, "Y merge"},
 		"auto merge":    {&store.PR{Number: 7, State: "OPEN", MergeAction: "auto"}, "Y auto merge"},
 		"cancel auto":   {&store.PR{Number: 7, State: "OPEN", MergeAction: "disable-auto", AutoMerge: true}, "Y cancel auto merge"},
+		"approve":       {&store.PR{Number: 7, State: "OPEN", Review: true, MergeAction: "approve"}, "Y approve"},
 		"nothing to do": {&store.PR{Number: 7, State: "OPEN"}, ""},
 		"no PR":         {nil, ""},
 	} {
