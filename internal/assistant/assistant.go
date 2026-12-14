@@ -376,7 +376,7 @@ func settings(root string, plugins []string) string {
 // rules lists what the assistant may do: read the repo, run read-only git
 // commands, run gh except the commands in ghDenied, and run the board's own CLI,
 // with or without the board's profile, without the forced removal that
-// discards uncommitted work or a --profile that reaches another board.
+// discards uncommitted work.
 func rules(exe string) (allow, deny []string) {
 	allow = append(allow, "Bash(gh *)", "Bash(gh)")
 	for _, sub := range gitReadOnly {
@@ -399,9 +399,6 @@ func rules(exe string) (allow, deny []string) {
 			allow = append(allow, fmt.Sprintf("Bash(%s %s *)", bin, sub), fmt.Sprintf("Bash(%s %s)", bin, sub))
 		}
 		deny = append(deny, fmt.Sprintf("Bash(%s rm *-force*)", bin))
-	}
-	for _, bin := range bins[:2] {
-		deny = append(deny, fmt.Sprintf("Bash(%s * --profile*)", bin))
 	}
 	return allow, deny
 }
