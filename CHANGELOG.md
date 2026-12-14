@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.38.3](https://github.com/aapzu/drover/compare/v0.38.2...v0.38.3) - 2026-12-14
+
+- `drover -p <name>` opens a profile's board, and drover refuses an unknown flag or a missing project directory instead of starting agents in the wrong directory.
+
 ## [0.38.2](https://github.com/aapzu/drover/compare/v0.38.1...v0.38.2) - 2026-12-10
 
 - Waiting for me is now Waiting for you. Cards move there only when the agent waits for your answer, and show needs you only while a prompt is open.
