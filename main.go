@@ -34,7 +34,8 @@ const usage = `drover: a kanban board for AI coding agents, in your terminal.
 Usage:
   drover [project-dir]          open the board for a git repository (default: .)
   drover --profile <name> ...   use a second board for the same repository, seeded
-                                with the main board's settings (or set DROVER_PROFILE)
+                                with the main board's settings (also -p <name>, or set
+                                DROVER_PROFILE)
   drover version                print the version (also --version, -v)
   drover update [--check]       install the latest release (--check only looks)
   drover hook <file>            internal: record a Claude Code hook event
@@ -96,11 +97,11 @@ func main() {
 			return
 		}
 	}
-	dir := "."
-	if len(args) > 0 {
-		dir = args[0]
+	dir, err := boardDir(args)
+	if err == nil {
+		err = run(dir)
 	}
-	if err := run(dir); err != nil {
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "drover:", err)
 		os.Exit(1)
 	}
@@ -218,18 +219,20 @@ func restartSelf(exe string) error {
 	return fmt.Errorf("updated, but can't restart; start drover again to use it: %w", err)
 }
 
-// selectProfile takes a leading --profile <name> off args and sets
-// DROVER_PROFILE from it, so the board's agents and commands inherit it.
+// selectProfile takes a leading --profile <name> (or -p <name>) off args and
+// sets DROVER_PROFILE from it, so the board's agents and commands inherit it.
 func selectProfile(args []string) ([]string, error) {
-	var name string
-	switch {
-	case len(args) > 0 && strings.HasPrefix(args[0], "--profile="):
-		name, args = strings.TrimPrefix(args[0], "--profile="), args[1:]
-	case len(args) > 1 && args[0] == "--profile":
-		name, args = args[1], args[2:]
-	case len(args) > 0 && args[0] == "--profile":
-	default:
+	if len(args) == 0 {
 		return args, store.CheckProfile(store.Profile())
+	}
+	flag, name, hasValue := strings.Cut(args[0], "=")
+	switch {
+	case flag != "--profile" && flag != "-p":
+		return args, store.CheckProfile(store.Profile())
+	case hasValue:
+		args = args[1:]
+	case len(args) > 1:
+		name, args = args[1], args[2:]
 	}
 	if name == "" {
 		return nil, errors.New("--profile needs a name")
@@ -248,6 +251,27 @@ func migrateConfig(root string) error {
 		fmt.Fprintf(os.Stderr, "drover: moved the repo's drover.json settings to %s; the repo files are no longer read\n", dest)
 	}
 	return err
+}
+
+// boardDir is the project directory to open the board on: the only argument
+// left, or the current directory without one.
+func boardDir(args []string) (string, error) {
+	switch {
+	case len(args) == 0:
+		return ".", nil
+	case strings.HasPrefix(args[0], "-"):
+		return "", fmt.Errorf("unknown flag %q; see drover --help", args[0])
+	case len(args) > 1:
+		return "", fmt.Errorf("unexpected argument %q; put --profile <name> before the project directory", args[1])
+	}
+	info, err := os.Stat(args[0])
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("%s is not a directory", args[0])
+	}
+	return args[0], nil
 }
 
 // projectRoot resolves the repository root, stepping out of any linked

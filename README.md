@@ -778,7 +778,7 @@ drover resume 4
 drover ask "which cards are waiting on review?"
 ```
 
-- Put `--profile <name>` first (`drover --profile review list`) to reach a
+- Put `--profile <name>` (or `-p <name>`) first (`drover -p review list`) to reach a
   [profile's](#profiles) board.
 - Cards are addressed by the number `list` shows (`4`; quote it as `'#4'` if you
   write the `#`). Columns are ids or names. A prompt of `-` is read from stdin.
@@ -931,7 +931,8 @@ the repo leaves its project config behind, as it does its tasks.
 ### Profiles
 
 To run a second board on the same repo, start it with a profile:
-`drover --profile review` (or set `DROVER_PROFILE=review`). A profile has its
+`drover --profile review` (or `drover -p review`, or set
+`DROVER_PROFILE=review`). The flag goes before any other argument. A profile has its
 own cards, settings and layout in `<repo>-<hash>+<profile>/` next to the main
 board's state directory. The first time it opens, it copies the main board's
 `config.json` and `ui.json`; after that the two boards are configured

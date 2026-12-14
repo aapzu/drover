@@ -58,6 +58,29 @@ func TestProjectRoot(t *testing.T) {
 	}
 }
 
+func TestBoardDir(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "f")
+	os.WriteFile(file, nil, 0o644)
+	for _, tc := range []struct {
+		args    []string
+		want    string
+		wantErr bool
+	}{
+		{args: nil, want: "."},
+		{args: []string{dir}, want: dir},
+		{args: []string{filepath.Join(dir, "gone")}, wantErr: true},
+		{args: []string{file}, wantErr: true},
+		{args: []string{"-x"}, wantErr: true},
+		{args: []string{dir, "--profile", "review"}, wantErr: true},
+	} {
+		got, err := boardDir(tc.args)
+		if (err != nil) != tc.wantErr || got != tc.want {
+			t.Errorf("boardDir(%v) = %q, %v", tc.args, got, err)
+		}
+	}
+}
+
 func TestRunNeedsTmuxAndClaude(t *testing.T) {
 	bin := t.TempDir()
 	t.Setenv("PATH", bin)
@@ -119,7 +142,9 @@ func TestMainDispatch(t *testing.T) {
 		"hook without a file":         {"hook", 0, "", ""},
 		"update on a dev build":       {"update", 1, "", "development build"},
 		"cli command error":           {"move 1 nowhere", 1, "", `drover: unknown column "nowhere"`},
-		"a directory opens the board": {"some-dir", 1, "", "drover: tmux is required"},
+		"a directory opens the board": {"..", 1, "", "drover: tmux is required"},
+		"a missing directory":         {"some-dir", 1, "", "drover: stat some-dir: no such file"},
+		"an unknown flag":             {"-x review", 1, "", `drover: unknown flag "-x"`},
 		"no arguments open the board": {"", 1, "", "drover: tmux is required"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -199,6 +224,11 @@ func TestSelectProfile(t *testing.T) {
 		{args: []string{"--profile"}, wantErr: true},
 		{args: []string{"--profile="}, wantErr: true},
 		{args: []string{"--profile", "../x"}, wantErr: true},
+		{args: []string{"-p", "review", "list"}, want: []string{"list"}, profile: "review"},
+		{args: []string{"-p=review"}, want: []string{}, profile: "review"},
+		{args: []string{"-p"}, wantErr: true},
+		{args: []string{"-p="}, wantErr: true},
+		{args: []string{"--profile-x", "list"}, want: []string{"--profile-x", "list"}},
 	} {
 		t.Setenv("DROVER_PROFILE", tc.env)
 		got, err := selectProfile(tc.args)
