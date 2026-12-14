@@ -235,7 +235,7 @@ func selectProfile(args []string) ([]string, error) {
 		name, args = args[1], args[2:]
 	}
 	if name == "" {
-		return nil, errors.New("--profile needs a name")
+		return nil, fmt.Errorf("%s needs a name", flag)
 	}
 	if err := store.CheckProfile(name); err != nil {
 		return nil, err
