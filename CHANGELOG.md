@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.39.0](https://github.com/aapzu/drover/compare/v0.38.4...v0.39.0) - 2026-12-14
+
+- Agents and the assistant run drover commands with their board's profile, and `--profile` also works after a command, as in `drover list --profile review`.
+
 ## [0.38.4](https://github.com/aapzu/drover/compare/v0.38.3...v0.38.4) - 2026-12-14
 
 - The board header highlights the profile's name, so a profile's board is easy to tell from the main one.
