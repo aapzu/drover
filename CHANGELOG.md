@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.41.0](https://github.com/aapzu/drover/compare/v0.40.0...v0.41.0) - 2026-12-14
+
+- Start a card on a model of your choice with `K`, the command palette or `drover add --model`, and change or clear it with `drover edit --model`; the card keeps that model in every column.
+
 ## [0.40.0](https://github.com/aapzu/drover/compare/v0.39.2...v0.40.0) - 2026-12-14
 
 - `ctrl+a` selects every card in the column, and shift+scroll extends the selection like `shift+↑↓`.
