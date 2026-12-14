@@ -1506,6 +1506,8 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if t != nil {
 			m.toggleMark(t.ID)
 		}
+	case "ctrl+a":
+		m.toggleMarks(m.tasksForColumn(m.col))
 	case "g":
 		if tasks := m.tasksForColumn(m.col); len(tasks) > 0 {
 			m.selected[cols[m.col].ID] = tasks[0].ID

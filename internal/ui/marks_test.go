@@ -682,3 +682,61 @@ func TestMarksOnCardsTheBoardHidesAreForgotten(t *testing.T) {
 	m.applySnap(snap)
 	wantMarked(t, m, "c0-t2")
 }
+
+func TestCtrlATogglesEveryCardInTheColumn(t *testing.T) {
+	m := tallMouseModel(t)
+	m = clickCard(m, colX1, cardY(m, 0), true, false)
+	m, _ = update(m, tea.KeyMsg{Type: tea.KeyLeft})
+	m, _ = update(m, key(" "))
+	m, _ = update(m, tea.KeyMsg{Type: tea.KeyCtrlA})
+	wantMarked(t, m, "c0-t0", "c0-t1", "c0-t2", "c0-t3", "c1-t0")
+
+	m, _ = update(m, tea.KeyMsg{Type: tea.KeyCtrlA})
+	wantMarked(t, m, "c1-t0")
+}
+
+func TestShiftWheelExtendsTheSelection(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		down, up tea.MouseButton
+	}{
+		{"vertical", tea.MouseButtonWheelDown, tea.MouseButtonWheelUp},
+		{"horizontal", tea.MouseButtonWheelRight, tea.MouseButtonWheelLeft},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := tallMouseModel(t)
+			y := cardY(m, 0)
+			wheel := func(m Model, b tea.MouseButton) Model {
+				m, _ = update(m, withMods(mouse(tea.MouseActionPress, b, colX0, y), false, true))
+				return m
+			}
+			m = wheel(m, tt.down)
+			m = wheel(m, tt.down)
+			wantMarked(t, m, "c0-t0", "c0-t1", "c0-t2")
+
+			m = wheel(m, tt.up)
+			wantMarked(t, m, "c0-t0", "c0-t1")
+		})
+	}
+}
+
+func TestWheelWithoutShiftLeavesTheSelectionAlone(t *testing.T) {
+	m := tallMouseModel(t)
+	y := cardY(m, 0)
+	m, _ = update(m, wheelDown(colX0, y))
+	m, _ = update(m, mouse(tea.MouseActionPress, tea.MouseButtonWheelRight, colX0, y))
+	wantMarked(t, m)
+	if got := m.current().ID; got != "c0-t1" {
+		t.Errorf("cursor on %s, want c0-t1", got)
+	}
+}
+
+func TestShiftWheelOverAnotherColumnExtendsFromItsCard(t *testing.T) {
+	m := tallMouseModel(t)
+	m, _ = update(m, tea.KeyMsg{Type: tea.KeyRight})
+	m, _ = update(m, withMods(wheelDown(colX0, cardY(m, 0)), false, true))
+	wantMarked(t, m, "c0-t0", "c0-t1")
+	if m.col != 0 {
+		t.Errorf("cursor in column %d, want 0", m.col)
+	}
+}
