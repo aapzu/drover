@@ -718,9 +718,16 @@ func TestAddWithLabelsFailsOnABoardThatDroppedThem(t *testing.T) {
 	root := project(t)
 	openBoard(t, root, func(inbox.Request) inbox.Result { return inbox.Result{Number: 3, Title: "Fix it", Column: "Planning"} })
 	var err error
-	out := stdout(t, func() { err = cmdAdd(root, []string{"Fix it", "-l", "bug", "-l", "good first"}) })
-	if err == nil || !strings.HasSuffix(err.Error(), `run drover label 3 +bug "+good first"`) || out != "Added #3 Fix it (Planning)\n" {
+	out := stdout(t, func() { err = cmdAdd(root, []string{"Fix it", "-l", "bug", "-l", "Bug", "-l", "good first"}) })
+	if err == nil || !strings.HasSuffix(err.Error(), `run drover label 3 +bug '+good first'`) || out != "Added #3 Fix it (Planning)\n" {
 		t.Errorf("err = %v, stdout = %q", err, out)
+	}
+}
+
+func TestLabelArgsQuoteForAShell(t *testing.T) {
+	got := labelArgs([]string{"bug", "Bug", "$HOME", "it's", "a;b", "v1.2/x"})
+	if want := `+bug '+$HOME' '+it'\''s' '+a;b' +v1.2/x`; got != want {
+		t.Errorf("labelArgs = %s, want %s", got, want)
 	}
 }
 

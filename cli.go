@@ -14,6 +14,7 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"github.com/aapzu/drover/internal/assistant"
 	"github.com/aapzu/drover/internal/config"
@@ -390,11 +391,14 @@ func (l *labelFlag) Set(s string) error {
 
 // labelArgs are the drover label arguments that add labels, quoted for a shell.
 func labelArgs(labels []string) string {
+	labels = store.NormalizeLabels(labels)
 	args := make([]string, len(labels))
-	for i, l := range store.NormalizeLabels(labels) {
+	for i, l := range labels {
 		args[i] = "+" + l
-		if strings.ContainsAny(l, " '\"\\$`") {
-			args[i] = strconv.Quote(args[i])
+		if strings.IndexFunc(l, func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("+-._/:@=%^", r)
+		}) >= 0 {
+			args[i] = "'" + strings.ReplaceAll(args[i], "'", `'\''`) + "'"
 		}
 	}
 	return strings.Join(args, " ")
