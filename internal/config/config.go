@@ -491,24 +491,25 @@ func validColor(c string) bool {
 	return hexColor.MatchString(c)
 }
 
-// mergeLabelColors adds layer's labelColors to base under lowercase names,
-// replacing base's.
+// mergeLabelColors adds layer's labelColors to base, replacing base's entry
+// for the same label in any case. Names keep their spelling.
 func mergeLabelColors(base, layer map[string]string) (map[string]string, error) {
 	if len(layer) == 0 {
 		return base, nil
 	}
 	out := make(map[string]string, len(base)+len(layer))
 	maps.Copy(out, base)
-	seen := map[string]bool{}
+	var seen []string
 	for name, c := range layer {
 		key := labelColorKey(name)
 		switch {
 		case key == "":
 			return nil, errors.New("labelColors has a blank label name")
-		case seen[key]:
-			return nil, fmt.Errorf("labelColors names %q twice, ignoring case", key)
+		case store.HasLabel(seen, key):
+			return nil, fmt.Errorf("labelColors names %q twice, ignoring case", strings.ToLower(key))
 		}
-		seen[key] = true
+		seen = append(seen, key)
+		maps.DeleteFunc(out, func(k, _ string) bool { return strings.EqualFold(k, key) })
 		out[key] = c
 	}
 	return out, nil
@@ -516,10 +517,18 @@ func mergeLabelColors(base, layer map[string]string) (map[string]string, error) 
 
 // LabelColor is the color labelColors pins for label, or "" when it pins none.
 func (b *Board) LabelColor(label string) string {
-	return b.LabelColors[labelColorKey(label)]
+	label = labelColorKey(label)
+	for name, c := range b.LabelColors {
+		if strings.EqualFold(name, label) {
+			return c
+		}
+	}
+	return ""
 }
 
-func labelColorKey(label string) string { return strings.ToLower(strings.TrimSpace(label)) }
+func labelColorKey(label string) string {
+	return strings.Join(store.NormalizeLabels([]string{label}), "")
+}
 
 func (b *Board) validate() error {
 	if len(b.Columns) == 0 {

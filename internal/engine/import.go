@@ -531,7 +531,7 @@ func (e *Engine) ReviewPRByURL(ref string) (ReviewPR, error) {
 	case info.State != "OPEN":
 		return ReviewPR{}, fmt.Errorf("PR #%d is %s", gh.Number(url), strings.ToLower(info.State))
 	}
-	found := gh.Found{Number: gh.Number(url), Title: info.Title, URL: url, Author: info.Author}
+	found := gh.Found{Number: gh.Number(url), Title: info.Title, URL: url, Author: info.Author, Labels: info.Labels}
 	return ReviewPR{Found: found, Reviewed: !info.ReviewedBy(me).SubmittedAt.IsZero()}, nil
 }
 

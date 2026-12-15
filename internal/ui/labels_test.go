@@ -65,12 +65,75 @@ func TestLabelPickerOffersANewLabelAfterTheMatches(t *testing.T) {
 	m, _ = update(m, snapMsg(m.eng.Snapshot()))
 	m, _ = update(m, key(labelKey))
 	m, _ = update(m, key("f"))
-	if rows := m.labelRows(); !slices.Equal(rows, []string{"frontend", "f"}) || m.labelSel != 0 {
-		t.Errorf("rows %q selected %d, want frontend selected and f last", rows, m.labelSel)
+	if rows := m.labelRows(); !slices.Equal(rows, []string{"frontend", "f"}) || m.labelCursor(rows) != 0 {
+		t.Errorf("rows %q selected %d, want frontend selected and f last", rows, m.labelCursor(rows))
 	}
 	m, _ = update(m, key("rontend"))
 	if rows := m.labelRows(); !slices.Equal(rows, []string{"frontend"}) {
 		t.Errorf("an exact name offered a new label: %q", rows)
+	}
+}
+
+func TestLabelPickerEnterWithNoLabelDoesNothing(t *testing.T) {
+	m := realModel(t, "a")
+	m, _ = update(m, key(labelKey))
+	for _, typed := range []string{"", "   ", ", ,"} {
+		m.labelInput.SetValue(typed)
+		m, cmd := update(m, tea.KeyMsg{Type: tea.KeyEnter})
+		m = run(m, cmd)
+		if m.mode != modeLabels || len(m.current().Labels) != 0 {
+			t.Errorf("enter on %q: mode %v labels %q", typed, m.mode, m.current().Labels)
+		}
+	}
+}
+
+func TestLabelPickerNormalizesWhatYouType(t *testing.T) {
+	m := realModel(t, "a")
+	m, _ = update(m, key(labelKey))
+	m, _ = update(m, key("a,b"))
+	m, cmd := update(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m = run(m, cmd)
+	if got := m.current().Labels; !slices.Equal(got, []string{"a b"}) || m.flash != "Added a b to #1" {
+		t.Fatalf("labels %q flash %q, want a b", got, m.flash)
+	}
+	m, _ = update(m, key("a,b"))
+	if rows := m.labelRows(); !slices.Equal(rows, []string{"a b"}) {
+		t.Errorf("rows %q offer the label again as new", rows)
+	}
+	m, cmd = update(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m = run(m, cmd)
+	if got := m.current().Labels; len(got) != 0 {
+		t.Errorf("labels %q, want a b removed", got)
+	}
+}
+
+func TestLabelPickerKeepsTheHighlightedLabelAcrossSnapshots(t *testing.T) {
+	m := realModel(t, "a")
+	if _, err := m.eng.SetLabels(m.current().ID, []string{"bug", "docs"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	m, _ = update(m, snapMsg(m.eng.Snapshot()))
+	m, _ = update(m, key(labelKey))
+	m, _ = update(m, tea.KeyMsg{Type: tea.KeyDown})
+	if m.labelCur != "docs" {
+		t.Fatalf("highlighted %q, want docs", m.labelCur)
+	}
+	if _, err := m.eng.SetLabels(m.current().ID, []string{"api"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	m, _ = update(m, snapMsg(m.eng.Snapshot()))
+	m, cmd := update(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m = run(m, cmd)
+	if got := m.current().Labels; !slices.Equal(got, []string{"bug", "api"}) {
+		t.Errorf("labels %q, want docs removed", got)
+	}
+}
+
+func TestLabelPickerOffersConfigLabelsAsWritten(t *testing.T) {
+	m := realModel(t, "a")
+	m.snap.Board.LabelColors = map[string]string{"Needs Review": "#f00"}
+	if got := m.boardLabels(); !slices.Equal(got, []string{"Needs Review"}) {
+		t.Errorf("board labels %q", got)
 	}
 }
 

@@ -186,7 +186,7 @@ type Model struct {
 	newLabels   textinput.Model
 	labelsFocus bool
 	labelInput  textinput.Model
-	labelSel    int
+	labelCur    string
 	filter      string
 	filterInput textinput.Model
 

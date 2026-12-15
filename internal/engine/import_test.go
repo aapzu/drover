@@ -578,7 +578,8 @@ func TestReviewPRByURL(t *testing.T) {
 	os.WriteFile(filepath.Join(bin, "gh"), []byte(`#!/bin/sh
 case "$1 $3" in
   "api "*) echo me;;
-  *"/pull/1") echo '{"title":"Theirs","state":"OPEN","author":{"login":"them"}}';;
+  *"/pull/1") case "$5" in *labels*) l=',"labels":[{"name":"bug"}]';; esac
+    echo '{"title":"Theirs","state":"OPEN","author":{"login":"them"}'"$l}";;
   *"/pull/2") echo '{"title":"Reviewed","state":"OPEN","author":{"login":"them"},"latestReviews":[{"author":{"login":"me"},"state":"APPROVED","submittedAt":"2026-10-19T10:00:00Z"}]}';;
   *"/pull/3") echo '{"title":"Mine","state":"OPEN","author":{"login":"me"}}';;
   *"/pull/4") echo '{"title":"Gone","state":"MERGED","author":{"login":"them"}}';;
@@ -590,6 +591,9 @@ esac
 	p, err := e.ReviewPRByURL(" https://github.com/o/r/pull/1 ")
 	if err != nil || p.Number != 1 || p.Title != "Theirs" || p.Author.Login != "them" || p.URL != "https://github.com/o/r/pull/1" || p.Reviewed {
 		t.Errorf("an open PR: %+v, %v", p, err)
+	}
+	if added := e.ImportReviews([]ReviewPR{p}); len(added) != 1 || !slices.Equal(added[0].Labels, []string{"bug"}) {
+		t.Errorf("a PR imported by URL has labels %+v", added)
 	}
 	if p, err := e.ReviewPRByURL("https://github.com/o/r/pull/2"); err != nil || !p.Reviewed {
 		t.Errorf("a PR you reviewed: %+v, %v", p, err)

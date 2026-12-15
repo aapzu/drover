@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -21,11 +22,15 @@ func fakeLinear(t *testing.T, stateType string, updates *[]string) *Client {
 			Variables map[string]any `json:"variables"`
 		}
 		json.NewDecoder(r.Body).Decode(&req)
+		labels := ""
+		if strings.Contains(req.Query, "labels { nodes { name } }") {
+			labels = `,"labels":{"nodes":[{"name":"bug"}]}`
+		}
 		switch {
 		case strings.Contains(req.Query, "assignedIssues"):
 			w.Write([]byte(`{"data":{"viewer":{"assignedIssues":{"nodes":[
 			  {"id":"i1","identifier":"DX-1","title":"Speed up CI","url":"https://linear.app/x/issue/DX-1","branchName":"aapeli/dx-1-speed-up-ci",
-			   "state":{"name":"Todo","type":"unstarted"},"team":{"id":"t1","key":"DX"}}]}}}}`))
+			   "state":{"name":"Todo","type":"unstarted"},"team":{"id":"t1","key":"DX"}` + labels + `}]}}}}`))
 		case strings.Contains(req.Query, "issueUpdate"):
 			*updates = append(*updates, req.Variables["state"].(string))
 			w.Write([]byte(`{"data":{"issueUpdate":{"success":true}}}`))
@@ -39,7 +44,7 @@ func fakeLinear(t *testing.T, stateType string, updates *[]string) *Client {
 				w.Write([]byte(`{"data":{"issue":null},"errors":[{"message":"Entity not found"}]}`))
 				return
 			}
-			w.Write([]byte(`{"data":{"issue":{"id":"i1","identifier":"DX-1","title":"Speed up CI"}}}`))
+			w.Write([]byte(`{"data":{"issue":{"id":"i1","identifier":"DX-1","title":"Speed up CI"` + labels + `}}}`))
 		}
 	})
 }
@@ -48,10 +53,10 @@ func TestMyIssuesAndFetch(t *testing.T) {
 	var updates []string
 	c := fakeLinear(t, "unstarted", &updates)
 	issues, err := c.MyIssues(context.Background())
-	if err != nil || len(issues) != 1 || issues[0].BranchName != "aapeli/dx-1-speed-up-ci" || issues[0].Team.ID != "t1" {
+	if err != nil || len(issues) != 1 || issues[0].BranchName != "aapeli/dx-1-speed-up-ci" || issues[0].Team.ID != "t1" || !slices.Equal(issues[0].LabelNames(), []string{"bug"}) {
 		t.Fatalf("MyIssues = %+v, %v", issues, err)
 	}
-	if got, err := c.Issue(context.Background(), "DX-1"); err != nil || got.Title != "Speed up CI" {
+	if got, err := c.Issue(context.Background(), "DX-1"); err != nil || got.Title != "Speed up CI" || !slices.Equal(got.LabelNames(), []string{"bug"}) {
 		t.Errorf("Issue = %+v, %v", got, err)
 	}
 	if _, err := c.Issue(context.Background(), "DX-404"); err == nil || !strings.Contains(err.Error(), "Entity not found") {

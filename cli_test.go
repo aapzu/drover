@@ -718,8 +718,19 @@ func TestAddWithLabelsFailsOnABoardThatDroppedThem(t *testing.T) {
 	root := project(t)
 	openBoard(t, root, func(inbox.Request) inbox.Result { return inbox.Result{Number: 3, Title: "Fix it", Column: "Planning"} })
 	var err error
-	out := stdout(t, func() { err = cmdAdd(root, []string{"Fix it", "-l", "bug"}) })
-	if err == nil || !strings.Contains(err.Error(), "too old to label it") || out != "Added #3 Fix it (Planning)\n" {
+	out := stdout(t, func() { err = cmdAdd(root, []string{"Fix it", "-l", "bug", "-l", "good first"}) })
+	if err == nil || !strings.HasSuffix(err.Error(), `run drover label 3 +bug "+good first"`) || out != "Added #3 Fix it (Planning)\n" {
 		t.Errorf("err = %v, stdout = %q", err, out)
+	}
+}
+
+func TestLabelFailsClearlyOnABoardWithoutLabels(t *testing.T) {
+	root := project(t)
+	openBoard(t, root, func(r inbox.Request) inbox.Result {
+		return inbox.Result{Error: fmt.Sprintf("unknown request %q", r.Op)}
+	})
+	err := cmdLabel(root, []string{"1", "+bug"})
+	if err == nil || !strings.Contains(err.Error(), "too old for labels; restart drover") {
+		t.Errorf("err = %v", err)
 	}
 }

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -912,5 +913,28 @@ func TestLabelColorsMergeAcrossLayersAndIgnoreCase(t *testing.T) {
 		if got := b.LabelColor(label); got != want {
 			t.Errorf("LabelColor(%q) = %q, want %q", label, got, want)
 		}
+	}
+	if !maps.Equal(b.LabelColors, map[string]string{"Bug": "#f00", "UI": "#00ff00", "docs": "#abc"}) {
+		t.Errorf("labelColors keep their spelling: %v", b.LabelColors)
+	}
+}
+
+func TestLabelColorsNormalizeCommas(t *testing.T) {
+	b, err := loadJSON(t, `{"labelColors":{" Needs,Review ":"#f00"}}`, `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := b.LabelColor("needs review"); got != "#f00" {
+		t.Errorf("LabelColor = %q, want #f00 (%v)", got, b.LabelColors)
+	}
+}
+
+func TestLabelColorsSurviveALayerWithout(t *testing.T) {
+	b, err := loadJSON(t, `{"labelColors":{"bug":"#f00"}}`, `{"defaultModel":"opus"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := b.LabelColor("bug"); got != "#f00" {
+		t.Errorf("LabelColor(bug) = %q after a layer with no labelColors", got)
 	}
 }

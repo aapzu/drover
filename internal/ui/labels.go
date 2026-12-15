@@ -63,7 +63,7 @@ func newLabelInput() textinput.Model {
 // labelRows are the labels the picker lists for its filter, followed by the
 // filter itself when no label has that name.
 func (m Model) labelRows() []string {
-	query := strings.TrimSpace(m.labelInput.Value())
+	query := strings.Join(store.NormalizeLabels([]string{m.labelInput.Value()}), "")
 	var rows []string
 	for _, l := range m.boardLabels() {
 		if containsAllWords(l, query) {
@@ -79,7 +79,7 @@ func (m Model) labelRows() []string {
 func (m *Model) openLabels(t *store.Task) tea.Cmd {
 	m.mode = modeLabels
 	m.modalTask = t.ID
-	m.labelSel = 0
+	m.labelCur = ""
 	m.labelInput.SetValue("")
 	return tea.Batch(m.labelInput.Focus(), textinput.Blink)
 }
@@ -91,20 +91,19 @@ func (m Model) updateLabels(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.labelInput.Blur()
 		return m, nil
 	case "up", "ctrl+p":
-		m.labelSel = clamp(m.labelSel-1, 0, len(m.labelRows())-1)
+		m.moveLabelCur(-1)
 		return m, nil
 	case "down", "ctrl+n":
-		m.labelSel = clamp(m.labelSel+1, 0, len(m.labelRows())-1)
+		m.moveLabelCur(1)
 		return m, nil
 	case "enter":
-		rows := m.labelRows()
 		t := m.task(m.modalTask)
-		if t == nil || m.labelSel >= len(rows) {
+		label, ok := m.labelAtCursor()
+		if t == nil || !ok {
 			return m, nil
 		}
-		label := rows[m.labelSel]
 		m.labelInput.SetValue("")
-		m.labelSel = 0
+		m.labelCur = ""
 		cmd := m.toggleEach("Added "+label+" to", "Removed "+label+" from", m.actOn(t), func(c *store.Task) bool {
 			return store.HasLabel(c.Labels, label)
 		}, func(eng *engine.Engine, busy map[string]op, c *store.Task, on bool, b *batch) tea.Cmd {
@@ -114,8 +113,32 @@ func (m Model) updateLabels(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	var cmd tea.Cmd
 	m.labelInput, cmd = m.labelInput.Update(msg)
-	m.labelSel = clamp(m.labelSel, 0, len(m.labelRows())-1)
 	return m, cmd
+}
+
+// labelCursor is the row of the highlighted label, the first row when it is
+// no longer listed, or -1 when the picker lists none. It follows the name, so
+// a snapshot that reorders the rows keeps the same label highlighted.
+func (m Model) labelCursor(rows []string) int {
+	if len(rows) == 0 {
+		return -1
+	}
+	return max(slices.IndexFunc(rows, func(l string) bool { return l == m.labelCur }), 0)
+}
+
+func (m Model) labelAtCursor() (string, bool) {
+	rows := m.labelRows()
+	if i := m.labelCursor(rows); i >= 0 {
+		return rows[i], true
+	}
+	return "", false
+}
+
+func (m *Model) moveLabelCur(by int) {
+	rows := m.labelRows()
+	if i := m.labelCursor(rows); i >= 0 {
+		m.labelCur = rows[clamp(i+by, 0, len(rows)-1)]
+	}
 }
 
 func labelCard(eng *engine.Engine, busy map[string]op, id string, number int, label string, on bool, b *batch) tea.Cmd {
@@ -150,12 +173,13 @@ func (m Model) renderLabelPicker() string {
 	lines := []string{bold.Render(title), "", "› " + m.labelInput.View(), ""}
 	rows := m.labelRows()
 	create := len(rows) > 0 && !store.HasLabel(m.boardLabels(), rows[len(rows)-1])
+	cur := m.labelCursor(rows)
 	if len(rows) == 0 {
 		lines = append(lines, dim.Render("No labels yet: type a name and press enter"))
 	}
 	for i, l := range rows {
 		marker := "  "
-		if i == m.labelSel {
+		if i == cur {
 			marker = "▸ "
 		}
 		n := 0

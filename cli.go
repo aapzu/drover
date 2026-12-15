@@ -368,7 +368,7 @@ func cmdAdd(root string, args []string) error {
 	var stale error
 	err = send(root, req, func(r inbox.Result) string {
 		if len(labels) > 0 && len(r.Labels) == 0 {
-			stale = fmt.Errorf("added #%d, but the open board is too old to label it; restart drover and run drover label %d", r.Number, r.Number)
+			stale = fmt.Errorf("added #%d, but the open board is too old to label it; restart drover and run drover label %d %s", r.Number, r.Number, labelArgs(labels))
 		}
 		return fmt.Sprintf("Added #%d %s (%s)", r.Number, r.Title, r.Column)
 	})
@@ -386,6 +386,18 @@ func (l *labelFlag) Set(s string) error {
 	}
 	*l = append(*l, s)
 	return nil
+}
+
+// labelArgs are the drover label arguments that add labels, quoted for a shell.
+func labelArgs(labels []string) string {
+	args := make([]string, len(labels))
+	for i, l := range store.NormalizeLabels(labels) {
+		args[i] = "+" + l
+		if strings.ContainsAny(l, " '\"\\$`") {
+			args[i] = strconv.Quote(args[i])
+		}
+	}
+	return strings.Join(args, " ")
 }
 
 // labelList shows labels in list's table, like "[bug, ui]".
@@ -427,12 +439,16 @@ func cmdLabel(root string, args []string) error {
 	if len(req.Labels) == 0 && len(req.Unlabels) == 0 {
 		return printLabels(root, n)
 	}
-	return send(root, req, func(r inbox.Result) string {
+	err = send(root, req, func(r inbox.Result) string {
 		if len(r.Labels) == 0 {
 			return fmt.Sprintf("#%d has no labels", r.Number)
 		}
 		return fmt.Sprintf("#%d labels: %s", r.Number, strings.Join(r.Labels, ", "))
 	})
+	if err != nil && err.Error() == fmt.Sprintf("unknown request %q", inbox.OpLabel) {
+		return errors.New("the open board is too old for labels; restart drover and run the command again")
+	}
+	return err
 }
 
 func printLabels(root string, n int) error {
