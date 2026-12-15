@@ -705,6 +705,42 @@ func (m *Model) selectTask(t *store.Task) {
 	}
 }
 
+// keepNearby moves the selection, when its card left the current column, to
+// the card that took its place: the one after the nearest card above it that
+// is still shown, or the last card when none follows. A filter is left alone,
+// so clearing it brings the selected card back.
+func (m *Model) keepNearby(prev Model) {
+	if m.snap.Board == nil || prev.snap.Board == nil || m.filter != prev.filter {
+		return
+	}
+	cols := m.columns()
+	if m.col >= len(cols) || prev.col >= len(prev.columns()) || prev.columns()[prev.col].ID != cols[m.col].ID {
+		return
+	}
+	colID, sel := cols[m.col].ID, m.selected[cols[m.col].ID]
+	if cur := m.boardCurrent(); cur == nil || cur.ID == sel {
+		return
+	}
+	before := prev.tasksForColumn(prev.col)
+	i := slices.IndexFunc(before, func(t *store.Task) bool { return t.ID == sel })
+	if i < 0 {
+		return
+	}
+	now := m.tasksForColumn(m.col)
+	pos := map[string]int{}
+	for j, t := range now {
+		pos[t.ID] = j
+	}
+	next := 0
+	for _, t := range slices.Backward(before[:i]) {
+		if j, ok := pos[t.ID]; ok {
+			next = j + 1
+			break
+		}
+	}
+	m.selected[colID] = now[min(next, len(now)-1)].ID
+}
+
 func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.cards = &boardCache{}
 	next, cmd := m.dispatch(msg)
@@ -723,7 +759,16 @@ func (m Model) dispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateAndFollowSelection(msg)
 		}
 	}
-	return m.handle(msg)
+	return m.handleKeepingNearby(msg)
+}
+
+func (m Model) handleKeepingNearby(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.handle(msg)
+	if nm, ok := next.(Model); ok {
+		nm.keepNearby(m)
+		return nm, cmd
+	}
+	return next, cmd
 }
 
 // keepBoardScroll remembers where the cursor's column is scrolled to, so the
@@ -742,7 +787,7 @@ func (m *Model) keepBoardScroll() {
 // of a second away.
 func (m Model) updateAndFollowSelection(msg tea.Msg) (tea.Model, tea.Cmd) {
 	before := m.selectedID()
-	next, cmd := m.handle(msg)
+	next, cmd := m.handleKeepingNearby(msg)
 	nm, ok := next.(Model)
 	if !ok || nm.mode == modeLive || nm.prefs.HidePreview {
 		return next, cmd

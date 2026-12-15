@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -183,5 +184,25 @@ func TestCollapseKeepsThePinnedCard(t *testing.T) {
 	card = ansi.Strip(m.renderCard(m.task("b2"), 60, false, false, 1))
 	if !strings.Contains(card, "⚑ ⧉") {
 		t.Errorf("compact pinned card shows no marker:\n%s", card)
+	}
+}
+
+func TestHidingAFoldedCardSelectsTheOneTakingItsPlace(t *testing.T) {
+	m := collapseModel(t)
+	m.prefs.CollapsedColumns = map[string]bool{"c1": true}
+	m.col = 1
+	m.selectTask(m.task("b"))
+	snap := m.snap
+	snap.Tasks = slices.Clone(snap.Tasks)
+	for i, c := range snap.Tasks {
+		if c.ID == "b" {
+			hidden := *c
+			hidden.Hidden = true
+			snap.Tasks[i] = &hidden
+		}
+	}
+	m, _ = update(m, snapMsg(snap))
+	if got := m.current().ID; got != "b2" {
+		t.Errorf("hiding b in %q selected %s, want b2", ids(m.tasksForColumn(1)), got)
 	}
 }
