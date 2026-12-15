@@ -42,34 +42,32 @@ func ProjectPath(root string) string {
 const maxArchiveDays = 100 * 365
 
 type Board struct {
-	DefaultBaseBranch     string        `json:"defaultBaseBranch,omitempty"`
-	DefaultPermissionMode string        `json:"defaultPermissionMode,omitempty"`
-	DefaultModel          string        `json:"defaultModel,omitempty"`
-	WorktreesDir          string        `json:"worktreesDir,omitempty"`
-	ArchiveDoneAfter      string        `json:"archiveDoneAfter,omitempty"`
-	LinkUntracked         bool          `json:"linkUntracked,omitempty"`
-	LinkFiles             []string      `json:"linkFiles,omitempty"`
-	LinkExclude           []string      `json:"linkExclude,omitempty"`
-	InitScript            string        `json:"initScript,omitempty"`
-	MaxConcurrent         int           `json:"maxConcurrent,omitempty"`
-	IdleTimeoutMinutes    int           `json:"idleTimeoutMinutes,omitempty"`
-	Notifications         Notifications `json:"notifications"`
-	AutoName              bool          `json:"autoName"`
-	SplitByPR             bool          `json:"splitByPR"`
-	IssueTracker          string        `json:"issueTracker,omitempty"`
-	QuickWorkdir          string        `json:"quickWorkdir,omitempty"`
-	DisableUpdateCheck    bool          `json:"disableUpdateCheck,omitempty"`
-	TeamReviewRequests    bool          `json:"teamReviewRequests,omitempty"`
-	ReviewRepos           []string      `json:"reviewRepos,omitempty"`
-	AssistantPlugins      []string      `json:"assistantPlugins,omitempty"`
-	AssistantTools        []string      `json:"assistantTools,omitempty"`
-	// LabelColors pins the color of card labels by name, ignoring case:
-	// "#rrggbb" or an ANSI color number. Other labels get one from their name.
-	LabelColors map[string]string `json:"labelColors,omitempty"`
-	Columns     []Column          `json:"columns"`
-	PRFlow      *PRFlow           `json:"prFlow,omitempty"`
-	ReviewFlow  *ReviewFlow       `json:"reviewFlow,omitempty"`
-	LegacyTodo  []string          `json:"-"`
+	DefaultBaseBranch     string            `json:"defaultBaseBranch,omitempty"`
+	DefaultPermissionMode string            `json:"defaultPermissionMode,omitempty"`
+	DefaultModel          string            `json:"defaultModel,omitempty"`
+	WorktreesDir          string            `json:"worktreesDir,omitempty"`
+	ArchiveDoneAfter      string            `json:"archiveDoneAfter,omitempty"`
+	LinkUntracked         bool              `json:"linkUntracked,omitempty"`
+	LinkFiles             []string          `json:"linkFiles,omitempty"`
+	LinkExclude           []string          `json:"linkExclude,omitempty"`
+	InitScript            string            `json:"initScript,omitempty"`
+	MaxConcurrent         int               `json:"maxConcurrent,omitempty"`
+	IdleTimeoutMinutes    int               `json:"idleTimeoutMinutes,omitempty"`
+	Notifications         Notifications     `json:"notifications"`
+	AutoName              bool              `json:"autoName"`
+	SplitByPR             bool              `json:"splitByPR"`
+	IssueTracker          string            `json:"issueTracker,omitempty"`
+	QuickWorkdir          string            `json:"quickWorkdir,omitempty"`
+	DisableUpdateCheck    bool              `json:"disableUpdateCheck,omitempty"`
+	TeamReviewRequests    bool              `json:"teamReviewRequests,omitempty"`
+	ReviewRepos           []string          `json:"reviewRepos,omitempty"`
+	AssistantPlugins      []string          `json:"assistantPlugins,omitempty"`
+	AssistantTools        []string          `json:"assistantTools,omitempty"`
+	LabelColors           map[string]string `json:"labelColors,omitempty"`
+	Columns               []Column          `json:"columns"`
+	PRFlow                *PRFlow           `json:"prFlow,omitempty"`
+	ReviewFlow            *ReviewFlow       `json:"reviewFlow,omitempty"`
+	LegacyTodo            []string          `json:"-"`
 }
 
 // Notifications picks the agent events that raise a desktop notification and

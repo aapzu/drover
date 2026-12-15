@@ -68,8 +68,7 @@ func Command(exe, profile string) string {
 // BoardPrompt is the text passed through --append-system-prompt that tells an
 // agent it runs on a drover board and how to move its own card with the drover
 // binary at exe, on the board of profile. The card's number comes from
-// $DROVER_TASK_NUMBER and its labels from $DROVER_TASK_LABELS, which
-// Engine.startTmux sets in the agent's environment.
+// $DROVER_TASK_NUMBER, which Engine.startTmux sets in the agent's environment.
 func BoardPrompt(exe, profile string) string {
 	cmd := Command(exe, profile)
 	return "You are running as an agent on a drover kanban board. Your task is a card on that board, numbered in $DROVER_TASK_NUMBER.\n" +

@@ -645,7 +645,6 @@ func (e *Engine) NewSession() (*store.Task, error) { return e.NewSessionWith(New
 
 // NewOptions are the settings of a card that NewSessionWith starts.
 type NewOptions struct {
-	// Model is kept in every column; empty follows the columns.
 	Model  string
 	Labels []string
 }
@@ -856,8 +855,7 @@ func (e *Engine) PinTask(id string, pinned bool) error {
 	return nil
 }
 
-// SetLabels adds and removes labels on a card and returns its labels. The
-// agent sees the change in $DROVER_TASK_LABELS the next time it starts.
+// SetLabels adds and removes labels on a card and returns its labels.
 func (e *Engine) SetLabels(id string, add, remove []string) ([]string, error) {
 	t, _, unlock := e.lockGroup(id)
 	defer unlock()

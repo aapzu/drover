@@ -39,15 +39,14 @@ const (
 
 // Request is one change to the board.
 type Request struct {
-	Op     string  `json:"op"`
-	Number int     `json:"number,omitempty"`
-	Title  *string `json:"title,omitempty"`
-	Prompt *string `json:"prompt,omitempty"`
-	Column string  `json:"column,omitempty"`
-	Linear string  `json:"linear,omitempty"`
-	Model  *string `json:"model,omitempty"`
-	Force  bool    `json:"force,omitempty"`
-	// Labels are added to the card; Unlabels are removed from it.
+	Op       string   `json:"op"`
+	Number   int      `json:"number,omitempty"`
+	Title    *string  `json:"title,omitempty"`
+	Prompt   *string  `json:"prompt,omitempty"`
+	Column   string   `json:"column,omitempty"`
+	Linear   string   `json:"linear,omitempty"`
+	Model    *string  `json:"model,omitempty"`
+	Force    bool     `json:"force,omitempty"`
 	Labels   []string `json:"labels,omitempty"`
 	Unlabels []string `json:"unlabels,omitempty"`
 }
