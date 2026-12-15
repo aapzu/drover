@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -266,10 +267,13 @@ func (b *Board) applyLayer(path string) error {
 	} else if err != nil {
 		return err
 	}
-	columns, prFlow, reviewFlow := b.Columns, b.PRFlow, b.ReviewFlow
-	b.Columns, b.PRFlow, b.ReviewFlow = nil, nil, nil
+	columns, prFlow, reviewFlow, colors := b.Columns, b.PRFlow, b.ReviewFlow, b.LabelColors
+	b.Columns, b.PRFlow, b.ReviewFlow, b.LabelColors = nil, nil, nil, nil
 	if err := json.Unmarshal(data, b); err != nil {
 		return fmt.Errorf("parse %s: %w", path, err)
+	}
+	if b.LabelColors, err = mergeLabelColors(colors, b.LabelColors); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
 	}
 	if b.Columns == nil {
 		b.Columns = columns
@@ -489,14 +493,34 @@ func validColor(c string) bool {
 	return hexColor.MatchString(c)
 }
 
+// mergeLabelColors adds layer's labelColors to base under lowercase names,
+// replacing base's.
+func mergeLabelColors(base, layer map[string]string) (map[string]string, error) {
+	if len(layer) == 0 {
+		return base, nil
+	}
+	out := maps.Clone(base)
+	if out == nil {
+		out = map[string]string{}
+	}
+	seen := map[string]bool{}
+	for name, c := range layer {
+		key := strings.ToLower(strings.TrimSpace(name))
+		switch {
+		case key == "":
+			return nil, errors.New("labelColors has a blank label name")
+		case seen[key]:
+			return nil, fmt.Errorf("labelColors names %q twice, ignoring case", key)
+		}
+		seen[key] = true
+		out[key] = c
+	}
+	return out, nil
+}
+
 // LabelColor is the color labelColors pins for label, or "" when it pins none.
 func (b *Board) LabelColor(label string) string {
-	for name, c := range b.LabelColors {
-		if strings.EqualFold(name, label) {
-			return c
-		}
-	}
-	return ""
+	return b.LabelColors[strings.ToLower(strings.TrimSpace(label))]
 }
 
 func (b *Board) validate() error {

@@ -59,7 +59,7 @@ func TestLabelPickerAddsAndRemovesALabel(t *testing.T) {
 
 func TestLabelPickerOffersANewLabelAfterTheMatches(t *testing.T) {
 	m := realModel(t, "a")
-	if err := m.eng.SetLabels(m.current().ID, []string{"frontend"}, nil); err != nil {
+	if _, err := m.eng.SetLabels(m.current().ID, []string{"frontend"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	m, _ = update(m, snapMsg(m.eng.Snapshot()))
@@ -77,7 +77,7 @@ func TestLabelPickerOffersANewLabelAfterTheMatches(t *testing.T) {
 func TestLabelPickerLabelsEveryMarkedCard(t *testing.T) {
 	m := realModel(t, "a", "b")
 	a, b := m.snap.Tasks[0], m.snap.Tasks[1]
-	if err := m.eng.SetLabels(a.ID, []string{"bug"}, nil); err != nil {
+	if _, err := m.eng.SetLabels(a.ID, []string{"bug"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	m, _ = update(m, snapMsg(m.eng.Snapshot()))
@@ -92,6 +92,18 @@ func TestLabelPickerLabelsEveryMarkedCard(t *testing.T) {
 		if !slices.Equal(c.Labels, []string{"bug"}) {
 			t.Errorf("#%d labels %q, want bug on every marked card", c.Number, c.Labels)
 		}
+	}
+}
+
+func TestLabelPickerClosesWhenItsCardGoes(t *testing.T) {
+	m := realModel(t, "a")
+	m, _ = update(m, key(labelKey))
+	if err := m.eng.DeleteTask(m.current().ID); err != nil {
+		t.Fatal(err)
+	}
+	m, _ = update(m, snapMsg(m.eng.Snapshot()))
+	if m.mode != modeBoard {
+		t.Errorf("mode %v, want the board once the card is gone", m.mode)
 	}
 }
 
@@ -127,7 +139,7 @@ func TestLabelColorUsesTheConfigElseTheName(t *testing.T) {
 
 func TestNewCardOptionsStartACardWithAModelAndLabels(t *testing.T) {
 	m := realModel(t, "a")
-	if err := m.eng.SetLabels(m.current().ID, []string{"frontend"}, nil); err != nil {
+	if _, err := m.eng.SetLabels(m.current().ID, []string{"frontend"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	m, _ = update(m, snapMsg(m.eng.Snapshot()))

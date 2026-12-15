@@ -47,14 +47,14 @@ func TestNewSessionWithLabelsHandsThemToTheAgent(t *testing.T) {
 func TestCLILabelsAddAndRemove(t *testing.T) {
 	e, root := running(t)
 
-	if res := ask(t, root, inbox.Request{Op: inbox.OpAdd, Title: ptr("Fix login"), Labels: []string{"bug", "wip"}}); res.Error != "" {
+	if res := ask(t, root, inbox.Request{Op: inbox.OpAdd, Title: ptr("Fix login"), Labels: []string{"bug", "wip"}}); res.Error != "" || !slices.Equal(res.Labels, []string{"bug", "wip"}) {
 		t.Fatalf("add = %+v", res)
 	}
 	if c := cardNumbered(e, 1); !slices.Equal(c.Labels, []string{"bug", "wip"}) {
 		t.Fatalf("labels after add = %q", c.Labels)
 	}
 	res := ask(t, root, inbox.Request{Op: inbox.OpLabel, Number: 1, Labels: []string{"ui"}, Unlabels: []string{"WIP"}})
-	if want := []string{"bug", "ui"}; res.Error != "" || !slices.Equal(res.Labels, want) || res.Title != "Fix login" {
+	if want := []string{"bug", "ui"}; res.Error != "" || !slices.Equal(res.Labels, want) {
 		t.Fatalf("label = %+v, want labels %q", res, want)
 	}
 	if c := cardNumbered(e, 1); !slices.Equal(c.Labels, []string{"bug", "ui"}) || !hasLog(c, "Labels: bug, ui") {
@@ -69,16 +69,16 @@ func TestSetLabelsLogsOnlyAChange(t *testing.T) {
 	e := bareEngine(t)
 	task := e.addTask(&store.Task{Title: "Fix", Labels: []string{"bug"}})
 	logged := len(task.Log)
-	if err := e.SetLabels(task.ID, []string{"BUG"}, nil); err != nil {
-		t.Fatal(err)
+	if labels, err := e.SetLabels(task.ID, []string{"BUG"}, nil); err != nil || !slices.Equal(labels, []string{"bug"}) {
+		t.Fatalf("labels %q, err %v", labels, err)
 	}
 	if len(task.Log) != logged {
 		t.Errorf("a label the card has logged %v", task.Log)
 	}
-	if err := e.SetLabels(task.ID, nil, []string{"bug"}); err != nil || !hasLog(task, "Removed all labels") {
-		t.Errorf("err = %v, log %v", err, task.Log)
+	if labels, err := e.SetLabels(task.ID, nil, []string{"bug"}); err != nil || labels != nil || !hasLog(task, "Removed all labels") {
+		t.Errorf("labels %q, err = %v, log %v", labels, err, task.Log)
 	}
-	if err := e.SetLabels("nope", []string{"x"}, nil); err == nil {
+	if _, err := e.SetLabels("nope", []string{"x"}, nil); err == nil {
 		t.Error("labelling a missing card succeeded")
 	}
 }
@@ -97,5 +97,18 @@ func TestImportsCopyTheLabels(t *testing.T) {
 	reviews := e.ImportReviews([]ReviewPR{{Found: gh.Found{Number: 3, Title: "Change", URL: "https://github.com/o/r/pull/3", Labels: []gh.Label{{Name: "needs review"}}}}})
 	if len(reviews) != 1 || !slices.Equal(reviews[0].Labels, []string{"needs review"}) {
 		t.Errorf("review labels: %+v", reviews)
+	}
+}
+
+func TestCLIAddLinearAddsTheLabelsToTheIssues(t *testing.T) {
+	e, root := running(t)
+	e.linear = fakeLinearIssue(t)
+
+	res := ask(t, root, inbox.Request{Op: inbox.OpAdd, Linear: "DX-1", Labels: []string{"urgent"}})
+	if res.Error != "" || !slices.Equal(res.Labels, []string{"ci", "urgent"}) {
+		t.Fatalf("add --linear -l = %+v", res)
+	}
+	if c := cardNumbered(e, 1); !slices.Equal(c.Labels, []string{"ci", "urgent"}) || !hasLog(c, "Labels: ci, urgent") {
+		t.Errorf("card %q %v", c.Labels, c.Log)
 	}
 }

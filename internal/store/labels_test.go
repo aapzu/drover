@@ -6,8 +6,8 @@ import (
 )
 
 func TestNormalizeLabels(t *testing.T) {
-	got := NormalizeLabels([]string{" bug ", "", "UI", "Bug", "ui", "good first issue"})
-	if want := []string{"bug", "UI", "good first issue"}; !slices.Equal(got, want) {
+	got := NormalizeLabels([]string{" bug ", "", "UI", "Bug", "ui", "good first issue", "a,b", ","})
+	if want := []string{"bug", "UI", "good first issue", "a b"}; !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }

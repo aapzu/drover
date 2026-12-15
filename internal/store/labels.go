@@ -5,12 +5,13 @@ import (
 	"strings"
 )
 
-// NormalizeLabels trims labels, drops empty ones and keeps the first spelling
-// of each label, comparing case-insensitively.
+// NormalizeLabels trims labels, turns commas into spaces, since
+// $DROVER_TASK_LABELS separates labels with them, drops empty ones and keeps
+// the first spelling of each label, comparing case-insensitively.
 func NormalizeLabels(labels []string) []string {
 	var out []string
 	for _, l := range labels {
-		l = strings.TrimSpace(l)
+		l = strings.TrimSpace(strings.ReplaceAll(l, ",", " "))
 		if l != "" && !HasLabel(out, l) {
 			out = append(out, l)
 		}

@@ -127,7 +127,7 @@ func labelCard(eng *engine.Engine, busy map[string]op, id string, number int, la
 			add, remove = nil, add
 			done = fmt.Sprintf("Removed %s from #%d", label, number)
 		}
-		err := eng.SetLabels(id, add, remove)
+		_, err := eng.SetLabels(id, add, remove)
 		if err != nil {
 			done = ""
 		}

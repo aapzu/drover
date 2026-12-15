@@ -780,6 +780,8 @@ func TestLoadRejectsAnInvalidBoard(t *testing.T) {
 		{"unknown lane", `{"columns":[{"id":"a","name":"A"},{"id":"b","name":"B","lane":"side"}]}`, `unknown lane "side"`},
 		{"first column in the review lane", `{"columns":[{"id":"a","name":"A","lane":"review"}]}`, "first column must not be in the review lane"},
 		{"bad labelColors color", `{"labelColors":{"bug":"red"},"columns":[{"id":"a","name":"A"}]}`, `labelColors entry "bug"`},
+		{"labelColors name twice", `{"labelColors":{"bug":"1","Bug":"2"},"columns":[{"id":"a","name":"A"}]}`, `labelColors names "bug" twice`},
+		{"labelColors blank name", `{"labelColors":{" ":"1"},"columns":[{"id":"a","name":"A"}]}`, "blank label name"},
 		{"labelColors number out of range", `{"labelColors":{"bug":"256"},"columns":[{"id":"a","name":"A"}]}`, `labelColors entry "bug"`},
 		{"unknown prFlow column", `{"columns":[{"id":"a","name":"A"}],"prFlow":{"merged":"nowhere"}}`, `unknown column "nowhere"`},
 	}
@@ -902,7 +904,7 @@ func TestReReviewOnlyAfterAReview(t *testing.T) {
 }
 
 func TestLabelColorsMergeAcrossLayersAndIgnoreCase(t *testing.T) {
-	b, err := loadJSON(t, `{"labelColors":{"Bug":"#f00","ui":"12"}}`, `{"labelColors":{"ui":"#00ff00","docs":"#abc"}}`)
+	b, err := loadJSON(t, `{"labelColors":{"Bug":"#f00","ui":"12"}}`, `{"labelColors":{"UI":"#00ff00","docs":"#abc"}}`)
 	if err != nil {
 		t.Fatal(err)
 	}

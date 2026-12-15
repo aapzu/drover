@@ -326,6 +326,7 @@ cards by them.
 - Importing a [Linear](#linear) or [GitHub](#github-issues) issue or a
   [PR to review](#importing-prs-to-review) copies its labels once. They aren't
   synced afterwards.
+- Labels are compared ignoring case, and a comma in one becomes a space.
 - An agent gets its card's labels, comma-separated, in `$DROVER_TASK_LABELS`.
   A change reaches it the next time it starts, and `drover label <number>` prints
   the current ones.

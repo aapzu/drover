@@ -396,7 +396,7 @@ func TestCommandsSendTheRequestAndConfirm(t *testing.T) {
 		"add linear":       {cmdAdd, []string{"--linear", "DX-9", "-c", "planning"}, "", inbox.Result{Number: 3, Title: "From Linear", Column: "Planning"}, inbox.Request{Op: inbox.OpAdd, Linear: "DX-9", Column: "planning"}, "Added #3 From Linear (Planning)\n"},
 		"add with a model": {cmdAdd, []string{"Fix it", "-p", "now", "--model", "haiku"}, "", inbox.Result{Number: 3, Title: "Fix it", Column: "Planning"}, inbox.Request{Op: inbox.OpAdd, Title: &title, Prompt: &prompt, Model: &haiku}, "Added #3 Fix it (Planning)\n"},
 		"add to review":    {cmdAdd, []string{"Review it", "--review"}, "", inbox.Result{Number: 3, Title: "Review it", Column: "Reviewing"}, inbox.Request{Op: inbox.OpAdd, Title: &reviewTitle, Column: "reviewing"}, "Added #3 Review it (Reviewing)\n"},
-		"add with labels":  {cmdAdd, []string{"Fix it", "-p", "now", "-l", "bug", "--label", "good first issue"}, "", inbox.Result{Number: 3, Title: "Fix it", Column: "Planning"}, inbox.Request{Op: inbox.OpAdd, Title: &title, Prompt: &prompt, Labels: []string{"bug", "good first issue"}}, "Added #3 Fix it (Planning)\n"},
+		"add with labels":  {cmdAdd, []string{"Fix it", "-p", "now", "-l", "bug", "--label", "good first issue"}, "", inbox.Result{Number: 3, Title: "Fix it", Column: "Planning", Labels: []string{"bug", "good first issue"}}, inbox.Request{Op: inbox.OpAdd, Title: &title, Prompt: &prompt, Labels: []string{"bug", "good first issue"}}, "Added #3 Fix it (Planning)\n"},
 		"label":            {cmdLabel, []string{"#1", "+bug", "-wip", "ui"}, "", inbox.Result{Number: 1, Labels: []string{"bug", "ui"}}, inbox.Request{Op: inbox.OpLabel, Number: 1, Labels: []string{"bug", "ui"}, Unlabels: []string{"wip"}}, "#1 labels: bug, ui\n"},
 		"unlabel the last": {cmdLabel, []string{"1", "-wip"}, "", inbox.Result{Number: 1}, inbox.Request{Op: inbox.OpLabel, Number: 1, Unlabels: []string{"wip"}}, "#1 has no labels\n"},
 		"move":             {cmdMove, []string{"#1", "In review"}, "", inbox.Result{Number: 1, Column: "In review"}, inbox.Request{Op: inbox.OpMove, Number: 1, Column: "In review"}, "Moved #1 to In review\n"},
@@ -466,6 +466,8 @@ func TestCommandsRejectBadInputBeforeSending(t *testing.T) {
 		"label without a number":     {cmdLabel, nil, "", "usage: drover label"},
 		"label a bad number":         {cmdLabel, []string{"x", "bug"}, "", `"x" is not a card number`},
 		"label with a blank label":   {cmdLabel, []string{"1", "+"}, "", "usage: drover label"},
+		"label with a blank removal": {cmdLabel, []string{"1", "-"}, "", "usage: drover label"},
+		"label with a flag":          {cmdLabel, []string{"1", "--help"}, "", "unknown flag --help"},
 		"label an unknown card":      {cmdLabel, []string{"9", "bug"}, "", "no card #9"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -707,5 +709,15 @@ func TestLabelWithoutChangesPrintsTheLabels(t *testing.T) {
 	out = stdout(t, func() { err = cmdList(root, []string{"--json"}) })
 	if err != nil || !strings.Contains(out, `"labels": [`) {
 		t.Errorf("list --json should hold the labels: err = %v, stdout = %q", err, out)
+	}
+}
+
+func TestAddWithLabelsFailsOnABoardThatDroppedThem(t *testing.T) {
+	root := project(t)
+	openBoard(t, root, func(inbox.Request) inbox.Result { return inbox.Result{Number: 3, Title: "Fix it", Column: "Planning"} })
+	var err error
+	out := stdout(t, func() { err = cmdAdd(root, []string{"Fix it", "-l", "bug"}) })
+	if err == nil || !strings.Contains(err.Error(), "too old to label it") || out != "Added #3 Fix it (Planning)\n" {
+		t.Errorf("err = %v, stdout = %q", err, out)
 	}
 }

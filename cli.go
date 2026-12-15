@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -38,9 +39,9 @@ Cards are addressed by the number list shows. Columns are ids or names. A
 prompt of - is read from stdin, as is a question of -. --review adds to the
 review lane. --model gives the card its own model in every column, and
 edit --model "" hands it back to the columns. -l adds a label, and can be
-repeated. label takes label or +label to add one and -label to remove it. --force lets rm discard a dirty
-worktree. Changes go through the open board, or are applied the next time it
-opens.
+repeated. label takes label or +label to add one and -label to remove it.
+--force lets rm discard a dirty worktree. Changes go through the open board,
+or are applied the next time it opens.
 `
 
 // ask is replaced in tests.
@@ -364,9 +365,14 @@ func cmdAdd(root string, args []string) error {
 	if prompt != "" {
 		req.Prompt = &prompt
 	}
-	return send(root, req, func(r inbox.Result) string {
+	var stale error
+	err = send(root, req, func(r inbox.Result) string {
+		if len(labels) > 0 && len(r.Labels) == 0 {
+			stale = fmt.Errorf("added #%d, but the open board is too old to label it; restart drover and run drover label %d", r.Number, r.Number)
+		}
 		return fmt.Sprintf("Added #%d %s (%s)", r.Number, r.Title, r.Column)
 	})
+	return cmp.Or(err, stale)
 }
 
 // labelFlag collects the labels of a repeated -l.
@@ -403,6 +409,8 @@ func cmdLabel(root string, args []string) error {
 	req := inbox.Request{Op: inbox.OpLabel, Number: n}
 	for _, a := range args[1:] {
 		switch {
+		case strings.HasPrefix(a, "--"):
+			return fmt.Errorf("unknown flag %s; %s", a, usage)
 		case strings.HasPrefix(a, "-"):
 			req.Unlabels = append(req.Unlabels, a[1:])
 		default:

@@ -132,7 +132,7 @@ func (e *Engine) inboxAdd(r inbox.Request) (inbox.Result, error) {
 		return inbox.Result{}, errors.New("a card needs a title")
 	}
 	task := e.addTask(&store.Task{Title: title, Prompt: deref(r.Prompt), ColumnID: col.ID, Model: deref(r.Model), Labels: store.NormalizeLabels(r.Labels)})
-	res := inbox.Result{Number: task.Number, Title: task.Title, Column: col.Name}
+	res := inbox.Result{Number: task.Number, Title: task.Title, Column: col.Name, Labels: task.Labels}
 	switch {
 	case col.ID == first.ID:
 	case col.IsAgent():
@@ -179,6 +179,7 @@ func (e *Engine) inboxImport(ref, model string, labels []string, first, col conf
 		})
 	}
 	res := inbox.Result{Number: task.Number, Title: task.Title, Column: first.Name}
+	e.with(func() { res.Labels = slices.Clone(task.Labels) })
 	if col.ID == first.ID {
 		return res, nil
 	}
@@ -195,15 +196,8 @@ func (e *Engine) inboxLabel(r inbox.Request) (inbox.Result, error) {
 	if err != nil {
 		return res, err
 	}
-	if err := e.SetLabels(id, r.Labels, r.Unlabels); err != nil {
-		return res, err
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if t := e.byNumber(r.Number); t != nil {
-		res.Title, res.Labels = t.Title, slices.Clone(t.Labels)
-	}
-	return res, nil
+	res.Labels, err = e.SetLabels(id, r.Labels, r.Unlabels)
+	return res, err
 }
 
 func (e *Engine) inboxMove(r inbox.Request) (inbox.Result, error) {

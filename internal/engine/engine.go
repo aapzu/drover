@@ -856,20 +856,22 @@ func (e *Engine) PinTask(id string, pinned bool) error {
 	return nil
 }
 
-// SetLabels adds and removes labels on a card. The agent sees the change in
-// $DROVER_TASK_LABELS the next time it starts.
-func (e *Engine) SetLabels(id string, add, remove []string) error {
+// SetLabels adds and removes labels on a card and returns its labels. The
+// agent sees the change in $DROVER_TASK_LABELS the next time it starts.
+func (e *Engine) SetLabels(id string, add, remove []string) ([]string, error) {
 	t, _, unlock := e.lockGroup(id)
 	defer unlock()
 	if t == nil {
-		return errors.New("task not found")
+		return nil, errors.New("task not found")
 	}
+	var labels []string
 	e.with(func() {
 		if t.SetLabels(add, remove) {
 			t.AddLog(labelsLog(t.Labels))
 		}
+		labels = slices.Clone(t.Labels)
 	})
-	return nil
+	return labels, nil
 }
 
 func labelsLog(labels []string) string {
