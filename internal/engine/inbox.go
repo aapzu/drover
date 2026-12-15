@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -160,6 +159,7 @@ func (e *Engine) inboxImport(ref, model string, labels []string, first, col conf
 	if err != nil {
 		return inbox.Result{}, err
 	}
+	issue.Labels = append(issue.Labels, labels...)
 	added := e.ImportIssues([]Issue{issue})
 	if len(added) == 0 {
 		return inbox.Result{}, fmt.Errorf("%s is already on the board", issue.Key)
@@ -171,15 +171,7 @@ func (e *Engine) inboxImport(ref, model string, labels []string, first, col conf
 			logModel(task)
 		})
 	}
-	if len(labels) > 0 {
-		e.with(func() {
-			if task.SetLabels(labels, nil) {
-				task.AddLog(labelsLog(task.Labels))
-			}
-		})
-	}
-	res := inbox.Result{Number: task.Number, Title: task.Title, Column: first.Name}
-	e.with(func() { res.Labels = slices.Clone(task.Labels) })
+	res := inbox.Result{Number: task.Number, Title: task.Title, Column: first.Name, Labels: task.Labels}
 	if col.ID == first.ID {
 		return res, nil
 	}

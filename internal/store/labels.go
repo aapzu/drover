@@ -21,12 +21,7 @@ func NormalizeLabels(labels []string) []string {
 
 // HasLabel reports whether labels holds label, ignoring case.
 func HasLabel(labels []string, label string) bool {
-	for _, l := range labels {
-		if strings.EqualFold(l, label) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(labels, func(l string) bool { return strings.EqualFold(l, label) })
 }
 
 // SetLabels adds and removes labels on t and reports whether they changed.

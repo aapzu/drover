@@ -184,7 +184,7 @@ type Model struct {
 	renameInput textinput.Model
 	modelInput  textinput.Model
 	newLabels   textinput.Model
-	newField    int
+	labelsFocus bool
 	labelInput  textinput.Model
 	labelSel    int
 	filter      string
@@ -823,7 +823,7 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.sendInput.Width = max(20, m.width-14)
 		m.renameInput.Width = max(20, m.width-14)
 		m.modelInput.Width = max(12, (m.width-34)/2)
-		m.newLabels.Width = max(12, (m.width-34)/2)
+		m.newLabels.Width = m.modelInput.Width
 		m.labelInput.Width = 40
 		m.filterInput.Width = max(20, m.width-14)
 		m.configFilterInput.Width = max(20, m.width-14)

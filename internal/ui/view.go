@@ -179,11 +179,9 @@ func (m Model) renderFooter() string {
 		return " " + bold.Render("Rename ›") + " " + m.renameInput.View()
 	}
 	if m.mode == modeNewModel {
-		model, labels := muted.Render("model"), muted.Render("labels")
-		if m.newField == 0 {
-			model = bold.Render("model")
-		} else {
-			labels = bold.Render("labels")
+		model, labels := bold.Render("model"), muted.Render("labels")
+		if m.labelsFocus {
+			model, labels = muted.Render("model"), bold.Render("labels")
 		}
 		return " " + bold.Render("New card ›") + " " + model + " " + m.modelInput.View() + "  " + labels + " " + m.newLabels.View()
 	}

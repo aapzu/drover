@@ -108,7 +108,7 @@ func TestCLIAddLinearAddsTheLabelsToTheIssues(t *testing.T) {
 	if res.Error != "" || !slices.Equal(res.Labels, []string{"ci", "urgent"}) {
 		t.Fatalf("add --linear -l = %+v", res)
 	}
-	if c := cardNumbered(e, 1); !slices.Equal(c.Labels, []string{"ci", "urgent"}) || !hasLog(c, "Labels: ci, urgent") {
-		t.Errorf("card %q %v", c.Labels, c.Log)
+	if c := cardNumbered(e, 1); !slices.Equal(c.Labels, []string{"ci", "urgent"}) {
+		t.Errorf("card labels %q", c.Labels)
 	}
 }

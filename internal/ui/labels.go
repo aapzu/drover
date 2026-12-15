@@ -62,17 +62,18 @@ func newLabelInput() textinput.Model {
 
 // labelRows are the labels the picker lists for its filter, followed by the
 // filter itself when no label has that name.
-func (m Model) labelRows() (rows []string, create bool) {
+func (m Model) labelRows() []string {
 	query := strings.TrimSpace(m.labelInput.Value())
+	var rows []string
 	for _, l := range m.boardLabels() {
 		if containsAllWords(l, query) {
 			rows = append(rows, l)
 		}
 	}
 	if query != "" && !store.HasLabel(rows, query) {
-		return append(rows, query), true
+		rows = append(rows, query)
 	}
-	return rows, false
+	return rows
 }
 
 func (m *Model) openLabels(t *store.Task) tea.Cmd {
@@ -84,19 +85,19 @@ func (m *Model) openLabels(t *store.Task) tea.Cmd {
 }
 
 func (m Model) updateLabels(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	rows, _ := m.labelRows()
 	switch msg.String() {
 	case "esc":
 		m.mode = modeBoard
 		m.labelInput.Blur()
 		return m, nil
 	case "up", "ctrl+p":
-		m.labelSel = clamp(m.labelSel-1, 0, len(rows)-1)
+		m.labelSel = clamp(m.labelSel-1, 0, len(m.labelRows())-1)
 		return m, nil
 	case "down", "ctrl+n":
-		m.labelSel = clamp(m.labelSel+1, 0, len(rows)-1)
+		m.labelSel = clamp(m.labelSel+1, 0, len(m.labelRows())-1)
 		return m, nil
 	case "enter":
+		rows := m.labelRows()
 		t := m.task(m.modalTask)
 		if t == nil || m.labelSel >= len(rows) {
 			return m, nil
@@ -113,25 +114,26 @@ func (m Model) updateLabels(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	var cmd tea.Cmd
 	m.labelInput, cmd = m.labelInput.Update(msg)
-	if rows, _ := m.labelRows(); m.labelSel >= len(rows) {
-		m.labelSel = max(0, len(rows)-1)
-	}
+	m.labelSel = clamp(m.labelSel, 0, len(m.labelRows())-1)
 	return m, cmd
 }
 
 func labelCard(eng *engine.Engine, busy map[string]op, id string, number int, label string, on bool, b *batch) tea.Cmd {
 	return runOp(eng, busy, id, op{label: "labelling", number: number, batch: b}, func() actionDoneMsg {
-		add, remove := []string{label}, []string(nil)
-		done := fmt.Sprintf("Added %s to #%d", label, number)
-		if !on {
-			add, remove = nil, add
-			done = fmt.Sprintf("Removed %s from #%d", label, number)
+		var err error
+		if on {
+			_, err = eng.SetLabels(id, []string{label}, nil)
+		} else {
+			_, err = eng.SetLabels(id, nil, []string{label})
 		}
-		_, err := eng.SetLabels(id, add, remove)
-		if err != nil {
-			done = ""
+		msg := actionDoneMsg{err: err}
+		switch {
+		case err == nil && on:
+			msg.done = fmt.Sprintf("Added %s to #%d", label, number)
+		case err == nil:
+			msg.done = fmt.Sprintf("Removed %s from #%d", label, number)
 		}
-		return actionDoneMsg{err: err, done: done}
+		return msg
 	})
 }
 
@@ -146,7 +148,8 @@ func (m Model) renderLabelPicker() string {
 		title = "Labels of " + countCards(len(cards))
 	}
 	lines := []string{bold.Render(title), "", "› " + m.labelInput.View(), ""}
-	rows, create := m.labelRows()
+	rows := m.labelRows()
+	create := len(rows) > 0 && !store.HasLabel(m.boardLabels(), rows[len(rows)-1])
 	if len(rows) == 0 {
 		lines = append(lines, dim.Render("No labels yet: type a name and press enter"))
 	}

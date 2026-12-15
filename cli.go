@@ -381,7 +381,7 @@ type labelFlag []string
 func (l *labelFlag) String() string { return strings.Join(*l, ",") }
 
 func (l *labelFlag) Set(s string) error {
-	if strings.TrimSpace(s) == "" {
+	if len(store.NormalizeLabels([]string{s})) == 0 {
 		return errors.New("-l needs a label")
 	}
 	*l = append(*l, s)
@@ -408,17 +408,21 @@ func cmdLabel(root string, args []string) error {
 	}
 	req := inbox.Request{Op: inbox.OpLabel, Number: n}
 	for _, a := range args[1:] {
-		switch {
-		case strings.HasPrefix(a, "--"):
+		if strings.HasPrefix(a, "--") {
 			return fmt.Errorf("unknown flag %s; %s", a, usage)
-		case strings.HasPrefix(a, "-"):
-			req.Unlabels = append(req.Unlabels, a[1:])
-		default:
-			req.Labels = append(req.Labels, strings.TrimPrefix(a, "+"))
 		}
-	}
-	if slices.ContainsFunc(append(slices.Clone(req.Labels), req.Unlabels...), func(l string) bool { return strings.TrimSpace(l) == "" }) {
-		return errors.New(usage)
+		name, remove := strings.CutPrefix(a, "-")
+		if !remove {
+			name = strings.TrimPrefix(a, "+")
+		}
+		if len(store.NormalizeLabels([]string{name})) == 0 {
+			return errors.New(usage)
+		}
+		if remove {
+			req.Unlabels = append(req.Unlabels, name)
+		} else {
+			req.Labels = append(req.Labels, name)
+		}
 	}
 	if len(req.Labels) == 0 && len(req.Unlabels) == 0 {
 		return printLabels(root, n)

@@ -65,11 +65,11 @@ func TestLabelPickerOffersANewLabelAfterTheMatches(t *testing.T) {
 	m, _ = update(m, snapMsg(m.eng.Snapshot()))
 	m, _ = update(m, key(labelKey))
 	m, _ = update(m, key("f"))
-	if rows, create := m.labelRows(); !slices.Equal(rows, []string{"frontend", "f"}) || !create || m.labelSel != 0 {
-		t.Errorf("rows %q create %v selected %d, want frontend selected and f last", rows, create, m.labelSel)
+	if rows := m.labelRows(); !slices.Equal(rows, []string{"frontend", "f"}) || m.labelSel != 0 {
+		t.Errorf("rows %q selected %d, want frontend selected and f last", rows, m.labelSel)
 	}
 	m, _ = update(m, key("rontend"))
-	if rows, create := m.labelRows(); !slices.Equal(rows, []string{"frontend"}) || create {
+	if rows := m.labelRows(); !slices.Equal(rows, []string{"frontend"}) {
 		t.Errorf("an exact name offered a new label: %q", rows)
 	}
 }
@@ -146,16 +146,16 @@ func TestNewCardOptionsStartACardWithAModelAndLabels(t *testing.T) {
 	m, _ = update(m, key(newModelKey))
 	m, _ = update(m, key("haiku"))
 	m, _ = update(m, tea.KeyMsg{Type: tea.KeyTab})
-	if m.newField != 1 {
-		t.Fatalf("tab on a typed model stayed on field %d", m.newField)
+	if !m.labelsFocus {
+		t.Fatal("tab on a typed model stayed on the model")
 	}
 	m, _ = update(m, key("bug,fr"))
 	if got := m.newLabels.CurrentSuggestion(); got != "bug,frontend" {
 		t.Errorf("suggestion %q, want bug,frontend", got)
 	}
 	m, _ = update(m, tea.KeyMsg{Type: tea.KeyTab})
-	if m.newField != 1 || m.newLabels.Value() != "bug,frontend" {
-		t.Errorf("tab didn't complete the label: field %d value %q", m.newField, m.newLabels.Value())
+	if !m.labelsFocus || m.newLabels.Value() != "bug,frontend" {
+		t.Errorf("tab didn't complete the label: value %q", m.newLabels.Value())
 	}
 	m, cmd := update(m, tea.KeyMsg{Type: tea.KeyEnter})
 	if m.mode != modeBoard || cmd == nil || m.flash != "Starting a new session on haiku labelled bug, frontend…" {

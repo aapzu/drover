@@ -39,7 +39,7 @@ func (m *Model) openNewModel() tea.Cmd {
 	m.mode = modeNewModel
 	m.modelInput.SetValue("")
 	m.newLabels.SetValue("")
-	m.newField = 0
+	m.labelsFocus = false
 	m.newLabels.Blur()
 	m.suggestLabels()
 	return tea.Batch(m.modelInput.Focus(), textinput.Blink)
@@ -47,7 +47,7 @@ func (m *Model) openNewModel() tea.Cmd {
 
 // newInput is the field of the new card prompt that has the focus.
 func (m *Model) newInput() *textinput.Model {
-	if m.newField == 1 {
+	if m.labelsFocus {
 		return &m.newLabels
 	}
 	return &m.modelInput
@@ -64,7 +64,7 @@ func (m Model) updateNewModel(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			break
 		}
 		in.Blur()
-		m.newField = 1 - m.newField
+		m.labelsFocus = !m.labelsFocus
 		return m, m.newInput().Focus()
 	case "enter":
 		opts := engine.NewOptions{
@@ -81,7 +81,9 @@ func (m Model) updateNewModel(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	in := m.newInput()
 	var cmd tea.Cmd
 	*in, cmd = in.Update(msg)
-	m.suggestLabels()
+	if m.labelsFocus {
+		m.suggestLabels()
+	}
 	return m, cmd
 }
 
