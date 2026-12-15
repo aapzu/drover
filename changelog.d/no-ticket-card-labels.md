@@ -1,1 +1,0 @@
-Label cards: `#` adds and removes labels, `K` starts a card with a model and labels, `drover label` changes them from a shell, imports copy Linear and GitHub labels, and agents get theirs in `$DROVER_TASK_LABELS`.
