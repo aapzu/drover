@@ -39,6 +39,20 @@ func (m *Model) clearMarks() { m.marked = nil }
 
 func (m *Model) toggleMark(id string) { m.setMarked(id, !m.marked[id]) }
 
+// toggleMarks marks cards, or unmarks them when all are marked already.
+func (m *Model) toggleMarks(cards []*store.Task) {
+	all := !slices.ContainsFunc(cards, func(t *store.Task) bool { return !m.marked[t.ID] })
+	m.editMarks(func(set map[string]bool) {
+		for _, t := range cards {
+			if all {
+				delete(set, t.ID)
+			} else {
+				set[t.ID] = true
+			}
+		}
+	})
+}
+
 // markRange marks the block of cards shown between prev in column fromCol and
 // id in column toCol: every column of their lane from one to the other, in the
 // rows on screen from prev's to id's. l is the layout the click was made on,
@@ -420,11 +434,6 @@ func (m Model) byAgent(cards []*store.Task) []*store.Task {
 	})
 }
 
-// liveAgents are the cards that have a running agent, one per agent.
-func (m Model) liveAgents(cards []*store.Task) []*store.Task {
-	return m.byAgent(slices.DeleteFunc(slices.Clone(cards), func(t *store.Task) bool { return !m.hasLiveSession(t.ID) }))
-}
-
 // runningAgents are the cards whose agent runs or waits for a slot, one per
 // agent: the ones suspending does something to.
 func (m Model) runningAgents(cards []*store.Task) []*store.Task {
@@ -438,10 +447,21 @@ func (m Model) runningAgents(cards []*store.Task) []*store.Task {
 	}))
 }
 
-// sendTargets are the cards with a running agent that a message goes to: the
-// marked cards, else t. Cards sharing an agent count once.
+// sendTargets are the cards with a running or suspended agent that a message
+// goes to: the marked cards, else t. Cards sharing an agent count once.
 func (m Model) sendTargets(t *store.Task) []*store.Task {
-	return m.liveAgents(m.actOn(t))
+	return m.byAgent(slices.DeleteFunc(slices.Clone(m.actOn(t)), func(c *store.Task) bool {
+		return !m.hasLiveSession(c.ID) && !m.resumable(c)
+	}))
+}
+
+// resumable is whether t's agent is suspended outside Done, where only r
+// resumes it.
+func (m Model) resumable(t *store.Task) bool {
+	owner := store.Owner(m.snap.Tasks, t)
+	s := owner.Sessions[store.MainSession]
+	col, _, _ := m.snap.Board.Column(store.Driver(m.snap.Tasks, owner).ColumnID)
+	return s != nil && s.Status == store.StatusSuspended && !col.IsDone()
 }
 
 // sendsElsewhere is whether a message from t's card goes to anything but t's

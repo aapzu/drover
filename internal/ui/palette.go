@@ -17,11 +17,19 @@ const paletteKey = "ctrl+k"
 
 const mergeKey = "Y"
 
-// paletteCommand is a board key the command palette can press for you.
+// paletteCommand is a board key the command palette can press for you, or,
+// without a key, an action in paletteActions under its name.
 type paletteCommand struct{ name, key string }
+
+const changelogCommand = "Changelog: what's new in each release"
+
+var paletteActions = map[string]func(Model) (tea.Model, tea.Cmd){
+	changelogCommand: Model.openChangelog,
+}
 
 var paletteCommands = []paletteCommand{
 	{"New card with an agent", "n"},
+	{"New card with an agent on a model you pick", newModelKey},
 	{"New review card with an agent", newReviewKey},
 	{"Attach to the agent's terminal, starting it if needed", "enter"},
 	{"Type into the agent from the preview", "tab"},
@@ -30,7 +38,7 @@ var paletteCommands = []paletteCommand{
 	{"Suspend the agent", "S"},
 	{"Open a shell in the card's worktree", "c"},
 	{"Update the worktree from its base branch", "u"},
-	{"Merge the card's PR, or turn auto merge on or off", mergeKey},
+	{"Merge the card's PR, turn auto merge on or off, or approve a PR you review", mergeKey},
 	{"Edit title and prompt", "e"},
 	{"Rename card, suggesting a title", "E"},
 	{"Delete task", "x"},
@@ -71,10 +79,18 @@ var paletteCommands = []paletteCommand{
 	{"Toggle mouse", "M"},
 	{"Check for updates", "V"},
 	{"Install the latest drover release", "U"},
+	{changelogCommand, ""},
 	{"Write the default board to the project config", "W"},
 	{"Help", "?"},
 	{"Suspend every agent and quit", "Q"},
 	{"Quit", "q"},
+}
+
+func (m Model) runPaletteCommand(c paletteCommand) (tea.Model, tea.Cmd) {
+	if c.key == "" {
+		return paletteActions[c.name](m)
+	}
+	return m.updateBoard(keyPress(c.key))
 }
 
 func keyPress(key string) tea.KeyMsg {
@@ -155,7 +171,7 @@ func (m Model) updatePalette(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m.openCard(cards[m.paletteSel])
 		}
 		m.mode = modeBoard
-		return m.updateBoard(keyPress(matches[m.paletteSel-len(cards)].key))
+		return m.runPaletteCommand(matches[m.paletteSel-len(cards)])
 	}
 	before := m.paletteInput.Value()
 	var cmd tea.Cmd

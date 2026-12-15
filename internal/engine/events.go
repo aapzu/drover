@@ -24,8 +24,14 @@ const hookLoopStops = 3
 // done, then waits for the work it started. Automations only run while the
 // TUI is open; agents keep working in tmux when it is closed.
 func (e *Engine) Run(ctx context.Context) {
-	if release, ok := inbox.Hold(e.Root); ok {
-		defer release()
+	held := e.InboxHeld
+	if !held {
+		if release, ok := inbox.Hold(e.Root); ok {
+			defer release()
+			held = true
+		}
+	}
+	if held {
 		inbox.Recover(e.Root)
 		go e.serveInbox(ctx)
 	} else {
@@ -38,6 +44,7 @@ func (e *Engine) Run(ctx context.Context) {
 		case <-ctx.Done():
 			e.stop()
 			e.work.Wait()
+			e.with(func() {})
 			return
 		case <-ticker.C:
 			e.Tick()
@@ -63,7 +70,7 @@ func (e *Engine) Tick() {
 	reasons := exitReasons(dead)
 	var followUps []func()
 
-	e.with(func() {
+	e.track(func() {
 		running := map[string]bool{}
 		for _, t := range e.state.Tasks {
 			if t.PRMovePending && !agentRunning(t) {
@@ -81,6 +88,7 @@ func (e *Engine) Tick() {
 				if !live[s.Tmux] && time.Since(s.UpdatedAt) > 3*time.Second && !tmux.Has(s.Tmux) {
 					s.Status = store.StatusExited
 					s.Activity = store.ActivityIdle
+					e.touch()
 					reason := reasons[s.Tmux]
 					t.AddLog("Agent exited" + reason)
 					e.alert(t, alertExited, "agent exited"+reason)
@@ -102,6 +110,7 @@ func (e *Engine) Tick() {
 		if time.Since(e.lastPoll) > 1500*time.Millisecond {
 			e.lastPoll = time.Now()
 			followUps = append(followUps, e.pollExternal()...)
+			followUps = append(followUps, e.reconcileActivity(time.Now())...)
 		}
 		followUps = append(followUps, e.pollPRs()...)
 		if fn := e.archiveStale(time.Now()); fn != nil {
@@ -118,10 +127,17 @@ func (e *Engine) Tick() {
 // work to run outside the state lock. Called with mu held.
 func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []func() {
 	events, offset, err := claude.ReadEvents(filepath.Join(e.sessionDir(t, key), "events.jsonl"), s.EventsOffset)
-	if err != nil || len(events) == 0 {
+	if err != nil {
 		return nil
 	}
+	e.touch()
 	s.EventsOffset = offset
+	// A tool you interrupt fails with is_interrupt; checkInterrupted finds the
+	// interrupt only while UpdatedAt predates it.
+	events = slices.DeleteFunc(events, func(ev claude.Event) bool { return ev.IsInterrupt })
+	if len(events) == 0 {
+		return nil
+	}
 	s.UpdatedAt = time.Now()
 	taskID, visit := t.ID, t.Visit
 	var out []func()
@@ -151,6 +167,7 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 			// /clear starts a new conversation without a Stop event.
 			if s.Activity == store.ActivityStarting || ev.Source == "clear" {
 				s.Activity = store.ActivityIdle
+				s.ClearAsksYou()
 				s.TurnInVisit = false
 				s.TurnEndRow = ""
 				out = append(out, func() { e.flushPending(e.taskByID(taskID), key) })
@@ -160,6 +177,7 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 			s.RunSchedules(ev.Prompt, time.Now())
 			s.Forked = false
 			s.Activity = store.ActivityThinking
+			s.ClearAsksYou()
 			firstTurn := !s.Started
 			s.Started = true
 			s.TurnInVisit = true
@@ -210,13 +228,17 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 			} else {
 				e.alert(t, alertNeedsYou, "needs you: permission requested")
 			}
+		case "PostToolUseFailure":
+			s.Activity = store.ActivityThinking
 		case "Notification":
-			if ev.NotificationType == "permission_prompt" {
+			// One after Stop, such as the auto-mode setup proposal, blocks nothing.
+			if ev.NotificationType == "permission_prompt" && s.Activity == store.ActivityThinking {
 				s.Activity = store.ActivityPermission
 			}
 		case "StopFailure":
 			s.HookStops = 0
 			s.Activity = store.ActivityIdle
+			s.ClearAsksYou()
 			s.Started = true
 			s.TurnInVisit = false
 			s.TurnEndRow = ""
@@ -231,45 +253,7 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 				out = append(out, func() { e.turnEnded(taskID, key) })
 			}
 		case "Stop":
-			s.Activity = store.ActivityIdle
-			s.Started = true
-			if ids, ok := ev.RunningBackgrounds(); ok {
-				s.Background = ids
-			}
-			reply := ev.Reply()
-			s.LastReply = reply
-			s.Summary = ""
-			if ev.StopHookActive {
-				s.HookStops++
-			} else {
-				s.HookStops = 0
-			}
-			looping := s.HookStops == hookLoopStops
-			if s.HookStops > 1 && !looping {
-				break
-			}
-			if looping {
-				t.AddLog("Agent can't stop: a Stop hook (e.g. /goal) keeps sending it back; /goal clear releases it")
-				e.alert(t, alertNeedsYou, "can't stop: a Stop hook keeps sending it back")
-				s.TurnInVisit = true
-			}
-			out = append(out, func() { e.lookupBranchPR(taskID) })
-			out = append(out, func() { e.scanUsage(taskID, key) })
-			out = append(out, func() { e.summarize(taskID, key, reply) })
-			next := func() {
-				if owner := e.taskByID(taskID); !e.shipTask(owner) {
-					e.flushPending(owner, key)
-				}
-			}
-			if s.TurnInVisit {
-				s.TurnInVisit = false
-				next = func() { e.runTurnEnd(taskID, key, visit, reply) }
-			}
-			if s.RespawnPending || s.StopPending {
-				then := next
-				next = func() { e.turnEnded(taskID, key); then() }
-			}
-			out = append(out, func() { next(); e.alertTurnDone(taskID, key, reply) })
+			out = append(out, e.stopTurn(t, key, s, ev)...)
 		}
 		// Claude moves the transcript when the agent enters a worktree, so follow
 		// the path of the latest event.
@@ -280,15 +264,67 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 	return out
 }
 
+// stopTurn applies a Stop event: the agent finished its turn with ev's reply.
+// It returns work to run outside the state lock. Called with mu held.
+func (e *Engine) stopTurn(t *store.Task, key string, s *store.Session, ev claude.Event) []func() {
+	taskID, visit := t.ID, t.Visit
+	s.Activity = store.ActivityIdle
+	s.Started = true
+	if ids, ok := ev.RunningBackgrounds(); ok {
+		s.Background = ids
+	}
+	reply := ev.Reply()
+	s.LastReply = reply
+	s.Summary = ""
+	s.ClearAsksYou()
+	if ev.StopHookActive {
+		s.HookStops++
+	} else {
+		s.HookStops = 0
+	}
+	looping := s.HookStops == hookLoopStops
+	if s.HookStops > 1 && !looping {
+		return nil
+	}
+	if looping {
+		t.AddLog("Agent can't stop: a Stop hook (e.g. /goal) keeps sending it back; /goal clear releases it")
+		e.alert(t, alertNeedsYou, "can't stop: a Stop hook keeps sending it back")
+		s.TurnInVisit = true
+	}
+	out := []func(){
+		func() { e.lookupBranchPR(taskID) },
+		func() { e.scanUsage(taskID, key) },
+	}
+	turn := s.ReplyTurn
+	out = append(out, func() { e.summarize(taskID, key, reply, turn) })
+	next := func() {
+		if owner := e.taskByID(taskID); !e.shipTask(owner) {
+			e.flushPending(owner, key)
+		}
+	}
+	if s.TurnInVisit {
+		s.TurnInVisit = false
+		next = func() { e.runTurnEnd(taskID, key, visit, reply) }
+	}
+	if s.RespawnPending || s.StopPending {
+		then := next
+		next = func() { e.turnEnded(taskID, key); then() }
+	}
+	return append(out, func() { next(); e.alertTurnDone(taskID, key, reply) })
+}
+
 // expireSchedules drops the schedules of agents that stopped running, which
 // lose them, and ends those that missed their run. Called with mu held.
 func (e *Engine) expireSchedules(now time.Time) {
 	for _, t := range e.state.Tasks {
 		for _, s := range t.Sessions {
 			if s.Status == store.StatusRunning {
-				s.ExpireSchedules(now)
-			} else {
+				if s.ExpireSchedules(now) {
+					e.touch()
+				}
+			} else if s.Polling() {
 				s.ClearSchedules()
+				e.touch()
 			}
 		}
 	}
@@ -321,12 +357,17 @@ func (e *Engine) backgroundScans() []func() {
 				if err != nil {
 					return
 				}
-				e.with(func() {
-					if task := e.find(taskID); task != nil && task.Sessions[key] == s {
-						s.Background = slices.DeleteFunc(s.Background, func(id string) bool { return slices.Contains(done, id) })
-						s.BackgroundScanPath, s.BackgroundScan = path, next
+				e.mu.Lock()
+				defer e.mu.Unlock()
+				if task := e.find(taskID); task != nil && task.Sessions[key] == s {
+					kept := slices.DeleteFunc(s.Background, func(id string) bool { return slices.Contains(done, id) })
+					// Only a finished task is worth a save; the offset can wait for one.
+					if len(kept) != len(s.Background) {
+						e.touch()
 					}
-				})
+					s.Background = kept
+					s.BackgroundScanPath, s.BackgroundScan = path, next
+				}
 			})
 		}
 	}
@@ -377,9 +418,7 @@ func (e *Engine) scheduleScans() []func() {
 				// The offset follows a busy agent's transcript, so only a change
 				// to the schedules is worth a save.
 				if changed {
-					if err := e.state.Save(e.Root); err != nil {
-						e.notify("save failed: %v", err)
-					}
+					e.touch()
 				}
 			})
 		}
@@ -393,8 +432,7 @@ func (e *Engine) checkInterrupted() []func() {
 	var out []func()
 	for _, t := range e.state.Tasks {
 		for key, s := range t.Sessions {
-			working := s.Activity == store.ActivityThinking || s.Activity == store.ActivityPermission
-			if s.Status != store.StatusRunning || !working {
+			if s.Status != store.StatusRunning || !s.MidTurn() {
 				continue
 			}
 			path := e.transcriptOf(t, s)
@@ -433,6 +471,88 @@ func (e *Engine) checkInterrupted() []func() {
 		}
 	}
 	return out
+}
+
+// reconcileGrace is how long an agent's hooks stay quiet, and Claude Code's own
+// status unchanged, before reconcileActivity trusts that status over the
+// hooks. It outlasts the hooks' 10s timeout.
+var reconcileGrace = 15 * time.Second
+
+// reconcileActivity corrects the activity of agents whose hook events went
+// missing, for example because the binary their hooks run was moved, from the
+// status Claude Code keeps in its registry of running sessions. Without it a
+// card keeps whatever its last event said, such as "waiting for you" while the
+// agent works. Called with mu held; reading the reply of a missed turn end is
+// returned as a follow-up.
+func (e *Engine) reconcileActivity(now time.Time) []func() {
+	var live map[string]claude.Live
+	var out []func()
+	for _, t := range e.state.Tasks {
+		for key, s := range t.Sessions {
+			if s.Status != store.StatusRunning || s.Activity == store.ActivityStarting || now.Sub(s.UpdatedAt) < reconcileGrace {
+				continue
+			}
+			if _, launching := e.launching.Load(s.Tmux); launching {
+				continue
+			}
+			if live == nil {
+				live = claude.Running()
+			}
+			l, ok := live[s.AgentSessionID]
+			if !ok || now.Sub(time.UnixMilli(l.StatusUpdatedAt)) < reconcileGrace {
+				continue
+			}
+			switch {
+			case l.Status == "busy" && s.Activity == store.ActivityIdle && !s.HasBackground():
+				s.TurnInVisit = true
+				e.reconciled(t, s, store.ActivityThinking, "working")
+			case l.Status == "waiting" && s.Activity != store.ActivityPermission:
+				e.reconciled(t, s, store.ActivityPermission, "waiting for you")
+			case l.Status == "idle" && s.Activity != store.ActivityIdle:
+				out = append(out, e.reconcileStop(t, key, s))
+			}
+		}
+	}
+	return out
+}
+
+// reconciled sets the activity Claude Code reports for s and logs that no hook
+// event said so. Called with mu held.
+func (e *Engine) reconciled(t *store.Task, s *store.Session, activity store.Activity, what string) {
+	s.Activity = activity
+	s.ClearAsksYou()
+	s.UpdatedAt = time.Now()
+	e.touch()
+	t.AddLog(fmt.Sprintf("Claude Code reports the agent %s, but no hook event said so; its hooks may be failing", what))
+}
+
+// reconcileStop returns the follow-up that ends the turn of an agent Claude
+// Code reports idle while drover still has it working, as its Stop event
+// would have, with the last reply in its transcript. Called with mu held.
+func (e *Engine) reconcileStop(t *store.Task, key string, s *store.Session) func() {
+	taskID, path, name, offset, activity := t.ID, e.transcriptOf(t, s), s.Tmux, s.EventsOffset, s.Activity
+	return func() {
+		reply := claude.LastAssistantText(path)
+		var next []func()
+		e.with(func() {
+			task := e.find(taskID)
+			if task == nil || task.Sessions[key] != s || s.Status != store.StatusRunning || s.EventsOffset != offset || s.Activity != activity {
+				return
+			}
+			if typing, ok := e.typing.Load(name); ok {
+				if !typing.(*sync.Mutex).TryLock() {
+					return
+				}
+				typing.(*sync.Mutex).Unlock()
+			}
+			task.AddLog("Claude Code reports the agent idle, but no hook event ended its turn; its hooks may be failing")
+			next = e.stopTurn(task, key, s, claude.Event{Name: "Stop", LastAssistantMessage: reply})
+			s.UpdatedAt = time.Now()
+		})
+		for _, fn := range next {
+			e.work.Go(fn)
+		}
+	}
 }
 
 // followBackground hands a session that moved to a background Claude Code
@@ -797,6 +917,7 @@ func (e *Engine) stopPending(taskID, key string) bool {
 	}
 	if s != nil {
 		s.StopPending = false
+		e.touch()
 	}
 	e.mu.Unlock()
 	if !due {
@@ -832,13 +953,14 @@ func (e *Engine) respawnLocked(taskID, key string) {
 		worktree = e.dirOf(t)
 	}
 	due := s != nil && s.RespawnPending && s.Status == store.StatusRunning &&
-		key == store.MainSession && !col.KeepAgent && settingsDiffer(s, col, mode, worktree)
+		key == store.MainSession && !col.KeepAgent && settingsDiffer(s, t, col, mode, worktree)
 	if due && waitsForBackground(s, mode) {
 		e.mu.Unlock()
 		return
 	}
 	if s != nil {
 		s.RespawnPending = false
+		e.touch()
 	}
 	e.mu.Unlock()
 	if !due {
@@ -872,6 +994,7 @@ func (e *Engine) dequeue() []func() {
 			s.Status = store.StatusRunning
 			s.Activity = store.ActivityStarting
 			s.UpdatedAt = time.Now()
+			e.touch()
 			e.launching.Store(s.Tmux, true)
 			taskID, key, name := t.ID, key, s.Tmux
 			out = append(out, func() {
@@ -917,11 +1040,12 @@ func (e *Engine) launchQueued(t *store.Task, key string) {
 		SessionID:      s.AgentSessionID,
 		Resume:         s.Started,
 		PermissionMode: resumeMode(want, s.PermissionMode, !s.Started),
-		Model:          col.ModelOverride,
+		Model:          agentModel(t, col),
 		Effort:         col.EffortOverride,
 	}
 	s.Model, s.Effort = launch.Model, launch.Effort
 	s.SetMode(want)
+	e.touch()
 	e.mu.Unlock()
 	worktree, err := e.ensureWorktree(t, col, t.ID)
 	if err != nil {

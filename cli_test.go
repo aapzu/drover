@@ -99,6 +99,7 @@ func TestAgentState(t *testing.T) {
 		"suspended":              {session(store.StatusSuspended, store.ActivityIdle), config.Column{}, "suspended"},
 		"queued":                 {session(store.StatusQueued, store.ActivityStarting), config.Column{}, "queued"},
 		"external working":       {session(store.StatusExternal, store.ActivityThinking), config.Column{}, "working"},
+		"waiting for you":        {&store.Task{Sessions: map[string]*store.Session{store.MainSession: {Status: store.StatusRunning, Activity: store.ActivityIdle, AsksYou: true}}}, config.Column{}, "waiting for you"},
 		"external waiting":       {session(store.StatusExternal, store.ActivityPermission), config.Column{}, "needs you"},
 		"exited":                 {session(store.StatusExited, store.ActivityIdle), config.Column{}, "exited"},
 		"starting":               {session(store.StatusRunning, store.ActivityStarting), config.Column{}, "starting"},
@@ -125,7 +126,7 @@ func TestQuickTasksAreHiddenFromTheAssistant(t *testing.T) {
 
 func TestCardsReportTheOwnersBranchAndAgent(t *testing.T) {
 	board := &config.Board{Columns: []config.Column{{ID: "inbox", Name: "Inbox"}, {ID: "exec", Name: "Executing"}}}
-	owner := &store.Task{ID: "a", Number: 1, ColumnID: "exec", Branch: "b/one", WorktreePath: "/wt/1", Sessions: map[string]*store.Session{
+	owner := &store.Task{ID: "a", Number: 1, ColumnID: "exec", Model: "haiku", Branch: "b/one", WorktreePath: "/wt/1", Sessions: map[string]*store.Session{
 		store.MainSession: {Status: store.StatusRunning, Activity: store.ActivityThinking, AgentSessionID: "sess-1", Started: true},
 	}}
 	split := &store.Task{ID: "b", Number: 2, ColumnID: "exec", GroupID: "a", PR: &store.PR{URL: "https://x/pr/2"}}
@@ -147,11 +148,11 @@ func TestCardsReportTheOwnersBranchAndAgent(t *testing.T) {
 		}
 	}
 	data, _ := json.Marshal(cards[0])
-	if strings.Contains(string(data), "branch") || strings.Contains(string(data), "agent") || strings.Contains(string(data), "session") || !strings.Contains(string(data), `"issue":"DX-1"`) {
+	if strings.Contains(string(data), "branch") || strings.Contains(string(data), "agent") || strings.Contains(string(data), "session") || strings.Contains(string(data), "model") || !strings.Contains(string(data), `"issue":"DX-1"`) {
 		t.Errorf("a card with no worktree should omit the empty fields: %s", data)
 	}
 	data, _ = json.Marshal(cards[2])
-	for _, key := range []string{`"branch":"b/one"`, `"worktree":"/wt/1"`, `"agent":"working"`, `"session":"sess-1"`} {
+	for _, key := range []string{`"branch":"b/one"`, `"worktree":"/wt/1"`, `"agent":"working"`, `"session":"sess-1"`, `"model":"haiku"`} {
 		if !strings.Contains(string(data), key) {
 			t.Errorf("json lacks %s: %s", key, data)
 		}
@@ -381,7 +382,7 @@ func openBoard(t *testing.T, root string, reply func(inbox.Request) inbox.Result
 }
 
 func TestCommandsSendTheRequestAndConfirm(t *testing.T) {
-	title, prompt, reviewTitle := "Fix it", "now", "Review it"
+	title, prompt, reviewTitle, haiku, noModel := "Fix it", "now", "Review it", "haiku", ""
 	for name, tc := range map[string]struct {
 		cmd   func(root string, args []string) error
 		args  []string
@@ -393,13 +394,19 @@ func TestCommandsSendTheRequestAndConfirm(t *testing.T) {
 		"add":              {cmdAdd, []string{"Fix it", "-p", "now", "-c", "executing"}, "", inbox.Result{Number: 3, Title: "Fix it", Column: "Executing"}, inbox.Request{Op: inbox.OpAdd, Title: &title, Prompt: &prompt, Column: "executing"}, "Added #3 Fix it (Executing)\n"},
 		"add from stdin":   {cmdAdd, []string{"Fix it", "--prompt", "-"}, "now", inbox.Result{Number: 3, Title: "Fix it", Column: "Planning"}, inbox.Request{Op: inbox.OpAdd, Title: &title, Prompt: &prompt}, "Added #3 Fix it (Planning)\n"},
 		"add linear":       {cmdAdd, []string{"--linear", "DX-9", "-c", "planning"}, "", inbox.Result{Number: 3, Title: "From Linear", Column: "Planning"}, inbox.Request{Op: inbox.OpAdd, Linear: "DX-9", Column: "planning"}, "Added #3 From Linear (Planning)\n"},
+		"add with a model": {cmdAdd, []string{"Fix it", "-p", "now", "--model", "haiku"}, "", inbox.Result{Number: 3, Title: "Fix it", Column: "Planning"}, inbox.Request{Op: inbox.OpAdd, Title: &title, Prompt: &prompt, Model: &haiku}, "Added #3 Fix it (Planning)\n"},
 		"add to review":    {cmdAdd, []string{"Review it", "--review"}, "", inbox.Result{Number: 3, Title: "Review it", Column: "Reviewing"}, inbox.Request{Op: inbox.OpAdd, Title: &reviewTitle, Column: "reviewing"}, "Added #3 Review it (Reviewing)\n"},
 		"move":             {cmdMove, []string{"#1", "In review"}, "", inbox.Result{Number: 1, Column: "In review"}, inbox.Request{Op: inbox.OpMove, Number: 1, Column: "In review"}, "Moved #1 to In review\n"},
 		"edit title":       {cmdEdit, []string{"1", "--title", "Fix it"}, "", inbox.Result{Number: 1}, inbox.Request{Op: inbox.OpEdit, Number: 1, Title: &title}, "Updated #1\n"},
 		"edit from stdin":  {cmdEdit, []string{"1", "--prompt", "-"}, "now", inbox.Result{Number: 1}, inbox.Request{Op: inbox.OpEdit, Number: 1, Prompt: &prompt}, "Updated #1\n"},
+		"edit model":       {cmdEdit, []string{"1", "--model", " haiku "}, "", inbox.Result{Number: 1}, inbox.Request{Op: inbox.OpEdit, Number: 1, Model: &haiku}, "Updated #1\n"},
+		"edit model clear": {cmdEdit, []string{"1", "--model", ""}, "", inbox.Result{Number: 1}, inbox.Request{Op: inbox.OpEdit, Number: 1, Model: &noModel}, "Updated #1\n"},
 		"edit both":        {cmdEdit, []string{"1", "--prompt", "now", "--title", "Fix it"}, "", inbox.Result{Number: 1}, inbox.Request{Op: inbox.OpEdit, Number: 1, Title: &title, Prompt: &prompt}, "Updated #1\n"},
 		"remove":           {cmdRemove, []string{"2"}, "", inbox.Result{Number: 2}, inbox.Request{Op: inbox.OpRemove, Number: 2}, "Deleted #2\n"},
 		"remove and force": {cmdRemove, []string{"2", "--force"}, "", inbox.Result{Number: 2}, inbox.Request{Op: inbox.OpRemove, Number: 2, Force: true}, "Deleted #2\n"},
+		"suspend":          {cmdSuspend, []string{"#1"}, "", inbox.Result{Number: 1}, inbox.Request{Op: inbox.OpSuspend, Number: 1}, "Suspended #1\n"},
+		"resume":           {cmdResume, []string{"1"}, "", inbox.Result{Number: 1, Column: "Executing"}, inbox.Request{Op: inbox.OpResume, Number: 1}, "Resumed #1 (Executing)\n"},
+		"resume queued":    {cmdResume, []string{"1"}, "", inbox.Result{Number: 1, Column: "Executing", Queued: true}, inbox.Request{Op: inbox.OpResume, Number: 1}, "Queued #1 (Executing): every agent slot is taken, so it starts when one frees up\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := project(t)
@@ -439,12 +446,19 @@ func TestCommandsRejectBadInputBeforeSending(t *testing.T) {
 		"move an unknown card":       {cmdMove, []string{"9", "done"}, "", "no card #9"},
 		"edit without a number":      {cmdEdit, []string{"--title", "x"}, "", "usage: drover edit"},
 		"edit a bad number":          {cmdEdit, []string{"0", "--title", "x"}, "", `"0" is not a card number`},
+		"add with a blank model":     {cmdAdd, []string{"Fix it", "--model", " "}, "", "--model needs a model"},
 		"edit nothing":               {cmdEdit, []string{"1"}, "", "nothing to change"},
 		"edit to a blank title":      {cmdEdit, []string{"1", "--title", " "}, "", "a card needs a title"},
 		"edit with an empty stdin":   {cmdEdit, []string{"1", "--prompt", "-"}, "", "stdin is empty"},
 		"remove without a number":    {cmdRemove, nil, "", "usage: drover rm"},
 		"remove a bad number":        {cmdRemove, []string{"x"}, "", `"x" is not a card number`},
 		"remove an unknown card":     {cmdRemove, []string{"9"}, "", "no card #9"},
+		"suspend without a number":   {cmdSuspend, nil, "", "usage: drover suspend"},
+		"suspend two cards":          {cmdSuspend, []string{"1", "2"}, "", "usage: drover suspend"},
+		"suspend an unknown card":    {cmdSuspend, []string{"9"}, "", "no card #9"},
+		"resume without a number":    {cmdResume, nil, "", "usage: drover resume"},
+		"resume a bad number":        {cmdResume, []string{"x"}, "", `"x" is not a card number`},
+		"resume an unknown card":     {cmdResume, []string{"9"}, "", "no card #9"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := project(t)
@@ -572,6 +586,9 @@ func TestListPrintsTheCards(t *testing.T) {
 	if got := strings.Fields(lines[1]); !slices.Equal(got[len(got)-2:], []string{"sess-1", "DX-1"}) || strings.Contains(lines[0], "sess") {
 		t.Errorf("list should show the session between the title and the issue: %q", out)
 	}
+	if got := strings.Fields(lines[1]); got[2] != "idle" {
+		t.Errorf("list should show the agent state after the column: %q", lines[1])
+	}
 }
 
 func TestListJSON(t *testing.T) {
@@ -631,5 +648,29 @@ func TestAddReviewNeedsAReviewLane(t *testing.T) {
 	}
 	if _, ok, _ := inbox.Next(root); ok {
 		t.Error("a rejected command should not queue a request")
+	}
+}
+
+func TestListJSONIncludesArchivedCards(t *testing.T) {
+	root := project(t)
+	s, err := store.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Tasks = append(s.Tasks, &store.Task{ID: "old", Number: 3, Title: "Shipped", ColumnID: "done", Archived: true})
+	s.Freeze(func(group []*store.Task) bool { return group[0].Archived })
+	if err := s.Save(root); err != nil {
+		t.Fatal(err)
+	}
+	out := stdout(t, func() { err = cmdList(root, []string{"--json"}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cards []card
+	if err := json.Unmarshal([]byte(out), &cards); err != nil {
+		t.Fatalf("list --json = %q: %v", out, err)
+	}
+	if !slices.ContainsFunc(cards, func(c card) bool { return c.Number == 3 && c.Title == "Shipped" }) {
+		t.Errorf("list --json left out the card in archive.json: %+v", cards)
 	}
 }

@@ -110,6 +110,20 @@ func TestCLIAddIntoAColumnStartsTheCard(t *testing.T) {
 	}
 }
 
+func TestCLIAddWithAModelKeepsIt(t *testing.T) {
+	e, root := running(t)
+
+	res := ask(t, root, inbox.Request{Op: inbox.OpAdd, Title: ptr("Dark mode"), Column: "exec", Model: ptr("haiku")})
+	if res.Error != "" {
+		t.Fatalf("add = %+v", res)
+	}
+	waitNotBusy(t, e)
+	c := cardNumbered(e, 1)
+	if s := c.Sessions[store.MainSession]; c.Model != "haiku" || s == nil || s.Model != "haiku" {
+		t.Errorf("want the card and its agent on haiku: %+v", c)
+	}
+}
+
 func TestCLIAddIntoAColumnWithoutAnAgent(t *testing.T) {
 	root, _ := setupProject(t)
 	writeBoard(root, []byte(`{"columns": [
@@ -186,6 +200,9 @@ func TestCLIRequestErrorsComeBackAndChangeNothing(t *testing.T) {
 		"unknown op":     {inbox.Request{Op: "explode"}, "unknown request"},
 		"blank edit":     {inbox.Request{Op: inbox.OpEdit, Number: 1, Title: ptr(" ")}, "needs a title"},
 		"edit missing":   {inbox.Request{Op: inbox.OpEdit, Number: 9, Title: ptr("x")}, "no card #9"},
+		"suspend idle":   {inbox.Request{Op: inbox.OpSuspend, Number: 1}, "#1 has no running agent"},
+		"suspend gone":   {inbox.Request{Op: inbox.OpSuspend, Number: 9}, "no card #9"},
+		"resume gone":    {inbox.Request{Op: inbox.OpResume, Number: 9}, "no card #9"},
 	} {
 		if res := ask(t, root, tc.req); !strings.Contains(res.Error, tc.want) {
 			t.Errorf("%s: error = %q, want %q", name, res.Error, tc.want)
@@ -194,6 +211,43 @@ func TestCLIRequestErrorsComeBackAndChangeNothing(t *testing.T) {
 	if tasks := e.Snapshot().Tasks; len(tasks) != 1 || tasks[0].ColumnID != "planning" {
 		t.Errorf("failed requests changed the board: %+v", tasks)
 	}
+}
+
+func TestCLISuspendAndResume(t *testing.T) {
+	e, root := running(t)
+	ask(t, root, inbox.Request{Op: inbox.OpAdd, Title: ptr("Fix login"), Column: "executing"})
+	waitNotBusy(t, e)
+	status := func() store.SessionStatus { return cardNumbered(e, 1).Sessions[store.MainSession].Status }
+	if got := status(); got != store.StatusRunning {
+		t.Fatalf("status after add = %s, want running", got)
+	}
+
+	if res := ask(t, root, inbox.Request{Op: inbox.OpSuspend, Number: 1}); res.Error != "" {
+		t.Fatalf("suspend = %+v", res)
+	}
+	if got := status(); got != store.StatusSuspended {
+		t.Fatalf("status after suspend = %s, want suspended", got)
+	}
+
+	if res := ask(t, root, inbox.Request{Op: inbox.OpResume, Number: 1}); res.Error != "" || res.Column != "Executing" {
+		t.Fatalf("resume = %+v", res)
+	}
+	waitNotBusy(t, e)
+	if got := status(); got != store.StatusRunning {
+		t.Errorf("status after resume = %s, want running", got)
+	}
+	if c := cardNumbered(e, 1); c.ColumnID != "exec" {
+		t.Errorf("resume moved the card to %s", c.ColumnID)
+	}
+}
+
+func TestCLIResumeStartsTheAgentInDone(t *testing.T) {
+	e, root := running(t)
+	ask(t, root, inbox.Request{Op: inbox.OpAdd, Title: ptr("Shipped"), Column: "done"})
+	if res := ask(t, root, inbox.Request{Op: inbox.OpResume, Number: 1}); res.Error != "" || res.Column != "Done" {
+		t.Fatalf("resume in done = %+v", res)
+	}
+	waitFor(t, e, "the agent to start", mainRunning)
 }
 
 func TestCLIRequestsQueuedWhileClosedApplyOnOpen(t *testing.T) {
@@ -227,6 +281,44 @@ func TestCLIEditChangesOnlyWhatItIsGiven(t *testing.T) {
 	ask(t, root, inbox.Request{Op: inbox.OpEdit, Number: 1, Prompt: ptr("")})
 	if c := cardNumbered(e, 1); c.Title != "Title" || c.Prompt != "" {
 		t.Errorf("clearing the prompt: %+v", c)
+	}
+}
+
+func TestCLIEditModelSwitchesTheRunningAgentAndClearsBack(t *testing.T) {
+	root, _ := setupProject(t)
+	writeBoard(root, []byte(`{"columns":[
+	  {"id":"planning","name":"Planning"},
+	  {"id":"exec","name":"Executing","autoSpawn":true,"modelOverride":"sonnet"},
+	  {"id":"done","name":"Done","role":"done"}]}`))
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runEngine(t, e)
+	ask(t, root, inbox.Request{Op: inbox.OpAdd, Title: ptr("Dark mode"), Column: "exec"})
+	idle := func(model string) func(*store.Task) bool {
+		return func(t *store.Task) bool {
+			s := t.Sessions[store.MainSession]
+			return s != nil && s.Status == store.StatusRunning && s.Activity == store.ActivityIdle && s.Model == model && !s.RespawnPending
+		}
+	}
+	waitFor(t, e, "the agent to go idle", func(t *store.Task) bool {
+		s := t.Sessions[store.MainSession]
+		return s != nil && s.Activity == store.ActivityIdle
+	})
+
+	if res := ask(t, root, inbox.Request{Op: inbox.OpEdit, Number: 1, Model: ptr("haiku")}); res.Error != "" {
+		t.Fatalf("edit = %+v", res)
+	}
+	c := waitFor(t, e, "the agent to switch to haiku", idle("haiku"))
+	if c.Model != "haiku" || !hasLog(c, "Runs on model haiku") {
+		t.Errorf("card model %q, log %v", c.Model, c.Log)
+	}
+
+	ask(t, root, inbox.Request{Op: inbox.OpEdit, Number: 1, Model: ptr("")})
+	c = waitFor(t, e, "the agent to go back to the column's model", idle("sonnet"))
+	if c.Model != "" || !hasLog(c, "Model cleared") {
+		t.Errorf("card model %q, log %v", c.Model, c.Log)
 	}
 }
 
@@ -340,6 +432,21 @@ func TestCLIAddLinearIntoAColumn(t *testing.T) {
 	}
 }
 
+func TestCLIAddLinearWithAModelKeepsIt(t *testing.T) {
+	e, root := running(t)
+	e.linear = fakeLinearIssue(t)
+
+	res := ask(t, root, inbox.Request{Op: inbox.OpAdd, Linear: "DX-1", Column: "exec", Model: ptr("haiku")})
+	if res.Error != "" {
+		t.Fatalf("add = %+v", res)
+	}
+	waitNotBusy(t, e)
+	c := cardNumbered(e, 1)
+	if s := c.Sessions[store.MainSession]; c.Model != "haiku" || s == nil || s.Model != "haiku" {
+		t.Errorf("want the imported card and its agent on haiku: %+v", c)
+	}
+}
+
 func TestCLIAddLinearNeedsAnAPIKey(t *testing.T) {
 	e, root := running(t)
 	e.linear = nil
@@ -407,5 +514,25 @@ func TestBoardHoldsTheLockWhileRunning(t *testing.T) {
 	<-done
 	if inbox.Running(root) {
 		t.Error("the lock outlived Run")
+	}
+}
+
+func TestABoardServesTheInboxUnderItsCallersLock(t *testing.T) {
+	root, _ := setupProject(t)
+	release, ok := inbox.Hold(root)
+	if !ok {
+		t.Fatal("could not hold the lock")
+	}
+	defer release()
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.InboxHeld = true
+	runEngine(t, e)
+
+	id, _ := inbox.Send(root, inbox.Request{Op: inbox.OpAdd, Title: ptr("Mine")})
+	if res, ok, _ := inbox.Wait(root, id, 5*time.Second, nil); !ok || res.Error != "" {
+		t.Fatalf("the board didn't apply the request: %+v, %v", res, ok)
 	}
 }

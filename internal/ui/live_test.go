@@ -326,6 +326,51 @@ func TestKeySenderReportsTheFirstFailureAndKeepsSending(t *testing.T) {
 	}
 }
 
+func TestLiveTickSkipsCapturesWhileScrolledUp(t *testing.T) {
+	captures := func(m Model) bool {
+		_, cmd := update(m, liveTickMsg{gen: 2})
+		return hasMsg(msgTypes(cmd), "previewMsg")
+	}
+	m := liveCard(t, "a")
+	m.mode, m.liveGen = modeLive, 2
+	if !captures(m) {
+		t.Fatal("a tick at the bottom didn't capture")
+	}
+	m.previewScroll = 10
+	if captures(m) {
+		t.Error("a tick captured while scrolled up")
+	}
+}
+
+func TestLiveTickSlowsDownWhileTheCaptureIsUnchanged(t *testing.T) {
+	m := liveCard(t, "a")
+	m.mode, m.liveGen = modeLive, 2
+	m, _ = update(m, previewMsg{taskID: m.current().ID, at: time.Now(), content: "same"})
+	m, _ = update(m, previewMsg{taskID: m.current().ID, at: time.Now(), content: "same"})
+	if !m.previewSame {
+		t.Fatal("an identical capture wasn't noticed")
+	}
+	m, _ = update(m, previewMsg{taskID: m.current().ID, at: time.Now(), content: "new"})
+	if m.previewSame {
+		t.Error("a changed capture still counts as unchanged")
+	}
+}
+
+func TestDroppableJobsNeverBlockOnAFullQueue(t *testing.T) {
+	s := &keySender{jobs: make(chan keyJob, 1)}
+	s.sendDroppable(keyJob{literal: "a"})
+	done := make(chan struct{})
+	go func() { s.sendDroppable(keyJob{literal: "b"}); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("sendDroppable blocked on a full queue")
+	}
+	if j := <-s.jobs; j.literal != "a" {
+		t.Errorf("queued job = %+v, want the first", j)
+	}
+}
+
 func TestMovingTheSelectionCapturesTheNewCardAtOnce(t *testing.T) {
 	m := testModel(120, 40, 1, 3)
 	m.snap.Live = map[string]string{"c0-t0": "s0", "c0-t1": "s1"}

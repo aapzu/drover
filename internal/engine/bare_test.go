@@ -17,7 +17,7 @@ import (
 	"github.com/aapzu/drover/internal/store"
 )
 
-func bareEngine(t *testing.T) *Engine {
+func bareEngine(t testing.TB) *Engine {
 	t.Helper()
 	isolateTmux(t)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -258,10 +258,33 @@ func TestStopSessionsLeavesAConversationRunningInYourOwnTerminal(t *testing.T) {
 	}}
 	e.state.Tasks = []*store.Task{card}
 
-	stopped, leftRunning := e.stopSessions(card, "", store.StatusSuspended)
+	stopped, err := e.stopSessions(card, "", store.StatusSuspended)
 
-	if stopped != 0 || !leftRunning || !hasLog(card, "still runs in another terminal") || !strings.Contains(notice(e), "#5 still runs in another terminal") {
-		t.Errorf("stopped %d, left running %v, log %v", stopped, leftRunning, card.Log)
+	if stopped != 0 || err == nil || !hasLog(card, "still runs in another terminal") || !strings.Contains(notice(e), "#5 still runs in another terminal") {
+		t.Errorf("stopped %d, err %v, log %v", stopped, err, card.Log)
+	}
+}
+
+func TestSuspendReportsAnAgentItCouldNotStop(t *testing.T) {
+	e := bareEngine(t)
+	card := &store.Task{ID: "a", Number: 5, Sessions: map[string]*store.Session{
+		store.MainSession: {Status: store.StatusExternal, AgentSessionID: "sid-here", PID: os.Getpid()},
+	}}
+	e.state.Tasks = []*store.Task{card}
+
+	if err := e.suspend(card.ID); err == nil || !strings.Contains(err.Error(), "#5 still runs in another terminal") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestSuspendWithoutARunningAgentSaysSo(t *testing.T) {
+	e := bareEngine(t)
+	e.state.Tasks = []*store.Task{{ID: "a", Number: 5}}
+
+	e.Suspend("a")
+
+	if got := notice(e); !strings.Contains(got, "#5 has no running agent") {
+		t.Errorf("notice = %q", got)
 	}
 }
 
