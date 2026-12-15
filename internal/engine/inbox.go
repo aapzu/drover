@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -82,6 +83,8 @@ func (e *Engine) applyRequest(p inbox.Pending) (res inbox.Result) {
 		res, err = e.inboxSuspend(r)
 	case inbox.OpResume:
 		res, err = e.inboxResume(r)
+	case inbox.OpLabel:
+		res, err = e.inboxLabel(r)
 	default:
 		err = fmt.Errorf("unknown request %q", r.Op)
 	}
@@ -122,13 +125,13 @@ func (e *Engine) inboxAdd(r inbox.Request) (inbox.Result, error) {
 		}
 	}
 	if r.Linear != "" {
-		return e.inboxImport(r.Linear, deref(r.Model), first, col)
+		return e.inboxImport(r.Linear, deref(r.Model), r.Labels, first, col)
 	}
 	title := strings.TrimSpace(deref(r.Title))
 	if title == "" {
 		return inbox.Result{}, errors.New("a card needs a title")
 	}
-	task := e.addTask(&store.Task{Title: title, Prompt: deref(r.Prompt), ColumnID: col.ID, Model: deref(r.Model)})
+	task := e.addTask(&store.Task{Title: title, Prompt: deref(r.Prompt), ColumnID: col.ID, Model: deref(r.Model), Labels: store.NormalizeLabels(r.Labels)})
 	res := inbox.Result{Number: task.Number, Title: task.Title, Column: col.Name}
 	switch {
 	case col.ID == first.ID:
@@ -150,7 +153,7 @@ func (e *Engine) inboxAdd(r inbox.Request) (inbox.Result, error) {
 // inboxImport imports the Linear issue into the first column and moves it to
 // col. The card stays in the first column when the move fails, because a card
 // that holds an issue is never discarded.
-func (e *Engine) inboxImport(ref, model string, first, col config.Column) (inbox.Result, error) {
+func (e *Engine) inboxImport(ref, model string, labels []string, first, col config.Column) (inbox.Result, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	issue, err := e.LinearIssue(ctx, ref)
@@ -168,6 +171,13 @@ func (e *Engine) inboxImport(ref, model string, first, col config.Column) (inbox
 			logModel(task)
 		})
 	}
+	if len(labels) > 0 {
+		e.with(func() {
+			if task.SetLabels(labels, nil) {
+				task.AddLog(labelsLog(task.Labels))
+			}
+		})
+	}
 	res := inbox.Result{Number: task.Number, Title: task.Title, Column: first.Name}
 	if col.ID == first.ID {
 		return res, nil
@@ -176,6 +186,23 @@ func (e *Engine) inboxImport(ref, model string, first, col config.Column) (inbox
 		return res, fmt.Errorf("added #%d to %s, but moving it to %s failed: %w", res.Number, first.Name, col.Name, err)
 	}
 	res.Column = col.Name
+	return res, nil
+}
+
+func (e *Engine) inboxLabel(r inbox.Request) (inbox.Result, error) {
+	res := inbox.Result{Number: r.Number}
+	id, err := e.taskID(r.Number)
+	if err != nil {
+		return res, err
+	}
+	if err := e.SetLabels(id, r.Labels, r.Unlabels); err != nil {
+		return res, err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if t := e.byNumber(r.Number); t != nil {
+		res.Title, res.Labels = t.Title, slices.Clone(t.Labels)
+	}
 	return res, nil
 }
 

@@ -396,6 +396,9 @@ func TestCommandsSendTheRequestAndConfirm(t *testing.T) {
 		"add linear":       {cmdAdd, []string{"--linear", "DX-9", "-c", "planning"}, "", inbox.Result{Number: 3, Title: "From Linear", Column: "Planning"}, inbox.Request{Op: inbox.OpAdd, Linear: "DX-9", Column: "planning"}, "Added #3 From Linear (Planning)\n"},
 		"add with a model": {cmdAdd, []string{"Fix it", "-p", "now", "--model", "haiku"}, "", inbox.Result{Number: 3, Title: "Fix it", Column: "Planning"}, inbox.Request{Op: inbox.OpAdd, Title: &title, Prompt: &prompt, Model: &haiku}, "Added #3 Fix it (Planning)\n"},
 		"add to review":    {cmdAdd, []string{"Review it", "--review"}, "", inbox.Result{Number: 3, Title: "Review it", Column: "Reviewing"}, inbox.Request{Op: inbox.OpAdd, Title: &reviewTitle, Column: "reviewing"}, "Added #3 Review it (Reviewing)\n"},
+		"add with labels":  {cmdAdd, []string{"Fix it", "-p", "now", "-l", "bug", "--label", "good first issue"}, "", inbox.Result{Number: 3, Title: "Fix it", Column: "Planning"}, inbox.Request{Op: inbox.OpAdd, Title: &title, Prompt: &prompt, Labels: []string{"bug", "good first issue"}}, "Added #3 Fix it (Planning)\n"},
+		"label":            {cmdLabel, []string{"#1", "+bug", "-wip", "ui"}, "", inbox.Result{Number: 1, Labels: []string{"bug", "ui"}}, inbox.Request{Op: inbox.OpLabel, Number: 1, Labels: []string{"bug", "ui"}, Unlabels: []string{"wip"}}, "#1 labels: bug, ui\n"},
+		"unlabel the last": {cmdLabel, []string{"1", "-wip"}, "", inbox.Result{Number: 1}, inbox.Request{Op: inbox.OpLabel, Number: 1, Unlabels: []string{"wip"}}, "#1 has no labels\n"},
 		"move":             {cmdMove, []string{"#1", "In review"}, "", inbox.Result{Number: 1, Column: "In review"}, inbox.Request{Op: inbox.OpMove, Number: 1, Column: "In review"}, "Moved #1 to In review\n"},
 		"edit title":       {cmdEdit, []string{"1", "--title", "Fix it"}, "", inbox.Result{Number: 1}, inbox.Request{Op: inbox.OpEdit, Number: 1, Title: &title}, "Updated #1\n"},
 		"edit from stdin":  {cmdEdit, []string{"1", "--prompt", "-"}, "now", inbox.Result{Number: 1}, inbox.Request{Op: inbox.OpEdit, Number: 1, Prompt: &prompt}, "Updated #1\n"},
@@ -459,6 +462,11 @@ func TestCommandsRejectBadInputBeforeSending(t *testing.T) {
 		"resume without a number":    {cmdResume, nil, "", "usage: drover resume"},
 		"resume a bad number":        {cmdResume, []string{"x"}, "", `"x" is not a card number`},
 		"resume an unknown card":     {cmdResume, []string{"9"}, "", "no card #9"},
+		"add with a blank label":     {cmdAdd, []string{"Fix it", "-l", " "}, "", "-l needs a label"},
+		"label without a number":     {cmdLabel, nil, "", "usage: drover label"},
+		"label a bad number":         {cmdLabel, []string{"x", "bug"}, "", `"x" is not a card number`},
+		"label with a blank label":   {cmdLabel, []string{"1", "+"}, "", "usage: drover label"},
+		"label an unknown card":      {cmdLabel, []string{"9", "bug"}, "", "no card #9"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := project(t)
@@ -672,5 +680,32 @@ func TestListJSONIncludesArchivedCards(t *testing.T) {
 	}
 	if !slices.ContainsFunc(cards, func(c card) bool { return c.Number == 3 && c.Title == "Shipped" }) {
 		t.Errorf("list --json left out the card in archive.json: %+v", cards)
+	}
+}
+
+func TestLabelWithoutChangesPrintsTheLabels(t *testing.T) {
+	root := project(t)
+	s, err := store.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.ByNumber(1).Labels = []string{"bug", "good first issue"}
+	if err := s.Save(root); err != nil {
+		t.Fatal(err)
+	}
+	out := stdout(t, func() { err = cmdLabel(root, []string{"1"}) })
+	if err != nil || out != "bug\ngood first issue\n" {
+		t.Errorf("err = %v, stdout = %q", err, out)
+	}
+	if _, ok, _ := inbox.Next(root); ok {
+		t.Error("printing labels should not queue a request")
+	}
+	out = stdout(t, func() { err = cmdList(root, nil) })
+	if err != nil || !strings.Contains(out, "[bug, good first issue]") {
+		t.Errorf("list should show the labels: err = %v, stdout = %q", err, out)
+	}
+	out = stdout(t, func() { err = cmdList(root, []string{"--json"}) })
+	if err != nil || !strings.Contains(out, `"labels": [`) {
+		t.Errorf("list --json should hold the labels: err = %v, stdout = %q", err, out)
 	}
 }

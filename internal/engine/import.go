@@ -276,19 +276,20 @@ type Issue struct {
 	Branch      string
 	State       string
 	TeamID      string
+	Labels      []string
 }
 
 func fromLinear(i linear.Issue) Issue {
 	return Issue{
 		Provider: config.TrackerLinear, ID: i.ID, Key: i.Identifier, Title: i.Title, Description: i.Description,
-		URL: i.URL, Branch: i.BranchName, State: i.State.Name, TeamID: i.Team.ID,
+		URL: i.URL, Branch: i.BranchName, State: i.State.Name, TeamID: i.Team.ID, Labels: i.LabelNames(),
 	}
 }
 
 func fromGitHub(i gh.Issue) Issue {
 	return Issue{
 		Provider: config.TrackerGitHub, ID: i.ID(), Key: fmt.Sprintf("GH-%d", i.Number), Title: i.Title,
-		Description: i.Body, URL: i.URL, State: strings.ToLower(i.State),
+		Description: i.Body, URL: i.URL, State: strings.ToLower(i.State), Labels: gh.LabelNames(i.Labels),
 	}
 }
 
@@ -422,6 +423,7 @@ func (e *Engine) ImportIssues(issues []Issue) []*store.Task {
 				Prompt:    prompt,
 				ColumnID:  e.board.FirstColumn().ID,
 				Branch:    i.Branch,
+				Labels:    store.NormalizeLabels(i.Labels),
 				CreatedAt: now,
 				UpdatedAt: now,
 				Issue: &store.Issue{
@@ -554,6 +556,7 @@ func (e *Engine) ImportReviews(prs []ReviewPR) []*store.Task {
 				Prompt:    "/code-review " + p.URL,
 				ColumnID:  e.board.ReviewImport(p.Reviewed).ID,
 				PR:        &store.PR{URL: p.URL, Number: p.Number, Title: p.Title, Author: p.Author.Login, Review: true},
+				Labels:    store.NormalizeLabels(gh.LabelNames(p.Labels)),
 				CreatedAt: now,
 				UpdatedAt: now,
 			}

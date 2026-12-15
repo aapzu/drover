@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -61,10 +62,13 @@ type Board struct {
 	ReviewRepos           []string      `json:"reviewRepos,omitempty"`
 	AssistantPlugins      []string      `json:"assistantPlugins,omitempty"`
 	AssistantTools        []string      `json:"assistantTools,omitempty"`
-	Columns               []Column      `json:"columns"`
-	PRFlow                *PRFlow       `json:"prFlow,omitempty"`
-	ReviewFlow            *ReviewFlow   `json:"reviewFlow,omitempty"`
-	LegacyTodo            []string      `json:"-"`
+	// LabelColors pins the color of card labels by name, ignoring case:
+	// "#rrggbb" or an ANSI color number. Other labels get one from their name.
+	LabelColors map[string]string `json:"labelColors,omitempty"`
+	Columns     []Column          `json:"columns"`
+	PRFlow      *PRFlow           `json:"prFlow,omitempty"`
+	ReviewFlow  *ReviewFlow       `json:"reviewFlow,omitempty"`
+	LegacyTodo  []string          `json:"-"`
 }
 
 // Notifications picks the agent events that raise a desktop notification and
@@ -476,6 +480,25 @@ func (b *Board) ArchiveAfter() time.Duration {
 	return d
 }
 
+var hexColor = regexp.MustCompile(`^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
+
+func validColor(c string) bool {
+	if n, err := strconv.Atoi(c); err == nil {
+		return n >= 0 && n <= 255
+	}
+	return hexColor.MatchString(c)
+}
+
+// LabelColor is the color labelColors pins for label, or "" when it pins none.
+func (b *Board) LabelColor(label string) string {
+	for name, c := range b.LabelColors {
+		if strings.EqualFold(name, label) {
+			return c
+		}
+	}
+	return ""
+}
+
 func (b *Board) validate() error {
 	if len(b.Columns) == 0 {
 		return errors.New("config has no columns")
@@ -498,6 +521,11 @@ func (b *Board) validate() error {
 	for _, t := range b.AssistantTools {
 		if !strings.HasPrefix(t, "mcp__") || len(t) == len("mcp__") {
 			return fmt.Errorf("config: assistantTools entry %q must be an MCP tool pattern starting with mcp__", t)
+		}
+	}
+	for name, c := range b.LabelColors {
+		if !validColor(c) {
+			return fmt.Errorf("config: labelColors entry %q has color %q, which must be #rgb, #rrggbb or an ANSI number 0-255", name, c)
 		}
 	}
 	if b.Columns[0].InReviewLane() {

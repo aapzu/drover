@@ -118,11 +118,26 @@ func View(dir, url string) (PR, error) {
 
 // Found is a pull request a search returned.
 type Found struct {
-	Number  int    `json:"number"`
-	Title   string `json:"title"`
-	URL     string `json:"url"`
-	Author  Author `json:"author"`
-	IsDraft bool   `json:"isDraft"`
+	Number  int     `json:"number"`
+	Title   string  `json:"title"`
+	URL     string  `json:"url"`
+	Author  Author  `json:"author"`
+	IsDraft bool    `json:"isDraft"`
+	Labels  []Label `json:"labels"`
+}
+
+// Label is a GitHub issue or pull request label.
+type Label struct {
+	Name string `json:"name"`
+}
+
+// LabelNames returns the names of labels.
+func LabelNames(labels []Label) []string {
+	var names []string
+	for _, l := range labels {
+		names = append(names, l.Name)
+	}
+	return names
 }
 
 // searchLimit is the most pull requests one search returns.
@@ -139,7 +154,7 @@ func Search(dir string, repos []string, filter ...string) ([]Found, error) {
 	for _, r := range repos {
 		args = append(args, "--repo", r)
 	}
-	args = append(args, "--state", "open", "--limit", strconv.Itoa(searchLimit), "--json", "number,title,url,author,isDraft")
+	args = append(args, "--state", "open", "--limit", strconv.Itoa(searchLimit), "--json", "number,title,url,author,isDraft,labels")
 	out, err := run(dir, "gh search prs", args...)
 	if err != nil {
 		return nil, err
@@ -256,11 +271,12 @@ func Number(url string) int {
 
 // Issue is a GitHub issue as `gh issue` reports it.
 type Issue struct {
-	Number int    `json:"number"`
-	Title  string `json:"title"`
-	Body   string `json:"body"`
-	URL    string `json:"url"`
-	State  string `json:"state"`
+	Number int     `json:"number"`
+	Title  string  `json:"title"`
+	Body   string  `json:"body"`
+	URL    string  `json:"url"`
+	State  string  `json:"state"`
+	Labels []Label `json:"labels"`
 }
 
 var issueURL = regexp.MustCompile(`^https?://[^/]+/([^/]+/[^/]+)/issues/\d+$`)
@@ -273,7 +289,7 @@ func (i Issue) ID() string {
 	return "#" + strconv.Itoa(i.Number)
 }
 
-const issueFields = "number,title,body,url,state"
+const issueFields = "number,title,body,url,state,labels"
 
 // Issues lists the open issues in dir's repository that are assigned to you,
 // most recently updated first.

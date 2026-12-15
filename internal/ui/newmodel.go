@@ -7,6 +7,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/aapzu/drover/internal/config"
+	"github.com/aapzu/drover/internal/engine"
+	"github.com/aapzu/drover/internal/store"
 )
 
 const newModelKey = "K"
@@ -15,7 +17,7 @@ var modelSuggestions = []string{"opus", "sonnet", "haiku", config.DefaultAgentMo
 
 func newModelInput() textinput.Model {
 	in := textinput.New()
-	in.Placeholder = "opus, sonnet, haiku or a model id (tab completes)"
+	in.Placeholder = "the columns' (opus, sonnet, haiku or an id)"
 	in.CharLimit = 100
 	in.Prompt = ""
 	in.ShowSuggestions = true
@@ -23,11 +25,32 @@ func newModelInput() textinput.Model {
 	return in
 }
 
-// openNewModel asks for the model of a new card in the first column.
+func newLabelsInput() textinput.Model {
+	in := textinput.New()
+	in.Placeholder = "none (comma-separated)"
+	in.CharLimit = 200
+	in.Prompt = ""
+	in.ShowSuggestions = true
+	return in
+}
+
+// openNewModel asks for the model and labels of a new card in the first column.
 func (m *Model) openNewModel() tea.Cmd {
 	m.mode = modeNewModel
 	m.modelInput.SetValue("")
+	m.newLabels.SetValue("")
+	m.newField = 0
+	m.newLabels.Blur()
+	m.suggestLabels()
 	return tea.Batch(m.modelInput.Focus(), textinput.Blink)
+}
+
+// newInput is the field of the new card prompt that has the focus.
+func (m *Model) newInput() *textinput.Model {
+	if m.newField == 1 {
+		return &m.newLabels
+	}
+	return &m.modelInput
 }
 
 func (m Model) updateNewModel(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -35,31 +58,68 @@ func (m Model) updateNewModel(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "esc":
 		m.mode = modeBoard
 		return m, nil
+	case "tab", "shift+tab":
+		in := m.newInput()
+		if s := in.CurrentSuggestion(); msg.String() == "tab" && s != "" && s != in.Value() {
+			break
+		}
+		in.Blur()
+		m.newField = 1 - m.newField
+		return m, m.newInput().Focus()
 	case "enter":
-		model := strings.TrimSpace(m.modelInput.Value())
-		if model == "" {
-			m.setFlash("Type a model, or esc to cancel")
+		opts := engine.NewOptions{
+			Model:  strings.TrimSpace(m.modelInput.Value()),
+			Labels: store.NormalizeLabels(strings.Split(m.newLabels.Value(), ",")),
+		}
+		if opts.Model == "" && len(opts.Labels) == 0 {
+			m.setFlash("Type a model or labels, or esc to cancel")
 			return m, nil
 		}
 		m.mode = modeBoard
-		return m, m.startSession(model)
+		return m, m.startSession(opts)
 	}
+	in := m.newInput()
 	var cmd tea.Cmd
-	m.modelInput, cmd = m.modelInput.Update(msg)
+	*in, cmd = in.Update(msg)
+	m.suggestLabels()
 	return m, cmd
 }
 
-// startSession starts a new card in the first column, on model when it is set
-// and on the columns' models otherwise.
-func (m *Model) startSession(model string) tea.Cmd {
-	flash := "Starting a new session…"
-	if model != "" {
-		flash = "Starting a new session on " + model + "…"
+// suggestLabels offers the board's labels to complete the last one typed.
+func (m *Model) suggestLabels() {
+	value := m.newLabels.Value()
+	head := ""
+	if i := strings.LastIndex(value, ","); i >= 0 {
+		rest := value[i+1:]
+		head = value[:i+1] + rest[:len(rest)-len(strings.TrimLeft(rest, " "))]
+		if rest == "" {
+			head += " "
+		}
 	}
-	m.setFlash(flash)
+	typed := strings.Split(value, ",")
+	done := store.NormalizeLabels(typed[:len(typed)-1])
+	var suggestions []string
+	for _, l := range m.boardLabels() {
+		if !store.HasLabel(done, l) {
+			suggestions = append(suggestions, head+l)
+		}
+	}
+	m.newLabels.SetSuggestions(suggestions)
+}
+
+// startSession starts a new card in the first column with opts.
+func (m *Model) startSession(opts engine.NewOptions) tea.Cmd {
+	flash := "Starting a new session"
+	if opts.Model != "" {
+		flash += " on " + opts.Model
+	}
+	if len(opts.Labels) > 0 {
+		flash += " labelled " + strings.Join(opts.Labels, ", ")
+	}
+	m.setFlash(flash + "…")
 	eng := m.eng
 	return func() tea.Msg {
-		t, err := eng.NewSessionWithModel(model)
+		t, err := eng.NewSessionWith(opts)
 		return sessionStartedMsg{task: t, err: err, snap: eng.Snapshot()}
 	}
 }

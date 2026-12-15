@@ -779,6 +779,8 @@ func TestLoadRejectsAnInvalidBoard(t *testing.T) {
 		{"empty assistant plugin id", `{"assistantPlugins":[" "],"columns":[{"id":"a","name":"A"}]}`, "assistantPlugins"},
 		{"unknown lane", `{"columns":[{"id":"a","name":"A"},{"id":"b","name":"B","lane":"side"}]}`, `unknown lane "side"`},
 		{"first column in the review lane", `{"columns":[{"id":"a","name":"A","lane":"review"}]}`, "first column must not be in the review lane"},
+		{"bad labelColors color", `{"labelColors":{"bug":"red"},"columns":[{"id":"a","name":"A"}]}`, `labelColors entry "bug"`},
+		{"labelColors number out of range", `{"labelColors":{"bug":"256"},"columns":[{"id":"a","name":"A"}]}`, `labelColors entry "bug"`},
 		{"unknown prFlow column", `{"columns":[{"id":"a","name":"A"}],"prFlow":{"merged":"nowhere"}}`, `unknown column "nowhere"`},
 	}
 	for _, tc := range cases {
@@ -896,5 +898,17 @@ func TestReReviewOnlyAfterAReview(t *testing.T) {
 	row := c.Automations.OnEnter[0]
 	if row.ConditionScript != `test -n "$DROVER_PRREVIEWEDSHA"` || row.Message != reReviewMessage {
 		t.Errorf("Reviewing's entry row: %+v", row)
+	}
+}
+
+func TestLabelColorsMergeAcrossLayersAndIgnoreCase(t *testing.T) {
+	b, err := loadJSON(t, `{"labelColors":{"Bug":"#f00","ui":"12"}}`, `{"labelColors":{"ui":"#00ff00","docs":"#abc"}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for label, want := range map[string]string{"bug": "#f00", "UI": "#00ff00", "docs": "#abc", "other": ""} {
+		if got := b.LabelColor(label); got != want {
+			t.Errorf("LabelColor(%q) = %q, want %q", label, got, want)
+		}
 	}
 }
