@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -704,5 +705,25 @@ func TestFilteringOutTheSelectedCardKeepsItForWhenTheFilterClears(t *testing.T) 
 	m, _ = update(m, key("esc"))
 	if got := m.current().Title; got != "other" {
 		t.Errorf("clearing the filter selected %s, want other", got)
+	}
+}
+
+func TestReorderingCardsAboveKeepsTheSelection(t *testing.T) {
+	m := realModel(t, "a", "b", "c", "d", "e")
+	cards := m.tasksForColumn(0)
+	m.selectTask(cards[2])
+	snap := m.snap
+	snap.At = snap.At.Add(time.Second)
+	snap.Tasks = slices.Clone(snap.Tasks)
+	for i, c := range snap.Tasks {
+		if c.ID == cards[1].ID {
+			bumped := *c
+			bumped.UpdatedAt = time.Now().Add(time.Hour)
+			snap.Tasks[i] = &bumped
+		}
+	}
+	m, _ = update(m, snapMsg(snap))
+	if got := m.current().Title; got != cards[2].Title {
+		t.Errorf("after %q reordered, selected %s, want %s", titles(m.tasksForColumn(0)), got, cards[2].Title)
 	}
 }
