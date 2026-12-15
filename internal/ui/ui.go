@@ -50,6 +50,7 @@ const (
 	modeReviewLevel
 	modeQuick
 	modeNewModel
+	modeLabels
 )
 
 type tickMsg time.Time
@@ -182,6 +183,10 @@ type Model struct {
 	sendInput   textinput.Model
 	renameInput textinput.Model
 	modelInput  textinput.Model
+	newLabels   textinput.Model
+	labelsFocus bool
+	labelInput  textinput.Model
+	labelCur    string
 	filter      string
 	filterInput textinput.Model
 
@@ -258,6 +263,8 @@ func New(eng *engine.Engine) Model {
 		sendInput:   si,
 		renameInput: ri,
 		modelInput:  newModelInput(),
+		newLabels:   newLabelsInput(),
+		labelInput:  newLabelInput(),
 		filterInput: fi,
 		detail:      viewport.New(80, 20),
 		imp:         newImportState(),
@@ -607,10 +614,10 @@ func filterCards(tasks []*store.Task, search string) []*store.Task {
 	return slices.DeleteFunc(slices.Clone(tasks), func(t *store.Task) bool { return !matches(t, search) })
 }
 
-// matches reports whether the card's number, title, branch, issue or PR
-// (link, author, state) contains every word of filter, ignoring case.
+// matches reports whether the card's number, title, branch, labels, issue or
+// PR (link, author, state) contains every word of filter, ignoring case.
 func matches(t *store.Task, filter string) bool {
-	fields := []string{fmt.Sprintf("#%d", t.Number), t.Title, t.Branch, t.BaseBranch}
+	fields := append([]string{fmt.Sprintf("#%d", t.Number), t.Title, t.Branch, t.BaseBranch}, t.Labels...)
 	if t.Issue != nil {
 		fields = append(fields, t.Issue.Key, t.Issue.URL, t.Issue.State)
 	}
@@ -815,7 +822,9 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.titleInput.Width = min(100, m.width-8)
 		m.sendInput.Width = max(20, m.width-14)
 		m.renameInput.Width = max(20, m.width-14)
-		m.modelInput.Width = max(20, m.width-24)
+		m.modelInput.Width = max(12, (m.width-34)/2)
+		m.newLabels.Width = m.modelInput.Width
+		m.labelInput.Width = 40
 		m.filterInput.Width = max(20, m.width-14)
 		m.configFilterInput.Width = max(20, m.width-14)
 		m.paletteInput.Width = max(20, m.paletteWidth()-10)
@@ -1092,6 +1101,8 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateRename(msg)
 		case modeNewModel:
 			return m.updateNewModel(msg)
+		case modeLabels:
+			return m.updateLabels(msg)
 		case modeMove:
 			return m.updateMove(msg)
 		case modeConfirm:
@@ -1153,7 +1164,7 @@ func (m *Model) applySnap(snap engine.Snapshot) {
 	if t := m.task(curID); t != nil && m.columnOf(t) != curCol {
 		m.selectTask(t)
 	}
-	if (m.mode == modeMove || m.mode == modeSend || m.mode == modeRename) && m.task(m.modalTask) == nil {
+	if (m.mode == modeMove || m.mode == modeSend || m.mode == modeRename || m.mode == modeLabels) && m.task(m.modalTask) == nil {
 		m.mode = modeBoard
 	}
 	m.pruneMarks()
@@ -1601,7 +1612,7 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case "n":
-		return m, m.startSession("")
+		return m, m.startSession(engine.NewOptions{})
 	case newModelKey:
 		return m, m.openNewModel()
 	case newReviewKey:
@@ -1876,6 +1887,10 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return hideCard(eng, busy, c.ID, c.Number, on, b)
 		})
 		return m, cmd
+	case labelKey:
+		if t != nil && !t.Quick {
+			return m, m.openLabels(t)
+		}
 	case "P":
 		cmd := m.toggleEach("Pinned", "Unpinned", m.actOn(t), func(c *store.Task) bool { return c.Pinned }, func(eng *engine.Engine, busy map[string]op, c *store.Task, on bool, b *batch) tea.Cmd {
 			return pinCard(eng, busy, c.ID, c.Number, on, b)

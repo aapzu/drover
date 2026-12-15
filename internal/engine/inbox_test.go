@@ -393,7 +393,7 @@ func fakeLinearIssue(t *testing.T) *linear.Client {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"data":{"issue":{"id":"i1","identifier":"DX-1","title":"Speed up CI","description":"Too slow.",
 		  "url":"https://linear.app/x/issue/DX-1","branchName":"aapeli/dx-1-speed-up-ci",
-		  "state":{"name":"Todo","type":"unstarted"},"team":{"id":"t1","key":"DX"}}}}`))
+		  "state":{"name":"Todo","type":"unstarted"},"team":{"id":"t1","key":"DX"},"labels":{"nodes":[{"name":"ci"}]}}}}`))
 	}))
 	t.Cleanup(srv.Close)
 	return &linear.Client{Key: "lin_api_test", Endpoint: srv.URL, HTTP: srv.Client()}
