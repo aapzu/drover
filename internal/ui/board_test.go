@@ -542,6 +542,64 @@ func TestHideKeyHidesTheCardUntilShown(t *testing.T) {
 	}
 }
 
+func TestHidingACardSelectsItsNeighbour(t *testing.T) {
+	for _, tc := range []struct{ hide, want string }{
+		{"b", "a"},
+		{"a", "b"},
+		{"c", "b"},
+	} {
+		t.Run(tc.hide, func(t *testing.T) {
+			m := realModel(t, "a", "b", "c")
+			for _, c := range m.tasksForColumn(0) {
+				if c.Title == tc.hide {
+					m.selectTask(c)
+				}
+			}
+			m, cmd := update(m, key("b"))
+			for _, msg := range runCmds(cmd) {
+				m, _ = update(m, msg)
+			}
+			if got := m.current().Title; got != tc.want {
+				t.Errorf("hiding %s in %q selected %s, want %s", tc.hide, titles(m.tasksForColumn(0)), got, tc.want)
+			}
+		})
+	}
+}
+
+func TestHidingMarkedCardsSelectsTheNextOneLeft(t *testing.T) {
+	m := realModel(t, "a", "b", "c", "d", "e")
+	for _, c := range m.tasksForColumn(0) {
+		switch c.Title {
+		case "c", "d":
+			m.setMarked(c.ID, true)
+		}
+		if c.Title == "c" {
+			m.selectTask(c)
+		}
+	}
+	m, cmd := update(m, key("b"))
+	for _, msg := range runCmds(cmd) {
+		m, _ = update(m, msg)
+	}
+	if got := m.current().Title; got != "b" {
+		t.Errorf("hiding d and c in %q selected %s, want b", titles(m.tasksForColumn(0)), got)
+	}
+}
+
+func TestUnshowingHiddenCardsKeepsTheSelectionNearby(t *testing.T) {
+	m := realModel(t, "a", "b", "c")
+	m.prefs.ShowHidden = true
+	m.selectTask(m.tasksForColumn(0)[1])
+	m, cmd := update(m, key("b"))
+	for _, msg := range runCmds(cmd) {
+		m, _ = update(m, msg)
+	}
+	m, _ = update(m, key("B"))
+	if got := m.current().Title; got != "a" {
+		t.Errorf("hiding hidden cards in %q selected %s, want a", titles(m.tasksForColumn(0)), got)
+	}
+}
+
 func TestArchiveKeyRefusesWhereCardsCannotBeArchived(t *testing.T) {
 	m := realModel(t, "a")
 	m, cmd := update(m, key("A"))
@@ -625,5 +683,21 @@ func TestMoveKeysOnACardWhoseColumnWasRemovedTreatThePlaceAsTheFirstColumn(t *te
 	next, cmd := update(m, key("L"))
 	if cmd == nil || next.busy[card.ID].column != "executing" || next.col != 1 {
 		t.Errorf("L: busy %v col %d, want the orphan moved to the second column", next.busy, next.col)
+	}
+}
+
+func TestFilteringOutTheSelectedCardKeepsItForWhenTheFilterClears(t *testing.T) {
+	m := realModel(t, "login one", "other", "login two")
+	m.selectTask(m.tasksForColumn(0)[1])
+	m, _ = update(m, key("/"))
+	for _, r := range "login" {
+		m, _ = update(m, key(string(r)))
+	}
+	if got := m.current().Title; got != "login two" {
+		t.Errorf("filtering selected %s, want the first match", got)
+	}
+	m, _ = update(m, key("esc"))
+	if got := m.current().Title; got != "other" {
+		t.Errorf("clearing the filter selected %s, want other", got)
 	}
 }
