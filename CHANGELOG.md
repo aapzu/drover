@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.42.1](https://github.com/aapzu/drover/compare/v0.42.0...v0.42.1) - 2026-12-15
+
+- Hiding, archiving or deleting a card keeps the selection next to it instead of jumping to the top of the column
+
 ## [0.42.0](https://github.com/aapzu/drover/compare/v0.41.1...v0.42.0) - 2026-12-14
 
 - Y on a review card approves its PR, after asking, and the footer offers it
