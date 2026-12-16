@@ -676,6 +676,28 @@ func TestImportedReviewFirstRefreshOnlyRecords(t *testing.T) {
 	}
 }
 
+func TestWaitingCardWithoutYourReviewWakesOnPush(t *testing.T) {
+	for _, tc := range []struct{ column, want string }{
+		{"waiting-on-author", "reviewing"},
+		{"triage", ""},
+	} {
+		t.Run(tc.column, func(t *testing.T) {
+			e := bareEngine(t)
+			card := &store.Task{ID: "a", Number: 1, ColumnID: tc.column,
+				PR: &store.PR{URL: "https://github.com/o/r/pull/7", Number: 7, Review: true, State: "OPEN", HeadSHA: "aaa"}}
+			e.state.Tasks = []*store.Task{card}
+			info := gh.PR{State: "OPEN", HeadSHA: "aaa", Author: gh.Author{Login: "them"}}
+			if step := e.reviewStep(card, card, "OPEN", "aaa", info, "me"); step.to.ID != "" {
+				t.Fatalf("an unchanged PR moves the card to %q", step.to.ID)
+			}
+			info.HeadSHA = "bbb"
+			if step := e.reviewStep(card, card, "OPEN", "aaa", info, "me"); step.to.ID != tc.want {
+				t.Errorf("a push moves the card to %q, want %q", step.to.ID, tc.want)
+			}
+		})
+	}
+}
+
 func TestReReviewWaitsForAReviewOfYours(t *testing.T) {
 	e := bareEngine(t)
 	e.stopping = t.Context()
