@@ -947,3 +947,13 @@ func TestHelperOf(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentsMergeAcrossLayers(t *testing.T) {
+	b, err := loadJSON(t, `{"agents":{"codex":{"model":"gpt-5.6-sol"}}}`, `{"agents":{"codex":{"effort":"high"}},"columns":[{"id":"a","name":"A"}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := b.Agents["codex"], (AgentSettings{Model: "gpt-5.6-sol", Effort: "high"}); got != want {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}

@@ -178,7 +178,7 @@ func (e *Engine) handOver(old, heir *store.Task) {
 	}
 	heir.Sessions, old.Sessions = old.Sessions, nil
 	heir.WorktreePath, heir.Branch, heir.BaseBranch = old.WorktreePath, old.Branch, old.BaseBranch
-	heir.Visit, heir.SeenPRs, heir.Model = old.Visit, old.SeenPRs, old.Model
+	heir.Visit, heir.SeenPRs, heir.Model, heir.Agent = old.Visit, old.SeenPRs, old.Model, old.Agent
 	heir.ActiveCard = old.ActiveCard
 	if heir.ActiveCard == old.ID {
 		heir.ActiveCard = heir.ID

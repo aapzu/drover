@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -286,11 +287,12 @@ func (b *Board) applyLayer(path string) error {
 	} else if err != nil {
 		return err
 	}
-	columns, prFlow, reviewFlow := b.Columns, b.PRFlow, b.ReviewFlow
-	b.Columns, b.PRFlow, b.ReviewFlow = nil, nil, nil
+	columns, prFlow, reviewFlow, agents := b.Columns, b.PRFlow, b.ReviewFlow, b.Agents
+	b.Columns, b.PRFlow, b.ReviewFlow, b.Agents = nil, nil, nil, nil
 	if err := json.Unmarshal(data, b); err != nil {
 		return fmt.Errorf("parse %s: %w", path, err)
 	}
+	b.Agents = mergeAgents(agents, b.Agents)
 	if b.Columns == nil {
 		b.Columns = columns
 	}
@@ -301,6 +303,25 @@ func (b *Board) applyLayer(path string) error {
 		b.ReviewFlow = reviewFlow
 	}
 	return nil
+}
+
+// mergeAgents overlays the agents settings of a layer on those below, field
+// by field.
+func mergeAgents(below, layer map[string]AgentSettings) map[string]AgentSettings {
+	if layer == nil {
+		return below
+	}
+	out := maps.Clone(below)
+	if out == nil {
+		out = map[string]AgentSettings{}
+	}
+	for name, a := range layer {
+		base := out[name]
+		base.Model = cmp.Or(a.Model, base.Model)
+		base.Effort = cmp.Or(a.Effort, base.Effort)
+		out[name] = base
+	}
+	return out
 }
 
 // useDefaultBoard fills in the built-in board, keeping what the files set.
@@ -645,8 +666,6 @@ func (b *Board) Find(ref string) (Column, bool) {
 	return Column{}, false
 }
 
-// PermissionMode is the column's own mode, else the board default, else ""
-// to leave the choice to Claude Code.
 // AgentName is the harness of new cards.
 func (b *Board) AgentName() string { return cmp.Or(b.DefaultAgent, harness.Claude) }
 
@@ -684,6 +703,8 @@ func HelperOf(h *HelperAgent, model string) HelperAgent {
 	return out
 }
 
+// PermissionMode is the column's own mode, else the board default, else ""
+// to leave the choice to Claude Code.
 func (b *Board) PermissionMode(c Column) string {
 	switch {
 	case c.PermissionMode != "":

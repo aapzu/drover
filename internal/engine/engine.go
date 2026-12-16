@@ -1288,7 +1288,9 @@ func (e *Engine) SuspendAll() []Handoff {
 			h := Handoff{Number: t.Number, Title: t.Title, Dir: dir, Agent: s.Agent}
 			if s.Started {
 				h.SessionID = s.AgentSessionID
-				s.HandedOff = true
+				// Without a list of running sessions drover can't tell when you
+				// resume it elsewhere, so it can't guard the handoff.
+				s.HandedOff = harness.For(s.Agent).Running() != nil
 				e.touch()
 			}
 			out = append(out, h)
