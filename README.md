@@ -624,7 +624,9 @@ same column targets as `prFlow`:
   confirmed the PR isn't yours, from an agent column.
 - **reviewed:** where it goes, from any column, when a review of yours shows up
   on the PR once the agent is idle. A review already there when drover first
-  sees the PR is only recorded.
+  sees the PR is only recorded. A card you move here yourself, without a review
+  of yours, is treated as reviewed at the commit it was waiting on, so a push or
+  a new request still brings it back.
 - **approved:** where it goes instead of `reviewed` when your review approves
   the PR. A review card in a Done column is still refreshed while its PR is
   open and you have reviewed it, so a push or a new request brings it back,

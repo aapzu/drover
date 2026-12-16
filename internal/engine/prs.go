@@ -615,9 +615,11 @@ func (e *Engine) login() (string, error) {
 // request for your review after it moves a card in reviewFlow.reviewed or
 // reviewFlow.approved to reviewFlow.requested, and new commits move it to
 // reviewFlow.updated; both are logged and notified. So does a dismissed approval
-// of yours or merge conflicts appearing after it. A review already on the PR
-// when drover first looks is only recorded, so it moves nothing; a merge or
-// close still moves the card to reviewFlow.done. Called with mu held.
+// of yours or merge conflicts appearing after it. A card in reviewFlow.reviewed
+// with no review of yours counts as reviewed at the head it waits on. A review
+// already on the PR when drover first looks is only recorded, so it moves
+// nothing; a merge or close still moves the card to reviewFlow.done. Called
+// with mu held.
 func (e *Engine) reviewStep(card, owner *store.Task, prevState, prevHead string, info gh.PR, me string) prMove {
 	pr := card.PR
 	flow := e.board.ReviewFlow
@@ -671,7 +673,11 @@ func (e *Engine) reviewStep(card, owner *store.Task, prevState, prevHead string,
 		}
 		return prMove{to: e.flowColumn(ref)}
 	}
-	waiting := e.inColumn(card, flow.Reviewed) || e.inColumn(card, flow.Approved)
+	inReviewed := e.inColumn(card, flow.Reviewed)
+	waiting := inReviewed || e.inColumn(card, flow.Approved)
+	if pr.MyReviewAt.IsZero() && prevHead != "" && inReviewed {
+		pr.ReviewedSHA = prevHead
+	}
 	if reasked && pr.ReviewedSHA != "" {
 		card.AddLog(fmt.Sprintf("Your review was requested again on PR #%d", pr.Number))
 		e.notify("#%d: your review was requested again on PR #%d", card.Number, pr.Number)

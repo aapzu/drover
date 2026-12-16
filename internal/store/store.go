@@ -228,7 +228,8 @@ type PR struct {
 	HeadSHA    string    `json:"headSha,omitempty"`
 	MyReview   string    `json:"myReview,omitempty"`
 	MyReviewAt time.Time `json:"myReviewAt,omitzero"`
-	// ReviewedSHA is the commit your latest review was on.
+	// ReviewedSHA is the commit your latest review was on, or, for a card
+	// in reviewFlow.reviewed without one, the head it waits on.
 	ReviewedSHA string `json:"reviewedSha,omitempty"`
 	// Mergeable is the last MERGEABLE or CONFLICTING gh reported; empty until seen.
 	Mergeable string `json:"mergeable,omitempty"`
