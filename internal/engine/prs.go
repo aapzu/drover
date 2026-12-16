@@ -385,7 +385,7 @@ func (e *Engine) refreshPR(id string) {
 	e.mu.Unlock()
 	info, err := gh.View(e.Root, url)
 	var me string
-	queued := false
+	var q gh.MergeQueueState
 	var action gh.MergeAction
 	keepAction := false
 	if err == nil && review {
@@ -396,13 +396,11 @@ func (e *Engine) refreshPR(id string) {
 		}
 	}
 	if err == nil && !review && info.State == "OPEN" {
-		if q, qerr := gh.InMergeQueue(e.Root, url); qerr == nil {
-			queued = q
-		}
+		q, _ = gh.MergeQueue(e.Root, url)
 		s, serr := e.repoMergeSettings(url)
-		action, _ = info.MergeAction(s.AutoMerge)
+		action, _ = info.MergeAction(s.AutoMerge, q.Enabled)
 		keepAction = serr != nil && info.MergeStateStatus == "BLOCKED"
-		if queued {
+		if q.Queued {
 			action = gh.MergeNone
 		}
 	}
@@ -431,7 +429,7 @@ func (e *Engine) refreshPR(id string) {
 		pr.Error = ""
 		pr.Title, pr.Branch, pr.Base, pr.State = info.Title, info.Branch, info.Base, info.State
 		pr.ReviewDecision, pr.MergeCommit, pr.HeadSHA = info.ReviewDecision, info.MergeOID(), info.HeadSHA
-		pr.InMergeQueue = queued
+		pr.InMergeQueue = q.Queued
 		pr.AutoMerge = !pr.Review && info.State == "OPEN" && info.AutoMergeEnabled()
 		if !keepAction {
 			pr.MergeAction = action

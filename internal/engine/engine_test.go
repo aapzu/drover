@@ -1564,8 +1564,10 @@ func TestPRCardShowsTheMergeQueue(t *testing.T) {
 	pr := func(title, state string) {
 		os.WriteFile(ghFile, []byte(fmt.Sprintf(`{"title":%q,"headRefName":"one","baseRefName":"main","state":%q,"headRefOid":"aaa","reviewDecision":"","latestReviews":[],"mergeCommit":null}`, title, state)), 0o644)
 	}
+	queue := func(answer string) { os.WriteFile(queueFile, []byte(answer), 0o644) }
+	inQueue := func(q bool) { queue(fmt.Sprintf(`{"isInMergeQueue":%v,"isMergeQueueEnabled":true}`, q)) }
 	pr("PR one", "OPEN")
-	os.WriteFile(queueFile, []byte("false\n"), 0o644)
+	inQueue(false)
 	e, err := New(root)
 	if err != nil {
 		t.Fatal(err)
@@ -1583,19 +1585,19 @@ func TestPRCardShowsTheMergeQueue(t *testing.T) {
 		}
 	}
 	waitForAll(t, e, "the PR is polled and not queued", queued(false))
-	os.WriteFile(queueFile, []byte("true\n"), 0o644)
+	inQueue(true)
 	waitForAll(t, e, "the PR enters the merge queue", queued(true))
-	os.WriteFile(queueFile, []byte("false\n"), 0o644)
+	inQueue(false)
 	waitForAll(t, e, "the PR leaves the merge queue", queued(false))
 
-	os.WriteFile(queueFile, []byte("true\n"), 0o644)
+	inQueue(true)
 	waitForAll(t, e, "the PR is queued again", queued(true))
-	os.WriteFile(queueFile, []byte("boom\n"), 0o644)
+	queue("boom\n")
 	pr("PR renamed", "OPEN")
 	waitForAll(t, e, "a failed queue lookup still refreshes the PR but drops the badge", func(tasks []*store.Task) bool {
 		return len(tasks) == 1 && tasks[0].PR.Title == "PR renamed" && tasks[0].PR.Error == "" && !tasks[0].PR.InMergeQueue
 	})
-	os.WriteFile(queueFile, []byte("true\n"), 0o644)
+	inQueue(true)
 	waitForAll(t, e, "the PR is queued once more", func(tasks []*store.Task) bool {
 		return len(tasks) == 1 && tasks[0].PR.Title == "PR renamed" && tasks[0].PR.InMergeQueue
 	})
