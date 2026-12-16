@@ -2080,10 +2080,6 @@ func (e *Engine) spawn(t *store.Task, col config.Column, key, worktree string, f
 	e.mu.Unlock()
 	h := harness.For(agent)
 	launch := harness.Launch{Exe: e.exe, Dir: dir, Events: events}
-	if err := h.Prepare(launch); err != nil {
-		e.logf(t, "Starting agent failed: %v", err)
-		return err
-	}
 
 	if !fresh && worktree != e.Root {
 		e.carryTranscript(t, key, worktree)
@@ -2184,7 +2180,11 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch harness.L
 	}
 	maps.Copy(env, h.Env(launch))
 	tmux.Kill(name)
-	if err := newAgentSession(name, worktree, h.Argv(launch), env); err != nil {
+	err := h.Prepare(launch)
+	if err == nil {
+		err = newAgentSession(name, worktree, h.Argv(launch), env)
+	}
+	if err != nil {
 		e.with(func() {
 			s.Status = store.StatusExited
 			s.Activity = store.ActivityIdle

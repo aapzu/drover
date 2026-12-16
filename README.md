@@ -450,7 +450,8 @@ one card, and `drover add --agent codex` does the same from the shell.
   `config.toml`.
 - **`helper`** picks the harness and model of drover's own calls: summaries,
   automation conditions and card names. It defaults to `defaultAgent`: Claude
-  Code on `haiku`, or `codex exec` on Codex's default model.
+  Code on `haiku`, or `codex exec` on Codex's default model. `helper.model` is
+  a model of that harness, so set `helper.agent` with it.
 - **`assistant.model`** is the model of the [assistant](#asking-the-board),
   `sonnet` by default. The assistant runs on Claude Code.
 

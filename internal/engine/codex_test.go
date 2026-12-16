@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aapzu/drover/internal/harness"
 	"github.com/aapzu/drover/internal/store"
+	"github.com/aapzu/drover/internal/tmux"
 )
 
 // fakeCodex records its argv like fakeClaude and reports through the events
@@ -35,6 +37,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ "$source" = resume ] && sid=$last
+gate="$(dirname "$FAKE_LOG")/codex-gate"
+if [ -e "$gate.on" ]; then while [ ! -e "$gate" ]; do sleep 0.05; done; fi
 emit "{\"hook_event_name\":\"SessionStart\",\"source\":\"$source\",\"session_id\":\"$sid\",\"permission_mode\":\"$pm\"}"
 stty -icanon
 [ -n "$prompt" ] && turn "$prompt"
@@ -281,5 +285,56 @@ func TestNewCardsTakeTheBoardsAgent(t *testing.T) {
 	}
 	if got := e.CreateTask("Fix", "").Agent; got != "codex" {
 		t.Errorf("new card's agent %q, want the board's codex fixed at creation", got)
+	}
+}
+
+func TestCodexMovedWhileStartingSwitchesBeforeItsFirstTurn(t *testing.T) {
+	root, log := setupProject(t)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(log), "bin", "codex"), []byte(fakeCodex), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gate := filepath.Join(filepath.Dir(log), "codex-gate")
+	os.WriteFile(gate+".on", nil, 0o644)
+	writeBoard(root, []byte(`{"defaultAgent":"codex","columns":[
+	  {"id":"c0","name":"C0","autoSpawn":true,"permissionMode":"acceptEdits"},
+	  {"id":"c1","name":"C1","autoSpawn":true,"permissionMode":"plan"},
+	  {"id":"done","name":"Done","role":"done"}]}`))
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runEngine(t, e)
+	task, err := e.NewSessionWith(NewOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForAll(t, e, "Codex to launch", func([]*store.Task) bool { return len(launches(log)) == 1 })
+	if err := e.Move(task.ID, "c1", MoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(gate, nil, 0o644)
+	waitForAll(t, e, "Codex to relaunch for plan once it reports", func([]*store.Task) bool { return len(launches(log)) >= 2 })
+	if got := launches(log)[1]; !strings.Contains(got, "-s\nread-only\n") || !strings.Contains(got, "\ncx-1\n") {
+		t.Errorf("the switch to plan didn't resume cx-1 read-only:\n%s", got)
+	}
+}
+
+func TestStartTmuxRefusesAnUnknownAgent(t *testing.T) {
+	root, _ := setupProject(t)
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := e.CreateTask("Saved by a newer drover", "")
+	e.with(func() {
+		task.Sessions = map[string]*store.Session{store.MainSession: {Key: store.MainSession, Agent: "gemini", Tmux: e.tmuxName(task), Status: store.StatusQueued}}
+	})
+	dir := t.TempDir()
+	err = e.startTmux(task, store.MainSession, root, harness.Launch{Exe: e.exe, Dir: dir, Events: filepath.Join(dir, "events.jsonl")})
+	if err == nil || !strings.Contains(err.Error(), "gemini") {
+		t.Errorf("startTmux = %v, want it to refuse the unknown agent", err)
+	}
+	if s := e.Snapshot().Tasks[0].Sessions[store.MainSession]; s.Status != store.StatusExited || tmux.Has(s.Tmux) {
+		t.Errorf("status %s, pane up %t; want no agent and an exited session", s.Status, tmux.Has(s.Tmux))
 	}
 }
