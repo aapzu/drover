@@ -70,6 +70,8 @@ type Harness interface {
 	Running() map[string]claude.Live
 	Ask(ctx context.Context, dir, model, prompt string) (string, error)
 	ResumeCommand(id string) string
+	// Models are the models to offer for a new card.
+	Models(ctx context.Context) ([]string, error)
 }
 
 // For returns the harness called name, "" being Claude Code. An unknown name,
@@ -135,6 +137,10 @@ func (claudeHarness) Ask(ctx context.Context, dir, model, prompt string) (string
 
 func (claudeHarness) ResumeCommand(id string) string { return "claude --resume " + id }
 
+func (claudeHarness) Models(context.Context) ([]string, error) {
+	return []string{"opus", "sonnet", "haiku"}, nil
+}
+
 type codexHarness struct{}
 
 func (codexHarness) Name() string { return Codex }
@@ -182,6 +188,8 @@ func (codexHarness) Ask(ctx context.Context, dir, model, prompt string) (string,
 
 func (codexHarness) ResumeCommand(id string) string { return "codex resume " + id }
 
+func (codexHarness) Models(ctx context.Context) ([]string, error) { return codex.Models(ctx) }
+
 type unknownHarness string
 
 func (h unknownHarness) Name() string { return string(h) }
@@ -207,3 +215,5 @@ func (h unknownHarness) Ask(context.Context, string, string, string) (string, er
 }
 
 func (h unknownHarness) ResumeCommand(id string) string { return string(h) + " " + id }
+
+func (unknownHarness) Models(context.Context) ([]string, error) { return nil, nil }

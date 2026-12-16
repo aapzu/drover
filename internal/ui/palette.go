@@ -29,7 +29,7 @@ var paletteActions = map[string]func(Model) (tea.Model, tea.Cmd){
 
 var paletteCommands = []paletteCommand{
 	{"New card with an agent", "n"},
-	{"New card with options: model and labels", newModelKey},
+	{"New card with options: agent, model and labels", newModelKey},
 	{"New review card with an agent", newReviewKey},
 	{"Attach to the agent's terminal, starting it if needed", "enter"},
 	{"Type into the agent from the preview", "tab"},

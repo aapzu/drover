@@ -217,3 +217,14 @@ func TestWithOwnInstructions(t *testing.T) {
 		t.Errorf("an unreadable config: %q", got)
 	}
 }
+
+func TestModels(t *testing.T) {
+	bin := t.TempDir()
+	catalog := `{"models":[{"slug":"gpt-b","visibility":"list"},{"slug":"hidden","visibility":"hide"},{"slug":"gpt-a","visibility":"list"}]}`
+	os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\n[ \"$1 $2\" = \"debug models\" ] && echo '"+catalog+"'\n"), 0o755)
+	t.Setenv("PATH", bin)
+	got, err := Models(context.Background())
+	if err != nil || !slices.Equal(got, []string{"gpt-b", "gpt-a"}) {
+		t.Errorf("Models = %q, %v; want the listed ones in catalog order", got, err)
+	}
+}

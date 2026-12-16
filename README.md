@@ -68,8 +68,9 @@ Then bring in the Claude Code work you already have:
    switches to [Linear](#linear) or [GitHub](#github-issues) issues and
    [PRs to review](#importing-prs-to-review).
 2. Or press `n` to start a new card with an agent, or `ctrl+n` to start one
-   in the [review lane](#the-review-lane). `K` starts a card with options: a
-   model it keeps in every column, and [labels](#labels). For a throwaway session with no
+   in the [review lane](#the-review-lane). `K` starts a card with options: its
+   agent, Claude Code or [Codex](#codex), a model it keeps in every column, and
+   [labels](#labels). For a throwaway session with no
    card, column or PR, press `w` and then `n` to start a
    [quick task](#quick-tasks).
 
@@ -321,8 +322,8 @@ cards by them.
 - `#` opens the label picker for the card, or for every selected card. Type to
   filter, enter adds or removes the label under the cursor, and enter on a name
   no card has yet creates it. `esc` closes it.
-- `K` starts a card with labels, comma-separated; `tab` completes the ones on the
-  board.
+- `K` starts a card with labels: type one and press `enter` or `,`; the board's
+  labels complete as you type, and `backspace` removes the last one.
 - `drover label 4 +bug -wip` adds and removes labels from a shell, and
   `drover add -l bug` adds a card with one. See [Command line](#command-line).
 - Importing a [Linear](#linear) or [GitHub](#github-issues) issue or a
@@ -413,8 +414,9 @@ the agent, and shows the wait instead of plain idle:
 
 Cards run on Claude Code unless you pick Codex. `defaultAgent` sets the harness
 of new cards, and a card keeps the one it started on in every column, because a
-conversation can't move between them. `K` takes `codex` or `codex:<model>` for
-one card, and `drover add --agent codex` does the same from the shell.
+conversation can't move between them. `K` picks the agent and model of
+one card from a list: Codex's are the ones `codex debug models` lists, and you can
+type any other. `drover add --agent codex` does the same from the shell.
 
 ```json
 {

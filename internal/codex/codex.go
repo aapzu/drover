@@ -274,3 +274,27 @@ func WithOwnInstructions(prompt string) string {
 	}
 	return own + "\n\n" + prompt
 }
+
+// Models are the models Codex lists in its picker, as its catalog orders them.
+func Models(ctx context.Context) ([]string, error) {
+	out, err := exec.CommandContext(ctx, "codex", "debug", "models").Output()
+	if err != nil {
+		return nil, fmt.Errorf("codex debug models: %w", err)
+	}
+	var catalog struct {
+		Models []struct {
+			Slug       string `json:"slug"`
+			Visibility string `json:"visibility"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(out, &catalog); err != nil {
+		return nil, fmt.Errorf("codex debug models: %w", err)
+	}
+	var models []string
+	for _, m := range catalog.Models {
+		if m.Visibility == "list" && m.Slug != "" {
+			models = append(models, m.Slug)
+		}
+	}
+	return models, nil
+}
