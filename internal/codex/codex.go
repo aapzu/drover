@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -64,7 +63,7 @@ func (l Launch) Argv() []string {
 // HookArgs are the -c overrides that send every hook event to `<exe>
 // hook-env`, which appends it to the file in $DROVER_EVENTS.
 func HookArgs(exe string) []string {
-	command := tomlString(fmt.Sprintf("if [ -x %[1]s ]; then exec %[1]s hook-env; else exec drover hook-env; fi", claude.ShellQuote(exe)))
+	command := tomlString(claude.HookCommand(exe, "hook-env"))
 	var args []string
 	for _, name := range hookEvents {
 		matcher := ""
@@ -95,11 +94,6 @@ func modeArgs(mode string) []string {
 		return []string{"--dangerously-bypass-approvals-and-sandbox"}
 	}
 	return nil
-}
-
-// PermissionModes are the drover modes modeArgs maps.
-func PermissionModes() []string {
-	return []string{"plan", "default", "acceptEdits", "auto", "dontAsk", "bypassPermissions"}
 }
 
 // Efforts are the values model_reasoning_effort takes; not every model takes
@@ -170,17 +164,38 @@ func LastAssistantText(path string) string {
 	return ""
 }
 
+// interruptTail is how much of the rollout's end Interrupted reads; the last
+// turn event is near it.
+const interruptTail = 64 << 10
+
 // Interrupted reports whether the rollout's last turn event is an abort
 // recorded after the given time. Codex fires no Stop hook for it.
 func Interrupted(path string, after time.Time) bool {
-	data, err := os.ReadFile(path)
-	if err != nil || !bytes.HasSuffix(data, []byte("\n")) {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	start := max(0, info.Size()-interruptTail)
+	data := make([]byte, info.Size()-start)
+	if _, err := f.ReadAt(data, start); err != nil && err != io.EOF {
+		return false
+	}
+	// A line still being written is unsettled; the next poll sees it whole.
+	if !bytes.Contains(data, []byte("turn_aborted")) || !bytes.HasSuffix(data, []byte("\n")) {
 		return false
 	}
 	lines := bytes.Split(bytes.TrimSuffix(data, []byte("\n")), []byte("\n"))
 	for i := len(lines) - 1; i >= 0; i-- {
+		if !bytes.Contains(lines[i], []byte(`"event_msg"`)) {
+			continue
+		}
 		var l rolloutLine
-		if json.Unmarshal(lines[i], &l) != nil || l.Type != "event_msg" {
+		if json.Unmarshal(lines[i], &l) != nil {
 			continue
 		}
 		switch l.Payload.Type {
@@ -192,27 +207,6 @@ func Interrupted(path string, after time.Time) bool {
 		}
 	}
 	return false
-}
-
-// Home is where Codex keeps its state, honouring CODEX_HOME.
-func Home() string {
-	if dir := os.Getenv("CODEX_HOME"); dir != "" {
-		return dir
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".codex")
-}
-
-// RolloutPath finds the rollout file of session id, or "" if there is none.
-func RolloutPath(id string) string {
-	if id == "" {
-		return ""
-	}
-	matches, _ := filepath.Glob(filepath.Join(Home(), "sessions", "*", "*", "*", "rollout-*-"+id+".jsonl"))
-	if len(matches) == 0 {
-		return ""
-	}
-	return matches[len(matches)-1]
 }
 
 func lastLine(s string) string { return s[strings.LastIndexByte(s, '\n')+1:] }

@@ -111,9 +111,9 @@ func PlanGatePath(eventsPath string) string {
 // eventsPath through `<exe> hook`, and hold the agent after ExitPlanMode while
 // the plan gate exists. Claude merges it with the user's settings.
 func WriteSettings(settingsPath, exe, eventsPath string) error {
-	command := hookCommand(exe, "hook", eventsPath)
+	command := HookCommand(exe, "hook "+ShellQuote(eventsPath))
 	hook := []map[string]any{{"type": "command", "command": command, "timeout": 10}}
-	gate := hookCommand(exe, "hook-gate", PlanGatePath(eventsPath))
+	gate := HookCommand(exe, "hook-gate "+ShellQuote(PlanGatePath(eventsPath)))
 	hooks := map[string]any{}
 	for _, name := range hookEvents {
 		entry := map[string]any{"hooks": hook}
@@ -144,10 +144,10 @@ func WriteSettings(settingsPath, exe, eventsPath string) error {
 	return os.WriteFile(settingsPath, data, 0o644)
 }
 
-// hookCommand runs exe with args, or the drover on PATH once exe is gone, so a
-// running agent keeps reporting after the binary is moved.
-func hookCommand(exe, sub, file string) string {
-	args := sub + " " + ShellQuote(file)
+// HookCommand runs exe with args, already shell-quoted, or the drover on PATH
+// once exe is gone, so a running agent keeps reporting after the binary is
+// moved.
+func HookCommand(exe, args string) string {
 	return fmt.Sprintf("if [ -x %[1]s ]; then exec %[1]s %[2]s; else exec drover %[2]s; fi", ShellQuote(exe), args)
 }
 

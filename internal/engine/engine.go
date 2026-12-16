@@ -645,14 +645,9 @@ func (e *Engine) addTask(t *store.Task) *store.Task {
 // NewSession adds a card in the first column and starts its agent right away.
 func (e *Engine) NewSession() (*store.Task, error) { return e.NewSessionOn("", "") }
 
-// NewSessionWithModel is NewSession for a card that keeps model in every
-// column; an empty model follows the columns.
-func (e *Engine) NewSessionWithModel(model string) (*store.Task, error) {
-	return e.NewSessionOn("", model)
-}
-
-// NewSessionOn is NewSessionWithModel for a card on harness agent; "" is the
-// board's default.
+// NewSessionOn is NewSession for a card on harness agent, "" being the board's
+// default, that keeps model in every column; an empty model follows the
+// columns.
 func (e *Engine) NewSessionOn(agent, model string) (*store.Task, error) {
 	if !harness.Valid(agent) {
 		return nil, fmt.Errorf("unknown agent %q", agent)
@@ -1290,7 +1285,7 @@ func (e *Engine) SuspendAll() []Handoff {
 				h.SessionID = s.AgentSessionID
 				// Without a list of running sessions drover can't tell when you
 				// resume it elsewhere, so it can't guard the handoff.
-				s.HandedOff = harness.For(s.Agent).Running() != nil
+				s.HandedOff = harness.For(s.Agent).ListsRunning()
 				e.touch()
 			}
 			out = append(out, h)

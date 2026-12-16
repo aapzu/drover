@@ -59,8 +59,9 @@ type Harness interface {
 	MovesTranscript() bool
 	LastAssistantText(transcript string) string
 	Interrupted(transcript string, after time.Time) bool
-	// Running reports live sessions by id, or nil when the harness keeps no
-	// registry of them.
+	// ListsRunning reports whether Running lists the harness's live sessions;
+	// otherwise it returns nil.
+	ListsRunning() bool
 	Running() map[string]claude.Live
 	Ask(ctx context.Context, dir, model, prompt string) (string, error)
 	ResumeCommand(id string) string
@@ -117,6 +118,7 @@ func (claudeHarness) Interrupted(path string, after time.Time) bool {
 	return claude.Interrupted(path, after)
 }
 
+func (claudeHarness) ListsRunning() bool              { return true }
 func (claudeHarness) Running() map[string]claude.Live { return claude.Running() }
 
 func (claudeHarness) Ask(ctx context.Context, dir, model, prompt string) (string, error) {
@@ -153,12 +155,8 @@ func (codexHarness) PresetID() bool        { return false }
 func (codexHarness) SwitchesMode() bool    { return false }
 func (codexHarness) MovesTranscript() bool { return false }
 
-func (codexHarness) Transcript(reported, id, _ string) string {
-	if reported != "" {
-		return reported
-	}
-	return codex.RolloutPath(id)
-}
+// Transcript is the rollout Codex's hooks reported; every event names it.
+func (codexHarness) Transcript(reported, _, _ string) string { return reported }
 
 func (codexHarness) LastAssistantText(path string) string { return codex.LastAssistantText(path) }
 
@@ -166,6 +164,7 @@ func (codexHarness) Interrupted(path string, after time.Time) bool {
 	return codex.Interrupted(path, after)
 }
 
+func (codexHarness) ListsRunning() bool              { return false }
 func (codexHarness) Running() map[string]claude.Live { return nil }
 
 func (codexHarness) Ask(ctx context.Context, dir, model, prompt string) (string, error) {

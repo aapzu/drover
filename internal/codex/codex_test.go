@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/aapzu/drover/internal/claude"
 )
 
 func TestArgvFresh(t *testing.T) {
@@ -48,7 +50,7 @@ func TestModeArgs(t *testing.T) {
 		"dontAsk":           {"-s", "workspace-write", "-a", "never"},
 		"bypassPermissions": {"--dangerously-bypass-approvals-and-sandbox"},
 	}
-	for _, mode := range PermissionModes() {
+	for _, mode := range claude.PermissionModes() {
 		if got := modeArgs(mode); !slices.Equal(got, want[mode]) {
 			t.Errorf("mode %q: got %q, want %q", mode, got, want[mode])
 		}
@@ -171,21 +173,6 @@ func TestInterrupted(t *testing.T) {
 	)
 	if Interrupted(working, before) {
 		t.Error("a new prompt after the abort starts another turn")
-	}
-}
-
-func TestRolloutPath(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("CODEX_HOME", home)
-	dir := filepath.Join(home, "sessions", "2026", "12", "16")
-	os.MkdirAll(dir, 0o755)
-	want := filepath.Join(dir, "rollout-2026-12-16T10-00-00-abc.jsonl")
-	os.WriteFile(want, nil, 0o644)
-	if got := RolloutPath("abc"); got != want {
-		t.Errorf("got %q, want %q", got, want)
-	}
-	if RolloutPath("") != "" || RolloutPath("nope") != "" {
-		t.Error("an unknown session has no rollout")
 	}
 }
 

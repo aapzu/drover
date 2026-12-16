@@ -1601,7 +1601,7 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case "n":
-		return m, m.startSession("")
+		return m, m.startSession("", "")
 	case newModelKey:
 		return m, m.openNewModel()
 	case newReviewKey:

@@ -613,7 +613,7 @@ func TestHookCommandFallsBackToDroverOnPath(t *testing.T) {
 	events := filepath.Join(dir, "it's events.jsonl")
 
 	moved := filepath.Join(dir, "moved", "drover")
-	if out, err := exec.Command("sh", "-c", hookCommand(moved, "hook", events)).CombinedOutput(); err != nil {
+	if out, err := exec.Command("sh", "-c", HookCommand(moved, "hook "+ShellQuote(events))).CombinedOutput(); err != nil {
 		t.Fatalf("hook with a moved binary failed: %v: %s", err, out)
 	}
 	if got, _ := os.ReadFile(onPath); string(got) != "hook "+events+" " {
@@ -623,7 +623,7 @@ func TestHookCommandFallsBackToDroverOnPath(t *testing.T) {
 	os.Remove(onPath)
 	installed := filepath.Join(dir, "installed")
 	os.WriteFile(installed, []byte("#!/bin/sh\nexit 3\n"), 0o755)
-	err := exec.Command("sh", "-c", hookCommand(installed, "hook-gate", events)).Run()
+	err := exec.Command("sh", "-c", HookCommand(installed, "hook-gate "+ShellQuote(events))).Run()
 	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 3 {
 		t.Errorf("hook with the binary in place = %v, want its own exit code 3", err)
 	}

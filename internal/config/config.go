@@ -545,24 +545,15 @@ func (b *Board) validate() error {
 			return fmt.Errorf("config: assistantTools entry %q must be an MCP tool pattern starting with mcp__", t)
 		}
 	}
-	if b.DefaultAgent != "" && !slices.Contains(harness.Names, b.DefaultAgent) {
-		return fmt.Errorf("config: defaultAgent %q must be one of %s", b.DefaultAgent, strings.Join(harness.Names, ", "))
+	names := strings.Join(harness.Names, ", ")
+	if !harness.Valid(b.DefaultAgent) {
+		return fmt.Errorf("config: defaultAgent %q must be one of %s", b.DefaultAgent, names)
 	}
-	for name, a := range b.Agents {
-		if !slices.Contains(harness.Names, name) || name == harness.Claude {
-			return fmt.Errorf("config: agents key %q must be one of %s; Claude Code uses defaultModel", name, strings.Join(harness.Names[1:], ", "))
-		}
-		if err := validEffort(a.Effort); err != nil {
-			return fmt.Errorf("config: agents.%s.%w", name, err)
-		}
+	if err := validAgents("agents", "defaultModel", b.Agents); err != nil {
+		return err
 	}
-	for _, h := range []struct {
-		key string
-		h   *HelperAgent
-	}{{"helper", b.Helper}, {"assistant", b.Assistant}} {
-		if h.h != nil && h.h.Agent != "" && !slices.Contains(harness.Names, h.h.Agent) {
-			return fmt.Errorf("config: %s.agent %q must be one of %s", h.key, h.h.Agent, strings.Join(harness.Names, ", "))
-		}
+	if b.Helper != nil && !harness.Valid(b.Helper.Agent) {
+		return fmt.Errorf("config: helper.agent %q must be one of %s", b.Helper.Agent, names)
 	}
 	if b.Assistant != nil && b.Assistant.Agent != "" && b.Assistant.Agent != harness.Claude {
 		return fmt.Errorf("config: assistant.agent %q is not supported yet; the assistant runs on claude", b.Assistant.Agent)
@@ -582,13 +573,8 @@ func (b *Board) validate() error {
 		if c.Lane != "" && !c.InReviewLane() {
 			return fmt.Errorf("config: column %s has unknown lane %q, only %q is supported", c.ID, c.Lane, LaneReview)
 		}
-		for name := range c.AgentOverrides {
-			if !slices.Contains(harness.Names, name) || name == harness.Claude {
-				return fmt.Errorf("config: column %s agentOverrides key %q must be one of %s; Claude Code uses modelOverride and effortOverride", c.ID, name, strings.Join(harness.Names[1:], ", "))
-			}
-			if err := validEffort(c.AgentOverrides[name].Effort); err != nil {
-				return fmt.Errorf("config: column %s agentOverrides.%s.%w", c.ID, name, err)
-			}
+		if err := validAgents("column "+c.ID+" agentOverrides", "modelOverride and effortOverride", c.AgentOverrides); err != nil {
+			return err
 		}
 		if c.KeepAgent && (c.AutoSpawn || c.IsDone()) {
 			return fmt.Errorf("config: keepAgent column %s must not be autoSpawn or Done", c.ID)
@@ -678,11 +664,17 @@ func (b *Board) AgentSettings(c Column, agent string) AgentSettings {
 	return AgentSettings{Model: cmp.Or(col.Model, def.Model), Effort: cmp.Or(col.Effort, def.Effort)}
 }
 
-// validEffort checks a Codex effort, the only harness agents and
-// agentOverrides hold.
-func validEffort(effort string) error {
-	if effort != "" && !slices.Contains(codex.Efforts, effort) {
-		return fmt.Errorf("effort %q must be one of %s", effort, strings.Join(codex.Efforts, ", "))
+// validAgents checks the settings under key, which hold every harness but
+// Claude Code, whose settings are claudeKeys. Codex is the only one, so the
+// efforts are its.
+func validAgents(key, claudeKeys string, agents map[string]AgentSettings) error {
+	for name, a := range agents {
+		if name == "" || name == harness.Claude || !harness.Valid(name) {
+			return fmt.Errorf("config: %s key %q must be one of %s; Claude Code uses %s", key, name, strings.Join(harness.Names[1:], ", "), claudeKeys)
+		}
+		if a.Effort != "" && !slices.Contains(codex.Efforts, a.Effort) {
+			return fmt.Errorf("config: %s.%s.effort %q must be one of %s", key, name, a.Effort, strings.Join(codex.Efforts, ", "))
+		}
 	}
 	return nil
 }

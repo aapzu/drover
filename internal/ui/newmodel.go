@@ -44,7 +44,7 @@ func (m Model) updateNewModel(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.mode = modeBoard
-		return m, m.startSessionOn(agent, model)
+		return m, m.startSession(agent, model)
 	}
 	var cmd tea.Cmd
 	m.modelInput, cmd = m.modelInput.Update(msg)
@@ -64,12 +64,10 @@ func parseAgentModel(s string) (agent, model string) {
 	return "", s
 }
 
-// startSession starts a new card in the first column, on model when it is set
-// and on the columns' models otherwise.
-func (m *Model) startSession(model string) tea.Cmd { return m.startSessionOn("", model) }
-
-// startSessionOn is startSession on harness agent, or the board's default.
-func (m *Model) startSessionOn(agent, model string) tea.Cmd {
+// startSession starts a new card in the first column on harness agent, or the
+// board's default, and on model when it is set and on the columns' models
+// otherwise.
+func (m *Model) startSession(agent, model string) tea.Cmd {
 	on := strings.Trim(agent+" "+model, " ")
 	flash := "Starting a new session…"
 	if on != "" {

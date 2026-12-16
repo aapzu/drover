@@ -267,7 +267,7 @@ func buildCards(board *config.Board, tasks []*store.Task) []card {
 		owner := store.Owner(tasks, t)
 		c := card{Number: t.Number, Title: t.Title, Prompt: t.Prompt, Column: col.Name, ColumnID: col.ID, Branch: owner.Branch, Worktree: owner.WorktreePath, Agent: agentState(owner, col), Model: owner.Model, Harness: cmp.Or(owner.Agent, board.AgentName()), order: idx}
 		if s := owner.AgentSession(); s != nil {
-			c.Harness = cmp.Or(s.Agent, harness.Claude)
+			c.Harness = harness.For(s.Agent).Name()
 			if s.Started {
 				c.Session = s.AgentSessionID
 			}

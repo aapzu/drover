@@ -651,7 +651,7 @@ func TestNewSessionWithModelKeepsItsModelInEveryColumn(t *testing.T) {
 	}
 	runEngine(t, e)
 
-	task, err := e.NewSessionWithModel("haiku")
+	task, err := e.NewSessionOn("", "haiku")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -234,7 +234,7 @@ func (m Model) boardFooter() string {
 			if s.ModeInherited {
 				perm = ""
 			}
-			agent := cmp.Or(s.Agent, harness.Claude)
+			agent := harness.For(s.Agent).Name()
 			if agent == m.snap.Board.AgentName() {
 				agent = ""
 			}

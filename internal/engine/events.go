@@ -494,7 +494,7 @@ var reconcileGrace = 15 * time.Second
 // agent works. Called with mu held; reading the reply of a missed turn end is
 // returned as a follow-up.
 func (e *Engine) reconcileActivity(now time.Time) []func() {
-	live := map[string]map[string]claude.Live{}
+	var live map[string]claude.Live
 	var out []func()
 	for _, t := range e.state.Tasks {
 		for key, s := range t.Sessions {
@@ -504,13 +504,12 @@ func (e *Engine) reconcileActivity(now time.Time) []func() {
 			if _, launching := e.launching.Load(s.Tmux); launching {
 				continue
 			}
-			h := harness.For(s.Agent)
-			running, read := live[h.Name()]
-			if !read {
-				running = h.Running()
-				live[h.Name()] = running
+			if h := harness.For(s.Agent); !h.ListsRunning() {
+				continue
+			} else if live == nil {
+				live = h.Running()
 			}
-			l, ok := running[s.AgentSessionID]
+			l, ok := live[s.AgentSessionID]
 			if !ok || now.Sub(time.UnixMilli(l.StatusUpdatedAt)) < reconcileGrace {
 				continue
 			}
