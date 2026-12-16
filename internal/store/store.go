@@ -162,8 +162,8 @@ type Session struct {
 	// SpawnedAt is when drover last started the agent's process, which ends the
 	// session crons of the one before.
 	SpawnedAt time.Time `json:"spawnedAt,omitzero"`
-	// Resumed marks a process that took up an existing conversation, which
-	// restores the session crons it had.
+	// Resumed marks a process that took up an existing conversation, whose
+	// session crons Claude Code restored.
 	Resumed bool `json:"resumed,omitempty"`
 }
 

@@ -28,8 +28,7 @@ const (
 	fireSlack    = 90 * time.Second
 	overdueGrace = 2 * time.Minute
 	maxGrace     = 15 * time.Minute
-	// cronMaxAge is when Claude Code ends a recurring session cron on its own.
-	cronMaxAge = 30 * 24 * time.Hour
+	cronMaxAge   = 30 * 24 * time.Hour
 )
 
 // ApplySchedule records a schedule tool call.
@@ -52,8 +51,7 @@ func (s *Session) ApplySchedule(c claude.ScheduleCall) {
 // already knows, which hooks reported and may have moved on, a one-shot whose
 // run is long past, and a run that died with an earlier Claude process, which
 // is one made before SpawnedAt or, for a session that has none, a day ago.
-// Resuming the conversation restores its crons, but not its wakeups or the
-// recurring crons Claude Code expired; a restored cron skips the runs it missed.
+// A resumed conversation keeps its unexpired crons, moved to their next run.
 func (s *Session) ApplyScanned(c claude.ScheduleCall, now time.Time) bool {
 	if !c.Delete {
 		started := s.SpawnedAt
