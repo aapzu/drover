@@ -1902,6 +1902,9 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "v":
 		m.prefs.ShowArchived = !m.prefs.ShowArchived
 		m.savePrefs()
+	case "d":
+		m.prefs.ShowCost = !m.prefs.ShowCost
+		m.savePrefs()
 	case "f":
 		id := cols[m.col].ID
 		if m.prefs.CollapsedColumns[id] {

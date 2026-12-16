@@ -66,6 +66,7 @@ var paletteCommands = []paletteCommand{
 	{"Change column settings in the config that holds the columns", "O"},
 	{"Task details and activity log", "i"},
 	{"Usage and cost", "$"},
+	{"Show or hide each card's cost", "d"},
 	{"Timeline of the runs agents have scheduled", scheduleKey},
 	{"Import agents, sessions, Linear or GitHub issues or PRs to review", "I"},
 	{"Toggle live preview", "p"},

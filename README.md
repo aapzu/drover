@@ -297,8 +297,8 @@ When an Executing agent finishes a turn and its reply asks you for something it 
   once its plan is approved.
 - **Context and cost.** After each turn the board reads the conversation's
   transcript. Cards show how full the agent's context is, like `42%`. Press
-  `$` for each card's estimated cost at list prices and the board's total;
-  prices are shown nowhere else.
+  `$` for each card's estimated cost at list prices and the board's total,
+  or `d` to show each card's cost on the board too.
 - **Agents know the board.** Each agent gets `--append-system-prompt` telling
   it that it runs on a drover board, that its card number is in its
   `$DROVER_TASK_NUMBER` environment variable, its labels in
