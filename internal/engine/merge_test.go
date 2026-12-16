@@ -228,15 +228,15 @@ func TestMergePRAddsToTheMergeQueueWithoutAMergeMethod(t *testing.T) {
 	}
 }
 
-func TestPlanMergeFailsWhenTheMergeQueueCannotBeRead(t *testing.T) {
+func TestPlanMergeStillMergesWhenTheMergeQueueCannotBeRead(t *testing.T) {
 	pathGh(t, `case "$*" in
 *"pr view"*) echo '`+prView("OPEN", "CLEAN", "")+`';;
 *autoMergeAllowed*) echo '`+squashOnly+`';;
-*isInMergeQueue*) echo 'no access' >&2; exit 1;;
+*isInMergeQueue*) echo "Field 'isMergeQueueEnabled' doesn't exist" >&2; exit 1;;
 esac`)
 	e := boardEngine(t, prFlowBoard)
-	if _, err := e.PlanMerge(prCard(e).ID); err == nil || !strings.Contains(err.Error(), "no access") {
-		t.Errorf("err = %v, want the merge queue lookup's error", err)
+	if plan, err := e.PlanMerge(prCard(e).ID); err != nil || plan.Action != gh.MergeNow {
+		t.Errorf("plan %+v, %v; want a plain merge", plan, err)
 	}
 }
 
