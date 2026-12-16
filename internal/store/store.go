@@ -100,9 +100,10 @@ type Task struct {
 	CreatedAt     time.Time           `json:"createdAt"`
 	UpdatedAt     time.Time           `json:"updatedAt"`
 	// Archived cards stay in Done but are hidden from the board.
-	Archived bool `json:"archived,omitempty"`
-	Hidden   bool `json:"hidden,omitempty"`
-	Pinned   bool `json:"pinned,omitempty"`
+	Archived bool     `json:"archived,omitempty"`
+	Hidden   bool     `json:"hidden,omitempty"`
+	Pinned   bool     `json:"pinned,omitempty"`
+	Labels   []string `json:"labels,omitempty"`
 }
 
 type Session struct {
@@ -292,6 +293,7 @@ func (t *Task) Clone() *Task {
 	}
 	c.Log = append([]LogEntry(nil), t.Log...)
 	c.SeenPRs = slices.Clone(t.SeenPRs)
+	c.Labels = slices.Clone(t.Labels)
 	if t.Issue != nil {
 		issue := *t.Issue
 		c.Issue = &issue

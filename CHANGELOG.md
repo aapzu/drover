@@ -2,6 +2,18 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.44.0](https://github.com/aapzu/drover/compare/v0.43.1...v0.44.0) - 2026-12-16
+
+- Press `d` to show each card's estimated cost on the board.
+
+## [0.43.1](https://github.com/aapzu/drover/compare/v0.43.0...v0.43.1) - 2026-12-16
+
+- Selected cards no longer show a linked PR's raw URL in their title.
+
+## [0.43.0](https://github.com/aapzu/drover/compare/v0.42.1...v0.43.0) - 2026-12-15
+
+- Label cards: `#` adds and removes labels, `K` starts a card with a model and labels, `drover label` changes them from a shell, imports copy Linear and GitHub labels, and agents get theirs in `$DROVER_TASK_LABELS`.
+
 ## [0.42.1](https://github.com/aapzu/drover/compare/v0.42.0...v0.42.1) - 2026-12-15
 
 - Hiding, archiving or deleting a card keeps the selection next to it instead of jumping to the top of the column
