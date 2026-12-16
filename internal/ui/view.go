@@ -76,6 +76,8 @@ func (m Model) View() string {
 		switch m.mode {
 		case modeMove:
 			body = m.place(bodyHeight, m.renderMovePicker())
+		case modeLabels:
+			body = m.place(bodyHeight, m.renderLabelPicker())
 		case modePalette:
 			body = m.place(bodyHeight, m.renderPalette(bodyHeight))
 		case modeConfig:
@@ -177,7 +179,11 @@ func (m Model) renderFooter() string {
 		return " " + bold.Render("Rename ›") + " " + m.renameInput.View()
 	}
 	if m.mode == modeNewModel {
-		return " " + bold.Render("New card on model ›") + " " + m.modelInput.View()
+		model, labels := bold.Render("model"), muted.Render("labels")
+		if m.labelsFocus {
+			model, labels = muted.Render("model"), bold.Render("labels")
+		}
+		return " " + bold.Render("New card ›") + " " + model + " " + m.modelInput.View() + "  " + labels + " " + m.newLabels.View()
 	}
 	if m.mode == modeFilter {
 		return " " + bold.Render("Filter ›") + " " + m.filterInput.View()
@@ -198,6 +204,7 @@ func (m Model) renderFooter() string {
 		modeQuick:       "QUICK TASKS: ↑↓ select  enter attach  n new  x close  w hide panel  esc back to board",
 		modeForm:        "tab switch field  ctrl+s save  esc cancel",
 		modeMove:        "↑↓ select  enter move  1-9 jump  any other key cancels",
+		modeLabels:      "↑↓ select  type to filter or name a label  enter add or remove  esc done",
 		modeConfirm:     "y confirm  any other key cancels",
 		modeReviewLevel: "↑↓ select  enter start  1-5 pick  esc cancel",
 		modeDetail:      "↑↓ scroll  esc close",
@@ -533,7 +540,7 @@ func (m Model) renderCard(t *store.Task, width int, active, dragged bool, folded
 		status := strings.TrimSpace(group + " " + m.status(t))
 		line := ansi.Truncate(title, max(1, content-lipgloss.Width(status)-1), "…")
 		if active {
-			line = activeText.Render(line)
+			line = renderAroundLinks(activeText, line)
 		}
 		if status != "" {
 			line += strings.Repeat(" ", max(1, content-lipgloss.Width(line)-lipgloss.Width(status))) + status
@@ -547,10 +554,10 @@ func (m Model) renderCard(t *store.Task, width int, active, dragged bool, folded
 		line2 = ansi.Truncate(strings.Join(wrapped[1:], " "), content, "…")
 	}
 	if active {
-		line1, line2 = activeText.Render(line1), activeText.Render(line2)
+		line1, line2 = renderAroundLinks(activeText, line1), renderAroundLinks(activeText, line2)
 	}
 	var meta []string
-	for _, part := range []string{group, m.status(t), m.cardRef(t)} {
+	for _, part := range []string{group, m.status(t), m.cardRef(t), m.labelChips(t.Labels)} {
 		if part != "" {
 			meta = append(meta, part)
 		}
@@ -692,6 +699,20 @@ func linkPRs(title, repoURL string, pr *store.PR) string {
 		end = loc[3]
 	}
 	return b.String() + title[end:]
+}
+
+var hyperlink = regexp.MustCompile("\x1b\\]8;[^\x07\x1b]*(?:\x07|\x1b\\\\)")
+
+// renderAroundLinks renders s in style without splitting its hyperlinks, which
+// lipgloss does when it underlines text rune by rune.
+func renderAroundLinks(style lipgloss.Style, s string) string {
+	var b strings.Builder
+	end := 0
+	for _, loc := range hyperlink.FindAllStringIndex(s, -1) {
+		b.WriteString(style.Render(s[end:loc[0]]) + s[loc[0]:loc[1]])
+		end = loc[1]
+	}
+	return b.String() + style.Render(s[end:])
 }
 
 // cardRef is the card's PR, or the branch its agent works on.
@@ -970,7 +991,7 @@ var helpKeys = [][2]string{
 	{"ctrl+a", "select every card in the column, or unselect them if all are"},
 	{"esc", "clear the selection, or the filter"},
 	{"n", "new card with an agent in the first column"},
-	{newModelKey, "new card with an agent on a model you pick; it keeps that model in every column"},
+	{newModelKey, "new card with options: a model it keeps in every column, and labels (tab switches field)"},
 	{newReviewKey, "new card with an agent in the review lane"},
 	{"e", "edit title and prompt"},
 	{"E", "rename card; suggests a title unless you type"},
@@ -985,7 +1006,7 @@ var helpKeys = [][2]string{
 	{":", "open and type into the assistant panel (Ctrl-q returns to the board and hides it)"},
 	{"N", "start a new assistant conversation"},
 	{"Z", "show the assistant panel fullscreen (Ctrl-q or a click on its top border leaves it)"},
-	{"/", "filter cards by number, title, branch, issue, PR link, author or state (esc clears)"},
+	{"/", "filter cards by number, title, branch, label, issue, PR link, author or state (esc clears)"},
 	{"u", "update the worktree from its base branch; acts on all selected cards"},
 	{mergeKey, "merge the card's PR, turn auto merge on or off, or approve a PR you review (asks first; the footer says which)"},
 	{"p", "toggle live preview"},
@@ -1005,6 +1026,7 @@ var helpKeys = [][2]string{
 	{"b", "hide or unhide a card in any column (its worktree and agent are untouched); acts on all selected cards"},
 	{"B", "show or hide hidden cards"},
 	{"P", "pin or unpin a card to the top of its column; acts on all selected cards"},
+	{labelKey, "add or remove labels; acts on all selected cards"},
 	{"A", "archive or restore a card in Done; acts on all selected cards"},
 	{"C", "archive every card in Done"},
 	{"v", "show or hide archived cards"},
@@ -1097,6 +1119,7 @@ func (m Model) renderDetail(t *store.Task) string {
 		}
 	}
 	field("Column", col.Name)
+	field("Labels", m.labelChips(t.Labels))
 	if t.Quick {
 		field("Kind", "quick task")
 	}

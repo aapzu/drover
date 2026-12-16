@@ -82,6 +82,8 @@ func (e *Engine) applyRequest(p inbox.Pending) (res inbox.Result) {
 		res, err = e.inboxSuspend(r)
 	case inbox.OpResume:
 		res, err = e.inboxResume(r)
+	case inbox.OpLabel:
+		res, err = e.inboxLabel(r)
 	default:
 		err = fmt.Errorf("unknown request %q", r.Op)
 	}
@@ -122,14 +124,14 @@ func (e *Engine) inboxAdd(r inbox.Request) (inbox.Result, error) {
 		}
 	}
 	if r.Linear != "" {
-		return e.inboxImport(r.Linear, deref(r.Model), first, col)
+		return e.inboxImport(r.Linear, deref(r.Model), r.Labels, first, col)
 	}
 	title := strings.TrimSpace(deref(r.Title))
 	if title == "" {
 		return inbox.Result{}, errors.New("a card needs a title")
 	}
-	task := e.addTask(&store.Task{Title: title, Prompt: deref(r.Prompt), ColumnID: col.ID, Model: deref(r.Model)})
-	res := inbox.Result{Number: task.Number, Title: task.Title, Column: col.Name}
+	task := e.addTask(&store.Task{Title: title, Prompt: deref(r.Prompt), ColumnID: col.ID, Model: deref(r.Model), Labels: store.NormalizeLabels(r.Labels)})
+	res := inbox.Result{Number: task.Number, Title: task.Title, Column: col.Name, Labels: task.Labels}
 	switch {
 	case col.ID == first.ID:
 	case col.IsAgent():
@@ -150,13 +152,14 @@ func (e *Engine) inboxAdd(r inbox.Request) (inbox.Result, error) {
 // inboxImport imports the Linear issue into the first column and moves it to
 // col. The card stays in the first column when the move fails, because a card
 // that holds an issue is never discarded.
-func (e *Engine) inboxImport(ref, model string, first, col config.Column) (inbox.Result, error) {
+func (e *Engine) inboxImport(ref, model string, labels []string, first, col config.Column) (inbox.Result, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	issue, err := e.LinearIssue(ctx, ref)
 	if err != nil {
 		return inbox.Result{}, err
 	}
+	issue.Labels = append(issue.Labels, labels...)
 	added := e.ImportIssues([]Issue{issue})
 	if len(added) == 0 {
 		return inbox.Result{}, fmt.Errorf("%s is already on the board", issue.Key)
@@ -168,7 +171,7 @@ func (e *Engine) inboxImport(ref, model string, first, col config.Column) (inbox
 			logModel(task)
 		})
 	}
-	res := inbox.Result{Number: task.Number, Title: task.Title, Column: first.Name}
+	res := inbox.Result{Number: task.Number, Title: task.Title, Column: first.Name, Labels: task.Labels}
 	if col.ID == first.ID {
 		return res, nil
 	}
@@ -177,6 +180,16 @@ func (e *Engine) inboxImport(ref, model string, first, col config.Column) (inbox
 	}
 	res.Column = col.Name
 	return res, nil
+}
+
+func (e *Engine) inboxLabel(r inbox.Request) (inbox.Result, error) {
+	res := inbox.Result{Number: r.Number}
+	id, err := e.taskID(r.Number)
+	if err != nil {
+		return res, err
+	}
+	res.Labels, err = e.SetLabels(id, r.Labels, r.Unlabels)
+	return res, err
 }
 
 func (e *Engine) inboxMove(r inbox.Request) (inbox.Result, error) {
