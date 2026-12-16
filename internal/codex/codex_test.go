@@ -228,3 +228,12 @@ func TestModels(t *testing.T) {
 		t.Errorf("Models = %q, %v; want the listed ones in catalog order", got, err)
 	}
 }
+
+func TestArgvTurnsOffSubagents(t *testing.T) {
+	for _, l := range []Launch{{Exe: "/d"}, {Exe: "/d", Resume: true, SessionID: "cx-1"}} {
+		argv := strings.Join(l.Argv(), " ")
+		if !strings.Contains(argv+" ", " -c agents.enabled=false --disable multi_agent_v2 ") {
+			t.Errorf("resume %t leaves subagents on: %s", l.Resume, argv)
+		}
+	}
+}

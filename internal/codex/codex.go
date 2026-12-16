@@ -45,6 +45,7 @@ func (l Launch) Argv() []string {
 		argv = append(argv, "resume")
 	}
 	argv = append(argv, HookArgs(l.Exe)...)
+	argv = append(argv, noAgents...)
 	argv = append(argv, modeArgs(l.PermissionMode)...)
 	if l.Model != "" {
 		argv = append(argv, "-m", l.Model)
@@ -78,6 +79,10 @@ func HookArgs(exe string) []string {
 	}
 	return args
 }
+
+// noAgents turns off Codex's subagents, which drover doesn't track: agents.enabled
+// removes their tools unless multi_agent_v2 is on.
+var noAgents = []string{"-c", "agents.enabled=false", "--disable", "multi_agent_v2"}
 
 // modeArgs maps drover's permission modes, which are Claude Code's, onto
 // Codex's sandbox and approval policy. Codex has no plan launch mode, so plan

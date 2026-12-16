@@ -447,6 +447,8 @@ type any other. `drover add --agent codex` does the same from the shell.
   When a Codex card reports nothing for 20 seconds, drover tells you that it
   waits for you. In drover's sessions these hooks replace hooks for the same
   events that you define inline in `config.toml`.
+- **Subagents** are off in drover's Codex sessions (`-c agents.enabled=false
+  --disable multi_agent_v2`): drover can't see or wait for them.
 - **Instructions**: drover gives Codex its board prompt as
   `developer_instructions`, after the `developer_instructions` in your
   `config.toml`.
