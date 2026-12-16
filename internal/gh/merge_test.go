@@ -12,10 +12,14 @@ func TestMergeActionPicksWhatMergingWouldDo(t *testing.T) {
 	for name, tc := range map[string]struct {
 		pr          PR
 		autoAllowed bool
+		queue       bool
 		want        MergeAction
 		reason      string
 	}{
 		"a clean PR merges now":                                           {pr: PR{State: "OPEN", MergeStateStatus: "CLEAN"}, want: MergeNow},
+		"a clean PR joins the merge queue":                                {pr: PR{State: "OPEN", MergeStateStatus: "CLEAN"}, queue: true, want: MergeEnqueue},
+		"failing optional checks join the merge queue":                    {pr: PR{State: "OPEN", MergeStateStatus: "UNSTABLE"}, queue: true, want: MergeEnqueue},
+		"a blocked PR auto merges even with a merge queue":                {pr: PR{State: "OPEN", MergeStateStatus: "BLOCKED"}, autoAllowed: true, queue: true, want: MergeAuto},
 		"a PR with hooks merges now":                                      {pr: PR{State: "OPEN", MergeStateStatus: "HAS_HOOKS"}, want: MergeNow},
 		"failing optional checks still merge":                             {pr: PR{State: "OPEN", MergeStateStatus: "UNSTABLE"}, want: MergeNow},
 		"a blocked PR auto merges":                                        {pr: PR{State: "OPEN", MergeStateStatus: "BLOCKED"}, autoAllowed: true, want: MergeAuto},
@@ -31,7 +35,7 @@ func TestMergeActionPicksWhatMergingWouldDo(t *testing.T) {
 		"a PR gh gave no status for":          {pr: PR{State: "OPEN"}, reason: "hasn't worked out"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, reason := tc.pr.MergeAction(tc.autoAllowed)
+			got, reason := tc.pr.MergeAction(tc.autoAllowed, tc.queue)
 			if got != tc.want || !strings.Contains(reason, tc.reason) {
 				t.Errorf("MergeAction = %q, %q; want %q, a reason containing %q", got, reason, tc.want, tc.reason)
 			}
@@ -53,6 +57,7 @@ func TestEachActionReadsAsAHintPromptAndReport(t *testing.T) {
 		MergeNow:        {"merge", "merging", "Merge PR #7 (squash)? (y/N)", "Merging PR #7"},
 		MergeAuto:       {"auto merge", "enabling auto merge", "Auto merge PR #7 (squash) once its requirements are met? (y/N)", "PR #7 merges once its requirements are met"},
 		MergeCancelAuto: {"cancel auto merge", "cancelling auto merge", "Cancel auto merge on PR #7? (y/N)", "Cancelled auto merge on PR #7"},
+		MergeEnqueue:    {"add to merge queue", "queueing", "Add PR #7 to the merge queue? (y/N)", "Added PR #7 to the merge queue"},
 	} {
 		got := [4]string{a.Label(), a.Busy(), a.Prompt(7, "squash"), a.Done(7)}
 		if got != want {
@@ -94,6 +99,7 @@ func TestMergeRunsGhPrMergeWithTheRightFlags(t *testing.T) {
 		want   []string
 	}{
 		"merge now":            {MergeNow, "abc", []string{"pr", "merge", url, "--squash", "--match-head-commit", "abc"}},
+		"queue":                {MergeEnqueue, "abc", []string{"pr", "merge", url, "--match-head-commit", "abc"}},
 		"auto merge":           {MergeAuto, "abc", []string{"pr", "merge", url, "--auto", "--squash", "--match-head-commit", "abc"}},
 		"cancel auto":          {MergeCancelAuto, "abc", []string{"pr", "merge", url, "--disable-auto"}},
 		"cancel needs no head": {MergeCancelAuto, "", []string{"pr", "merge", url, "--disable-auto"}},
@@ -127,7 +133,7 @@ func TestMergeReportsGhsError(t *testing.T) {
 
 func TestMergeRefusesToMergeWithoutAHeadCommitToGuardIt(t *testing.T) {
 	fakeGh(t, "exit 0")
-	for _, a := range []MergeAction{MergeNow, MergeAuto} {
+	for _, a := range []MergeAction{MergeNow, MergeAuto, MergeEnqueue} {
 		err := Merge(t.TempDir(), "https://github.com/acme/widgets/pull/42", a, RepoSettings{}, "")
 		if err == nil || !strings.Contains(err.Error(), "no head commit") {
 			t.Errorf("%q without a head: err = %v", a, err)

@@ -202,7 +202,7 @@ var number = regexp.MustCompile(`/pull/(\d+)$`)
 
 var prURL = regexp.MustCompile(`^https?://([^/]+)/([^/]+)/([^/]+)/pull/\d+$`)
 
-const mergeQueueQuery = `query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){isInMergeQueue}}}`
+const mergeQueueQuery = `query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){isInMergeQueue isMergeQueueEnabled}}}`
 
 // repoGraphQL runs a GraphQL query against the repository of the pull request
 // at url and returns what the jq filter selects. The query takes $o (owner) and
@@ -216,19 +216,28 @@ func repoGraphQL(dir, url, query, jq string, extra ...string) ([]byte, error) {
 	return run(dir, "gh api graphql", append(args, "--jq", jq)...)
 }
 
-// InMergeQueue reports whether the pull request at url waits in its
-// repository's merge queue.
-func InMergeQueue(dir, url string) (bool, error) {
-	out, err := repoGraphQL(dir, url, mergeQueueQuery, ".data.repository.pullRequest.isInMergeQueue", "-F", "n="+strconv.Itoa(Number(url)))
+// MergeQueueState is how the merge queue of a pull request's base branch
+// stands for it.
+type MergeQueueState struct {
+	Enabled bool
+	Queued  bool
+}
+
+// MergeQueue reports whether the base branch of the pull request at url has a
+// merge queue and whether the pull request waits in it.
+func MergeQueue(dir, url string) (MergeQueueState, error) {
+	out, err := repoGraphQL(dir, url, mergeQueueQuery, ".data.repository.pullRequest", "-F", "n="+strconv.Itoa(Number(url)))
 	if err != nil {
-		return false, err
+		return MergeQueueState{}, err
 	}
-	switch got := strings.TrimSpace(string(out)); got {
-	case "true", "false":
-		return got == "true", nil
-	default:
-		return false, fmt.Errorf("gh api graphql: unexpected isInMergeQueue %q", got)
+	var got struct {
+		Queued  *bool `json:"isInMergeQueue"`
+		Enabled *bool `json:"isMergeQueueEnabled"`
 	}
+	if err := json.Unmarshal(out, &got); err != nil || got.Queued == nil || got.Enabled == nil {
+		return MergeQueueState{}, fmt.Errorf("gh api graphql: unexpected merge queue state %q", strings.TrimSpace(string(out)))
+	}
+	return MergeQueueState{Enabled: *got.Enabled, Queued: *got.Queued}, nil
 }
 
 // RepoOf names the repository of the pull request at url as host/owner/name,

@@ -396,11 +396,10 @@ func (e *Engine) refreshPR(id string) {
 		}
 	}
 	if err == nil && !review && info.State == "OPEN" {
-		if q, qerr := gh.InMergeQueue(e.Root, url); qerr == nil {
-			queued = q
-		}
+		q, _ := gh.MergeQueue(e.Root, url)
+		queued = q.Queued
 		s, serr := e.repoMergeSettings(url)
-		action, _ = info.MergeAction(s.AutoMerge)
+		action, _ = info.MergeAction(s.AutoMerge, q.Enabled)
 		keepAction = serr != nil && info.MergeStateStatus == "BLOCKED"
 		if queued {
 			action = gh.MergeNone
