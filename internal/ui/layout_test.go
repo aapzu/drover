@@ -11,6 +11,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/config"
@@ -614,6 +615,28 @@ func TestCardLinksPRsInItsTitle(t *testing.T) {
 	card := &store.Task{ID: "t", Number: 3, Title: "Review PR 21", ColumnID: "c0"}
 	if got := m.renderCard(card, 60, false, false, 0); strings.Contains(got, "\x1b]8") {
 		t.Errorf("card links a PR without a repo URL:\n%q", got)
+	}
+}
+
+func TestSelectedCardKeepsTitleLinks(t *testing.T) {
+	prev := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	t.Cleanup(func() { lipgloss.SetColorProfile(prev) })
+	m := testModel(120, 40, 1, 0)
+	m.snap.RepoURL = "https://github.com/acme/app"
+	url := m.snap.RepoURL + "/pull/92994"
+	card := &store.Task{ID: "t", Number: 80, Title: "Audit PR 92994 key usage", ColumnID: "c0"}
+	for _, density := range []density{densityNormal, densityCompact} {
+		m.prefs.Density = density
+		got := m.renderCard(card, 50, true, false, 0)
+		if !strings.Contains(got, ansi.SetHyperlink(url)) || !strings.Contains(got, ansi.ResetHyperlink()) {
+			t.Errorf("density %v: link broken:\n%q", density, got)
+		}
+		for _, line := range strings.Split(got, "\n") {
+			if w := ansi.StringWidth(line); w != 50 {
+				t.Errorf("density %v: line %d wide, want 50:\n%q", density, w, line)
+			}
+		}
 	}
 }
 

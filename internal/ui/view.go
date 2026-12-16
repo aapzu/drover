@@ -533,7 +533,7 @@ func (m Model) renderCard(t *store.Task, width int, active, dragged bool, folded
 		status := strings.TrimSpace(group + " " + m.status(t))
 		line := ansi.Truncate(title, max(1, content-lipgloss.Width(status)-1), "…")
 		if active {
-			line = activeText.Render(line)
+			line = renderAroundLinks(activeText, line)
 		}
 		if status != "" {
 			line += strings.Repeat(" ", max(1, content-lipgloss.Width(line)-lipgloss.Width(status))) + status
@@ -547,7 +547,7 @@ func (m Model) renderCard(t *store.Task, width int, active, dragged bool, folded
 		line2 = ansi.Truncate(strings.Join(wrapped[1:], " "), content, "…")
 	}
 	if active {
-		line1, line2 = activeText.Render(line1), activeText.Render(line2)
+		line1, line2 = renderAroundLinks(activeText, line1), renderAroundLinks(activeText, line2)
 	}
 	var meta []string
 	for _, part := range []string{group, m.status(t), m.cardRef(t)} {
@@ -683,6 +683,20 @@ func linkPRs(title, repoURL string, pr *store.PR) string {
 		end = loc[3]
 	}
 	return b.String() + title[end:]
+}
+
+var hyperlink = regexp.MustCompile("\x1b\\]8;[^\x07\x1b]*(?:\x07|\x1b\\\\)")
+
+// renderAroundLinks renders s in style without splitting its hyperlinks, which
+// lipgloss does when it underlines text rune by rune.
+func renderAroundLinks(style lipgloss.Style, s string) string {
+	var b strings.Builder
+	end := 0
+	for _, loc := range hyperlink.FindAllStringIndex(s, -1) {
+		b.WriteString(style.Render(s[end:loc[0]]) + s[loc[0]:loc[1]])
+		end = loc[1]
+	}
+	return b.String() + style.Render(s[end:])
 }
 
 // cardRef is the card's PR, or the branch its agent works on.
