@@ -673,8 +673,9 @@ func (e *Engine) reviewStep(card, owner *store.Task, prevState, prevHead string,
 		}
 		return prMove{to: e.flowColumn(ref)}
 	}
-	waiting := e.inColumn(card, flow.Reviewed) || e.inColumn(card, flow.Approved)
-	if pr.ReviewedSHA == "" && prevHead != "" && e.inColumn(card, flow.Reviewed) {
+	inReviewed := e.inColumn(card, flow.Reviewed)
+	waiting := inReviewed || e.inColumn(card, flow.Approved)
+	if pr.ReviewedSHA == "" && prevHead != "" && inReviewed {
 		pr.ReviewedSHA = prevHead
 	}
 	if reasked && pr.ReviewedSHA != "" {

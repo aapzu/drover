@@ -684,10 +684,9 @@ func TestWaitingCardWithoutYourReviewWakesUp(t *testing.T) {
 	} {
 		t.Run(tc.column, func(t *testing.T) {
 			e := bareEngine(t)
-			card := &store.Task{ID: "a", Number: 1, ColumnID: tc.column}
-			e.state.Tasks = []*store.Task{card}
 			step := func(info gh.PR) string {
-				card.PR = &store.PR{URL: "https://github.com/o/r/pull/7", Number: 7, Review: true, State: "OPEN", HeadSHA: "aaa"}
+				card := reviewPRCard(e)
+				card.ColumnID, card.PR.HeadSHA = tc.column, "aaa"
 				info.State, info.Author = "OPEN", gh.Author{Login: "them"}
 				return e.reviewStep(card, card, "OPEN", "aaa", info, "me").to.ID
 			}
