@@ -2036,10 +2036,7 @@ func (e *Engine) spawn(t *store.Task, col config.Column, key, worktree string, f
 	dir := e.sessionDir(t, key)
 	events := filepath.Join(dir, "events.jsonl")
 	e.mu.Lock()
-	agent := cmp.Or(t.Agent, e.board.AgentName())
-	if s := t.Sessions[key]; s != nil && !fresh {
-		agent = s.Agent
-	}
+	agent := sessionAgent(t, t.Sessions[key], fresh, e.board.AgentName())
 	e.mu.Unlock()
 	h := harness.For(agent)
 	launch := harness.Launch{Exe: e.exe, Dir: dir, Events: events}
@@ -2130,7 +2127,7 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch harness.L
 	s.Cwd = worktree
 	s.ClearSchedules()
 	s.SpawnedAt = time.Now()
-	spawned := s.SpawnedAt
+	spawned, offset := s.SpawnedAt, s.EventsOffset
 	e.touch()
 	env := map[string]string{
 		"DROVER_TASK_ID":     t.ID,
@@ -2160,30 +2157,41 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch harness.L
 	}
 	e.logf(t, "%s agent (%s)", verb, describeLaunch(h.Name(), launch))
 	if !h.PresetID() {
-		e.work.Go(func() { e.awaitSessionStart(t, s, spawned) })
+		e.work.Go(func() { e.awaitSessionStart(t, s, spawned, offset) })
 	}
 	e.syncIssueStarted(t)
 	return nil
+}
+
+// sessionAgent is the harness a spawn of owner's session s runs: the one its
+// conversation started on, "" being Claude Code, unless fresh starts a new one
+// on the card's harness or the board's.
+func sessionAgent(owner *store.Task, s *store.Session, fresh bool, def string) string {
+	if s != nil && !fresh {
+		return s.Agent
+	}
+	return cmp.Or(owner.Agent, def)
 }
 
 // sessionStartWait is how long a harness that names its own sessions may take
 // to report one before drover asks you to look.
 var sessionStartWait = 20 * time.Second
 
-// awaitSessionStart tells you when the agent spawned at spawned still hasn't
-// reported its session after sessionStartWait. Codex holds its hooks until you
+// awaitSessionStart tells you when the agent spawned at spawned has reported
+// nothing past offset after sessionStartWait. Codex holds its hooks until you
 // trust them, and asks before it works in a directory it doesn't know.
-func (e *Engine) awaitSessionStart(t *store.Task, s *store.Session, spawned time.Time) {
+func (e *Engine) awaitSessionStart(t *store.Task, s *store.Session, spawned time.Time, offset int64) {
 	select {
 	case <-e.stopping.Done():
 		return
 	case <-time.After(sessionStartWait):
 	}
 	e.with(func() {
-		if s.Status != store.StatusRunning || !s.SpawnedAt.Equal(spawned) || s.AgentSessionID != "" {
+		if s.Status != store.StatusRunning || !s.SpawnedAt.Equal(spawned) || s.EventsOffset != offset {
 			return
 		}
-		t.AddLog("The agent hasn't reported its session: it may be asking you to trust this directory or drover's hooks. Attach and trust them, or its card won't follow it")
+		t.AddLog("The agent hasn't reported anything. It may be asking you to trust this directory or drover's hooks: attach and trust them. " +
+			"If it still reports nothing, check that its hooks can run `drover hook-env` (the board's binary, or drover on PATH)")
 		e.alert(t, alertNeedsYou, "needs you: the agent waits for you to trust its directory or hooks")
 	})
 }

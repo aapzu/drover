@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aapzu/drover/internal/codex"
 	"github.com/aapzu/drover/internal/harness"
 	"github.com/aapzu/drover/internal/store"
 )
@@ -526,9 +527,12 @@ func (b *Board) validate() error {
 	if b.DefaultAgent != "" && !slices.Contains(harness.Names, b.DefaultAgent) {
 		return fmt.Errorf("config: defaultAgent %q must be one of %s", b.DefaultAgent, strings.Join(harness.Names, ", "))
 	}
-	for name := range b.Agents {
+	for name, a := range b.Agents {
 		if !slices.Contains(harness.Names, name) || name == harness.Claude {
 			return fmt.Errorf("config: agents key %q must be one of %s; Claude Code uses defaultModel", name, strings.Join(harness.Names[1:], ", "))
+		}
+		if err := validEffort(a.Effort); err != nil {
+			return fmt.Errorf("config: agents.%s.%w", name, err)
 		}
 	}
 	for _, h := range []struct {
@@ -560,6 +564,9 @@ func (b *Board) validate() error {
 		for name := range c.AgentOverrides {
 			if !slices.Contains(harness.Names, name) || name == harness.Claude {
 				return fmt.Errorf("config: column %s agentOverrides key %q must be one of %s; Claude Code uses modelOverride and effortOverride", c.ID, name, strings.Join(harness.Names[1:], ", "))
+			}
+			if err := validEffort(c.AgentOverrides[name].Effort); err != nil {
+				return fmt.Errorf("config: column %s agentOverrides.%s.%w", c.ID, name, err)
 			}
 		}
 		if c.KeepAgent && (c.AutoSpawn || c.IsDone()) {
@@ -650,6 +657,15 @@ func (b *Board) AgentSettings(c Column, agent string) AgentSettings {
 	}
 	col, def := c.AgentOverrides[agent], b.Agents[agent]
 	return AgentSettings{Model: cmp.Or(col.Model, def.Model), Effort: cmp.Or(col.Effort, def.Effort)}
+}
+
+// validEffort checks a Codex effort, the only harness agents and
+// agentOverrides hold.
+func validEffort(effort string) error {
+	if effort != "" && !slices.Contains(codex.Efforts, effort) {
+		return fmt.Errorf("effort %q must be one of %s", effort, strings.Join(codex.Efforts, ", "))
+	}
+	return nil
 }
 
 // HelperOf is helper with the defaults of drover's calls filled in: Claude

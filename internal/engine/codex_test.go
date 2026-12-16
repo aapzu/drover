@@ -126,3 +126,23 @@ func TestCodexAgentWithoutSessionAlerts(t *testing.T) {
 		return false
 	})
 }
+
+func TestSessionAgent(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		card  store.Task
+		s     *store.Session
+		fresh bool
+		want  string
+	}{
+		{"new card on the board default", store.Task{}, nil, true, "codex"},
+		{"new card on its own harness", store.Task{Agent: "claude"}, nil, true, "claude"},
+		{"saved before harnesses resumes on Claude", store.Task{}, &store.Session{}, false, ""},
+		{"codex session resumes on codex", store.Task{Agent: "claude"}, &store.Session{Agent: "codex"}, false, "codex"},
+		{"a fresh conversation follows the card", store.Task{Agent: "claude"}, &store.Session{Agent: "codex"}, true, "claude"},
+	} {
+		if got := sessionAgent(&tc.card, tc.s, tc.fresh, "codex"); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

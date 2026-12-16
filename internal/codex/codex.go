@@ -215,6 +215,8 @@ func RolloutPath(id string) string {
 	return matches[len(matches)-1]
 }
 
+func lastLine(s string) string { return s[strings.LastIndexByte(s, '\n')+1:] }
+
 // Ask runs prompt through a one-shot, read-only Codex call in dir and returns
 // its trimmed answer.
 func Ask(ctx context.Context, dir, model, prompt string) (string, error) {
@@ -232,7 +234,12 @@ func Ask(ctx context.Context, dir, model, prompt string) (string, error) {
 	}
 	cmd := exec.CommandContext(ctx, "codex", append(args, "--", prompt)...)
 	cmd.Dir = dir
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return "", fmt.Errorf("%w: %s", err, claude.FirstLine(lastLine(msg)))
+		}
 		return "", err
 	}
 	answer, err := os.ReadFile(out.Name())

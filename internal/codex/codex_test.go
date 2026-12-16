@@ -2,6 +2,7 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,14 +40,52 @@ func TestArgvResume(t *testing.T) {
 }
 
 func TestModeArgs(t *testing.T) {
+	want := map[string][]string{
+		"plan":              {"-s", "read-only", "-a", "on-request"},
+		"default":           {"-s", "workspace-write", "-a", "untrusted"},
+		"acceptEdits":       {"-s", "workspace-write", "-a", "on-request"},
+		"auto":              {"-s", "workspace-write", "-a", "on-request", "-c", `approvals_reviewer="auto_review"`},
+		"dontAsk":           {"-s", "workspace-write", "-a", "never"},
+		"bypassPermissions": {"--dangerously-bypass-approvals-and-sandbox"},
+	}
 	for _, mode := range PermissionModes() {
-		if len(modeArgs(mode)) == 0 {
-			t.Errorf("mode %q maps to nothing", mode)
+		if got := modeArgs(mode); !slices.Equal(got, want[mode]) {
+			t.Errorf("mode %q: got %q, want %q", mode, got, want[mode])
 		}
 	}
 	if modeArgs("") != nil {
 		t.Error("no mode leaves Codex's own config")
 	}
+}
+
+func TestHookCommandSurvivesQuoting(t *testing.T) {
+	exe := "/Users/me/Application Support/it's/drover"
+	arg := HookArgs(exe)[1]
+	_, raw, _ := strings.Cut(arg, "command=")
+	raw, _, _ = strings.Cut(raw, ",timeout=")
+	var command string
+	if err := json.Unmarshal([]byte(raw), &command); err != nil {
+		t.Fatalf("command isn't a TOML basic string: %s", raw)
+	}
+	quoted := `'/Users/me/Application Support/it'\''s/drover'`
+	if want := "if [ -x " + quoted + " ]; then exec " + quoted + " hook-env; else exec drover hook-env; fi"; command != want {
+		t.Errorf("command\n%s\nwant\n%s", command, want)
+	}
+}
+
+func TestSystemPromptSurvivesQuoting(t *testing.T) {
+	prompt := "Line \"one\"\nLine `two` with $VAR & <tags>"
+	argv := Launch{SystemPrompt: prompt}.Argv()
+	for _, a := range argv {
+		if raw, ok := strings.CutPrefix(a, "developer_instructions="); ok {
+			var got string
+			if err := json.Unmarshal([]byte(raw), &got); err != nil || got != prompt {
+				t.Errorf("got %q, %v", got, err)
+			}
+			return
+		}
+	}
+	t.Error("no developer_instructions")
 }
 
 func TestHookArgsStaySameAcrossSessions(t *testing.T) {
@@ -97,6 +136,20 @@ func TestLastAssistantText(t *testing.T) {
 	)
 	if got := LastAssistantText(path); got != "second" {
 		t.Errorf("got %q", got)
+	}
+	events := writeRollout(t,
+		`{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"older"}]}}`,
+		`{"type":"event_msg","payload":{"type":"agent_message","message":"latest"}}`,
+	)
+	if got := LastAssistantText(events); got != "latest" {
+		t.Errorf("agent_message: got %q", got)
+	}
+	blank := writeRollout(t,
+		`{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"older"}]}}`,
+		`{"type":"event_msg","payload":{"type":"agent_message","message":"  "}}`,
+	)
+	if got := LastAssistantText(blank); got != "older" {
+		t.Errorf("blank agent_message: got %q", got)
 	}
 }
 

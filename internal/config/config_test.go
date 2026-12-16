@@ -777,6 +777,8 @@ func TestLoadRejectsAnInvalidBoard(t *testing.T) {
 		{"reviewRepos as a URL", `{"reviewRepos":["https://github.com/o/r"],"columns":[{"id":"a","name":"A"}]}`, `reviewRepos entry "https://github.com/o/r"`},
 		{"unknown defaultAgent", `{"defaultAgent":"gemini","columns":[{"id":"a","name":"A"}]}`, `defaultAgent "gemini"`},
 		{"claude under agents", `{"agents":{"claude":{"model":"opus"}},"columns":[{"id":"a","name":"A"}]}`, `agents key "claude"`},
+		{"bad codex effort", `{"agents":{"codex":{"effort":"hgih"}},"columns":[{"id":"a","name":"A"}]}`, `agents.codex.effort "hgih"`},
+		{"bad column codex effort", `{"columns":[{"id":"a","name":"A","agentOverrides":{"codex":{"effort":"hgih"}}}]}`, `agentOverrides.codex.effort "hgih"`},
 		{"unknown helper agent", `{"helper":{"agent":"gemini"},"columns":[{"id":"a","name":"A"}]}`, `helper.agent "gemini"`},
 		{"assistant on codex", `{"assistant":{"agent":"codex"},"columns":[{"id":"a","name":"A"}]}`, `assistant.agent "codex" is not supported yet`},
 		{"unknown column agentOverrides", `{"columns":[{"id":"a","name":"A","agentOverrides":{"gemini":{}}}]}`, `agentOverrides key "gemini"`},
