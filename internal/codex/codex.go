@@ -92,8 +92,12 @@ func modeArgs(mode string) []string {
 		return []string{"-s", "workspace-write", "-a", "never"}
 	case "bypassPermissions":
 		return []string{"--dangerously-bypass-approvals-and-sandbox"}
+	case "":
+		return nil
 	}
-	return nil
+	// A mode this mapping doesn't know gets the strictest sandbox rather than
+	// whatever your config.toml allows.
+	return []string{"-s", "read-only", "-a", "untrusted"}
 }
 
 // Efforts are the values model_reasoning_effort takes; not every model takes

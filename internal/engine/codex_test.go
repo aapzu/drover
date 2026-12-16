@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,15 +13,18 @@ import (
 )
 
 // fakeCodex records its argv like fakeClaude and reports through the events
-// file in $DROVER_EVENTS, naming its own session as Codex does.
+// file in $DROVER_EVENTS, naming its own session as Codex does. Like Codex, its
+// permission_mode is only ever default or bypassPermissions.
 const fakeCodex = `#!/bin/sh
 for a in "$@"; do printf '%s\n' "$a"; done >> "$FAKE_LOG"
 echo "---" >> "$FAKE_LOG"
+pm=default
+case " $* " in *" never "*|*" --dangerously-bypass-approvals-and-sandbox "*) pm=bypassPermissions;; esac
 emit() { printf '%s\n' "$1" >> "$DROVER_EVENTS"; }
 turn() {
-  emit '{"hook_event_name":"UserPromptSubmit"}'
+  emit "{\"hook_event_name\":\"UserPromptSubmit\",\"permission_mode\":\"$pm\"}"
   sleep 0.2
-  emit '{"hook_event_name":"Stop","last_assistant_message":"Codex did it."}'
+  emit "{\"hook_event_name\":\"Stop\",\"permission_mode\":\"$pm\",\"last_assistant_message\":\"Codex did it.\"}"
 }
 source=startup; sid=cx-1; prompt=""
 [ "$1" = resume ] && source=resume
@@ -30,7 +35,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ "$source" = resume ] && sid=$last
-emit "{\"hook_event_name\":\"SessionStart\",\"source\":\"$source\",\"session_id\":\"$sid\"}"
+emit "{\"hook_event_name\":\"SessionStart\",\"source\":\"$source\",\"session_id\":\"$sid\",\"permission_mode\":\"$pm\"}"
 stty -icanon
 [ -n "$prompt" ] && turn "$prompt"
 while IFS= read -r line; do
@@ -90,7 +95,7 @@ func TestCodexCardStartsAndResumesOnCodex(t *testing.T) {
 		return strings.Count(readFile(log), "---") >= 2
 	})
 	resumed := strings.Split(readFile(log), "---")[1]
-	for _, want := range []string{"\nresume\n", "-a\non-request\n", `model_reasoning_effort="high"`, "\ncx-1\n"} {
+	for _, want := range []string{"\nresume\n", "-s\nworkspace-write\n", "-a\non-request\n", `model_reasoning_effort="high"`, "\ncx-1\n"} {
 		if !strings.Contains(resumed, want) {
 			t.Errorf("resume lacks %q:\n%s", want, resumed)
 		}
@@ -135,14 +140,142 @@ func TestSessionAgent(t *testing.T) {
 		fresh bool
 		want  string
 	}{
-		{"new card on the board default", store.Task{}, nil, true, "codex"},
+		{"new card saved before harnesses runs Claude", store.Task{}, nil, true, ""},
 		{"new card on its own harness", store.Task{Agent: "claude"}, nil, true, "claude"},
 		{"saved before harnesses resumes on Claude", store.Task{}, &store.Session{}, false, ""},
 		{"codex session resumes on codex", store.Task{Agent: "claude"}, &store.Session{Agent: "codex"}, false, "codex"},
 		{"a fresh conversation follows the card", store.Task{Agent: "claude"}, &store.Session{Agent: "codex"}, true, "claude"},
 	} {
-		if got := sessionAgent(&tc.card, tc.s, tc.fresh, "codex"); got != tc.want {
+		if got := sessionAgent(&tc.card, tc.s, tc.fresh); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+// codexBoard starts a Codex card in the first of columns with the given
+// modes and waits for its first turn to end.
+func codexBoard(t *testing.T, modes ...string) (*Engine, *store.Task, string) {
+	t.Helper()
+	root, log := setupProject(t)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(log), "bin", "codex"), []byte(fakeCodex), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var cols []string
+	for i, m := range modes {
+		mode := ""
+		if m != "" {
+			mode = fmt.Sprintf(`,"permissionMode":%q`, m)
+		}
+		cols = append(cols, fmt.Sprintf(`{"id":"c%d","name":"C%d","autoSpawn":true%s}`, i, i, mode))
+	}
+	writeBoard(root, []byte(`{"defaultAgent":"codex","columns":[`+strings.Join(cols, ",")+`,{"id":"done","name":"Done","role":"done"}]}`))
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runEngine(t, e)
+	task, err := e.NewSessionWith(NewOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, "Codex to report its session", func(t *store.Task) bool {
+		s := t.Sessions[store.MainSession]
+		return s != nil && s.AgentSessionID == "cx-1"
+	})
+	if err := e.Send(task.ID, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, "the first turn to end", func(t *store.Task) bool {
+		s := t.Sessions[store.MainSession]
+		return s.Started && s.Activity == store.ActivityIdle && s.LastReply != ""
+	})
+	return e, task, log
+}
+
+// launches are the agent launches in log, leaving out drover's own codex exec
+// calls, which take no system prompt.
+func launches(log string) []string {
+	parts := strings.Split(readFile(log), "---")
+	return slices.DeleteFunc(parts[:len(parts)-1], func(p string) bool { return !strings.Contains(p, "developer_instructions=") })
+}
+
+func TestCodexKeepsItsSandboxInAColumnWithoutAMode(t *testing.T) {
+	e, task, log := codexBoard(t, "dontAsk", "")
+	if err := e.Move(task.ID, "c1", MoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	waitForAll(t, e, "Codex to resume in the column without a mode", func([]*store.Task) bool { return len(launches(log)) >= 2 })
+	resumed := launches(log)[1]
+	if strings.Contains(resumed, "--dangerously-bypass-approvals-and-sandbox") || strings.Contains(resumed, "-a\nnever\n") {
+		t.Errorf("a column without a mode resumed Codex on what its hooks reported:\n%s", resumed)
+	}
+}
+
+func TestCodexRelaunchesReadOnlyForPlan(t *testing.T) {
+	e, task, log := codexBoard(t, "acceptEdits", "plan")
+	if err := e.Move(task.ID, "c1", MoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	waitForAll(t, e, "Codex to resume for plan", func([]*store.Task) bool { return len(launches(log)) >= 2 })
+	if resumed := launches(log)[1]; !strings.Contains(resumed, "-s\nread-only\n") {
+		t.Errorf("plan resumed Codex without the read-only sandbox:\n%s", resumed)
+	}
+	if strings.Contains(readFile(log), "typed:/plan") {
+		t.Error("drover typed /plan into Codex")
+	}
+}
+
+func TestCodexStaysUpAcrossColumnsWithTheSameMode(t *testing.T) {
+	e, task, log := codexBoard(t, "plan", "plan")
+	if err := e.Move(task.ID, "c1", MoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	if n := len(launches(log)); n != 1 {
+		t.Errorf("Codex launched %d times; a move to a column with the same settings keeps it running", n)
+	}
+}
+
+func TestCodexSessionResumesOnCodexAfterARestart(t *testing.T) {
+	root, log := setupProject(t)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(log), "bin", "codex"), []byte(fakeCodex), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeBoard(root, []byte(`{"columns":[{"id":"planning","name":"Planning"},{"id":"done","name":"Done","role":"done"}]}`))
+	state, err := store.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.NextNumber = 2
+	state.Tasks = append(state.Tasks, &store.Task{ID: "a1b2c3d4-0000-0000-0000-000000000000", Number: 1, Title: "Saved", ColumnID: "planning", Agent: "codex",
+		Sessions: map[string]*store.Session{store.MainSession: {
+			Key: store.MainSession, Agent: "codex", AgentSessionID: "cx-1", Status: store.StatusSuspended, Started: true,
+		}}})
+	if err := state.Save(root); err != nil {
+		t.Fatal(err)
+	}
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runEngine(t, e)
+	if err := e.Start("a1b2c3d4-0000-0000-0000-000000000000"); err != nil {
+		t.Fatal(err)
+	}
+	waitForAll(t, e, "the saved session to resume", func([]*store.Task) bool { return len(launches(log)) >= 1 })
+	if got := launches(log)[0]; !strings.HasPrefix(got, "resume\n") || !strings.HasSuffix(strings.TrimSpace(got), "cx-1") {
+		t.Errorf("a saved Codex session didn't resume as codex resume cx-1:\n%s", got)
+	}
+}
+
+func TestNewCardsTakeTheBoardsAgent(t *testing.T) {
+	root, _ := setupProject(t)
+	writeBoard(root, []byte(`{"defaultAgent":"codex","columns":[{"id":"planning","name":"Planning"},{"id":"done","name":"Done","role":"done"}]}`))
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := e.CreateTask("Fix", "").Agent; got != "codex" {
+		t.Errorf("new card's agent %q, want the board's codex fixed at creation", got)
 	}
 }

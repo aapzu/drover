@@ -21,6 +21,7 @@ import (
 
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/config"
+	"github.com/aapzu/drover/internal/harness"
 	"github.com/aapzu/drover/internal/store"
 	"github.com/aapzu/drover/internal/tmux"
 )
@@ -335,7 +336,7 @@ func forget(root string) error {
 func argv(exe, root, id string, resume bool, prompt string, board *config.Board) []string {
 	allow, deny := rules(exe)
 	allow = append(allow, board.AssistantTools...)
-	args := []string{"--model", config.HelperOf(board.Assistant, model).Model, "--append-system-prompt", prompt, "--setting-sources", "", "--settings", settings(root, board.AssistantPlugins), "--tools", strings.Join(append([]string{"Bash"}, repoTools...), ","), "--allowedTools"}
+	args := []string{"--model", config.HelperOf(board.Assistant, harness.Claude, model).Model, "--append-system-prompt", prompt, "--setting-sources", "", "--settings", settings(root, board.AssistantPlugins), "--tools", strings.Join(append([]string{"Bash"}, repoTools...), ","), "--allowedTools"}
 	args = append(args, allow...)
 	if Docs != "" {
 		// A leading // makes the rule an absolute path.

@@ -143,6 +143,7 @@ func (e *Engine) addPRs(owner *store.Task, urls []string, review bool) {
 			ColumnID:  column,
 			PR:        &store.PR{URL: url, Number: n, Review: review},
 			GroupID:   owner.ID,
+			Agent:     owner.Agent,
 			CreatedAt: now,
 			UpdatedAt: now,
 		}

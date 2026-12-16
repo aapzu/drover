@@ -630,6 +630,7 @@ func (e *Engine) addTask(t *store.Task) *store.Task {
 			t.ColumnID = e.board.FirstColumn().ID
 		}
 		t.ID = uuid.NewString()
+		t.Agent = cmp.Or(t.Agent, e.board.AgentName())
 		t.Number = e.state.NextNumber
 		t.CreatedAt, t.UpdatedAt = now, now
 		e.state.NextNumber++
@@ -1520,6 +1521,14 @@ func (e *Engine) switchSettings(t *store.Task, key string, col config.Column, wo
 	s := t.Sessions[key]
 	name, lost := s.Tmux, s.HasBackground()
 	restart := e.restarts(s, t, col, e.board.PermissionMode(col), worktree)
+	if h := harness.For(s.Agent); !h.PresetID() && s.AgentSessionID == "" {
+		// Without an id to resume, a new process would replace the
+		// conversation with a blank one.
+		t.AddLog(fmt.Sprintf("Can't switch the agent to this column's settings: %s never reported its session. Trust its hooks, or resume it yourself with `%s`", h.Name(), h.ResumeCommand("<id>")))
+		e.alert(t, alertNeedsYou, "needs you: the agent never reported its session")
+		e.mu.Unlock()
+		return nil
+	}
 	e.mu.Unlock()
 	if !restart && e.retune(t, key, col) {
 		return nil
@@ -1816,8 +1825,11 @@ func (e *Engine) activate(card *store.Task, col, from config.Column, message str
 		stale, live = sess.Tmux, false
 	}
 	changed := live && settingsDiffer(sess, e.agentSettings(t, col, sess.Agent), mode, worktree)
-	busy := changed && sess.Activity != store.ActivityIdle && sess.Activity != store.ActivityStarting
-	interrupt := busy && mode == "plan" && sess.PermissionMode != "plan" && !sess.RespawnPending
+	// An agent that names its own session and hasn't yet may be waiting for
+	// you to trust its hooks; it can't be resumed until it reports.
+	unreported := changed && !harness.For(sess.Agent).PresetID() && sess.AgentSessionID == ""
+	busy := changed && sess.Activity != store.ActivityIdle && (sess.Activity != store.ActivityStarting || unreported)
+	interrupt := busy && !unreported && mode == "plan" && sess.PermissionMode != "plan" && !sess.RespawnPending
 	waits := changed && !busy && !later && e.restarts(sess, t, col, mode, worktree) && waitsForBackground(sess, mode)
 	name := ""
 	if waits || busy {
@@ -2064,11 +2076,12 @@ func (e *Engine) spawn(t *store.Task, col config.Column, key, worktree string, f
 	dir := e.sessionDir(t, key)
 	events := filepath.Join(dir, "events.jsonl")
 	e.mu.Lock()
-	agent := sessionAgent(t, t.Sessions[key], fresh, e.board.AgentName())
+	agent := sessionAgent(t, t.Sessions[key], fresh)
 	e.mu.Unlock()
 	h := harness.For(agent)
 	launch := harness.Launch{Exe: e.exe, Dir: dir, Events: events}
 	if err := h.Prepare(launch); err != nil {
+		e.logf(t, "Starting agent failed: %v", err)
 		return err
 	}
 
@@ -2106,7 +2119,7 @@ func (e *Engine) spawn(t *store.Task, col config.Column, key, worktree string, f
 		s.Model, s.Effort = settings.Model, settings.Effort
 		want := e.board.PermissionMode(col)
 		// Read before SetMode overwrites the observed mode.
-		launchMode := resumeMode(want, s.PermissionMode, fresh)
+		launchMode := resumeMode(want, s.PermissionMode, fresh || !h.ReportsMode())
 		s.SetMode(want)
 		s.RespawnPending = false
 		s.UpdatedAt = time.Now()
@@ -2193,13 +2206,13 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch harness.L
 }
 
 // sessionAgent is the harness a spawn of owner's session s runs: the one its
-// conversation started on, "" being Claude Code, unless fresh starts a new one
-// on the card's harness or the board's.
-func sessionAgent(owner *store.Task, s *store.Session, fresh bool, def string) string {
+// conversation started on unless fresh starts a new one on the card's. ""
+// is Claude Code, from before cards had a harness.
+func sessionAgent(owner *store.Task, s *store.Session, fresh bool) string {
 	if s != nil && !fresh {
 		return s.Agent
 	}
-	return cmp.Or(owner.Agent, def)
+	return owner.Agent
 }
 
 // sessionStartWait is how long a harness that names its own sessions may take

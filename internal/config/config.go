@@ -737,16 +737,15 @@ func validAgents(key, claudeKeys string, agents map[string]AgentSettings) error 
 	return nil
 }
 
-// HelperOf is helper with the defaults of drover's calls filled in: Claude
-// Code on model.
-func HelperOf(h *HelperAgent, model string) HelperAgent {
-	if h == nil {
-		return HelperAgent{Agent: harness.Claude, Model: model}
+// HelperOf is helper with the defaults of drover's calls filled in: harness
+// agent, or Claude Code, on model when that is Claude Code and on the
+// harness's own default otherwise.
+func HelperOf(h *HelperAgent, agent, model string) HelperAgent {
+	var out HelperAgent
+	if h != nil {
+		out = *h
 	}
-	out := *h
-	if out.Agent == "" {
-		out.Agent = harness.Claude
-	}
+	out.Agent = cmp.Or(out.Agent, agent, harness.Claude)
 	if out.Model == "" && out.Agent == harness.Claude {
 		out.Model = model
 	}

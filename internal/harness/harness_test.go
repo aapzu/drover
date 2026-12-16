@@ -9,10 +9,14 @@ import (
 )
 
 func TestFor(t *testing.T) {
-	for name, want := range map[string]string{"": Claude, Claude: Claude, Codex: Codex, "other": Claude} {
+	for name, want := range map[string]string{"": Claude, Claude: Claude, Codex: Codex, "gemini": "gemini"} {
 		if got := For(name).Name(); got != want {
 			t.Errorf("For(%q) = %s, want %s", name, got, want)
 		}
+	}
+	unknown := For("gemini")
+	if err := unknown.Prepare(Launch{Dir: t.TempDir()}); err == nil || unknown.Argv(Launch{SessionID: "cx-1", Resume: true}) != nil {
+		t.Error("an unknown harness must refuse to run, not resume its id on another CLI")
 	}
 	if !Valid("") || !Valid(Codex) || Valid("other") {
 		t.Error("Valid takes the harness names and the default")

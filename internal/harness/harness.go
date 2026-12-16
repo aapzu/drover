@@ -4,9 +4,11 @@ package harness
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/aapzu/drover/internal/claude"
@@ -51,6 +53,9 @@ type Harness interface {
 	// SwitchesMode reports whether a running agent can change permission mode
 	// in place; otherwise drover restarts it.
 	SwitchesMode() bool
+	// ReportsMode reports whether its hooks' permission_mode is the mode the
+	// agent runs in. Codex's says only default or bypassPermissions.
+	ReportsMode() bool
 	// Transcript is the conversation file of session id: the one its hooks
 	// reported, or where it would be for an agent started in dir.
 	Transcript(reported, id, dir string) string
@@ -67,12 +72,16 @@ type Harness interface {
 	ResumeCommand(id string) string
 }
 
-// For returns the harness called name; "" and unknown names are Claude Code.
+// For returns the harness called name, "" being Claude Code. An unknown name,
+// such as one a newer drover saved, gets a harness that runs nothing.
 func For(name string) Harness {
-	if name == Codex {
+	switch name {
+	case "", Claude:
+		return claudeHarness{}
+	case Codex:
 		return codexHarness{}
 	}
-	return claudeHarness{}
+	return unknownHarness(name)
 }
 
 type claudeHarness struct{}
@@ -101,6 +110,7 @@ func (claudeHarness) Argv(l Launch) []string {
 func (claudeHarness) Env(Launch) map[string]string { return nil }
 func (claudeHarness) PresetID() bool               { return true }
 func (claudeHarness) SwitchesMode() bool           { return true }
+func (claudeHarness) ReportsMode() bool            { return true }
 func (claudeHarness) MovesTranscript() bool        { return true }
 
 func (claudeHarness) Transcript(reported, id, dir string) string {
@@ -151,6 +161,7 @@ func (codexHarness) Env(l Launch) map[string]string {
 }
 func (codexHarness) PresetID() bool        { return false }
 func (codexHarness) SwitchesMode() bool    { return false }
+func (codexHarness) ReportsMode() bool     { return false }
 func (codexHarness) MovesTranscript() bool { return false }
 
 // Transcript is the rollout Codex's hooks reported; every event names it.
@@ -170,3 +181,29 @@ func (codexHarness) Ask(ctx context.Context, dir, model, prompt string) (string,
 }
 
 func (codexHarness) ResumeCommand(id string) string { return "codex resume " + id }
+
+type unknownHarness string
+
+func (h unknownHarness) Name() string { return string(h) }
+
+func (h unknownHarness) Prepare(Launch) error {
+	return fmt.Errorf("unknown agent %q; this drover runs %s", string(h), strings.Join(Names, " and "))
+}
+
+func (unknownHarness) Argv(Launch) []string                    { return nil }
+func (unknownHarness) Env(Launch) map[string]string            { return nil }
+func (unknownHarness) PresetID() bool                          { return false }
+func (unknownHarness) SwitchesMode() bool                      { return false }
+func (unknownHarness) ReportsMode() bool                       { return false }
+func (unknownHarness) MovesTranscript() bool                   { return false }
+func (unknownHarness) Transcript(reported, _, _ string) string { return reported }
+func (unknownHarness) LastAssistantText(string) string         { return "" }
+func (unknownHarness) Interrupted(string, time.Time) bool      { return false }
+func (unknownHarness) ListsRunning() bool                      { return false }
+func (unknownHarness) Running() map[string]claude.Live         { return nil }
+
+func (h unknownHarness) Ask(context.Context, string, string, string) (string, error) {
+	return "", h.Prepare(Launch{})
+}
+
+func (h unknownHarness) ResumeCommand(id string) string { return string(h) + " " + id }

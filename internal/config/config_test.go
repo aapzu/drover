@@ -940,15 +940,18 @@ func TestAgentSettings(t *testing.T) {
 
 func TestHelperOf(t *testing.T) {
 	for _, tc := range []struct {
-		in   *HelperAgent
-		want HelperAgent
+		in    *HelperAgent
+		agent string
+		want  HelperAgent
 	}{
-		{nil, HelperAgent{Agent: "claude", Model: "haiku"}},
-		{&HelperAgent{Model: "sonnet"}, HelperAgent{Agent: "claude", Model: "sonnet"}},
-		{&HelperAgent{Agent: "codex"}, HelperAgent{Agent: "codex"}},
+		{nil, "", HelperAgent{Agent: "claude", Model: "haiku"}},
+		{nil, "codex", HelperAgent{Agent: "codex"}},
+		{&HelperAgent{Model: "sonnet"}, "claude", HelperAgent{Agent: "claude", Model: "sonnet"}},
+		{&HelperAgent{Agent: "codex"}, "claude", HelperAgent{Agent: "codex"}},
+		{&HelperAgent{Agent: "claude"}, "codex", HelperAgent{Agent: "claude", Model: "haiku"}},
 	} {
-		if got := HelperOf(tc.in, "haiku"); got != tc.want {
-			t.Errorf("HelperOf(%+v) = %+v, want %+v", tc.in, got, tc.want)
+		if got := HelperOf(tc.in, tc.agent, "haiku"); got != tc.want {
+			t.Errorf("HelperOf(%+v, %q) = %+v, want %+v", tc.in, tc.agent, got, tc.want)
 		}
 	}
 }

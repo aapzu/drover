@@ -125,7 +125,8 @@ func TestSaveThenLoadRoundTrips(t *testing.T) {
 	want := &State{NextNumber: 3, Tasks: []*Task{{
 		ID: "a", Number: 2, Title: "one", ColumnID: "todo",
 		PR:       &PR{Number: 7, Branch: "feature", Base: "parent-feature"},
-		Sessions: map[string]*Session{MainSession: {Key: MainSession, Status: StatusRunning}},
+		Agent:    "codex",
+		Sessions: map[string]*Session{MainSession: {Key: MainSession, Status: StatusRunning, Agent: "codex"}},
 	}}}
 	if err := want.Save("/x/repo"); err != nil {
 		t.Fatal(err)

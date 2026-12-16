@@ -51,12 +51,18 @@ func TestModeArgs(t *testing.T) {
 		"bypassPermissions": {"--dangerously-bypass-approvals-and-sandbox"},
 	}
 	for _, mode := range claude.PermissionModes() {
-		if got := modeArgs(mode); !slices.Equal(got, want[mode]) {
+		got := modeArgs(mode)
+		if got == nil {
+			t.Errorf("mode %q has no mapping, so Codex would run on your config.toml", mode)
+		} else if !slices.Equal(got, want[mode]) {
 			t.Errorf("mode %q: got %q, want %q", mode, got, want[mode])
 		}
 	}
 	if modeArgs("") != nil {
 		t.Error("no mode leaves Codex's own config")
+	}
+	if got := modeArgs("someNewMode"); !slices.Equal(got, []string{"-s", "read-only", "-a", "untrusted"}) {
+		t.Errorf("an unknown mode gets %q, want the strictest sandbox", got)
 	}
 }
 

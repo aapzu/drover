@@ -143,7 +143,7 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 	taskID, visit := t.ID, t.Visit
 	var out []func()
 	for _, ev := range events {
-		if ev.PermissionMode != "" {
+		if ev.PermissionMode != "" && harness.For(s.Agent).ReportsMode() {
 			s.PermissionMode = ev.PermissionMode
 		}
 		if s.AgentSessionID == "" && ev.SessionID != "" {
@@ -1051,7 +1051,7 @@ func (e *Engine) launchQueued(t *store.Task, key string) {
 		Events:         filepath.Join(dir, "events.jsonl"),
 		SessionID:      s.AgentSessionID,
 		Resume:         s.Started && s.AgentSessionID != "",
-		PermissionMode: resumeMode(want, s.PermissionMode, !s.Started),
+		PermissionMode: resumeMode(want, s.PermissionMode, !s.Started || !harness.For(s.Agent).ReportsMode()),
 		Model:          settings.Model,
 		Effort:         settings.Effort,
 	}

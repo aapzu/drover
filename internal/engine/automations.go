@@ -424,7 +424,7 @@ func (e *Engine) summarize(taskID, key, reply string, turn int) {
 
 // ask runs prompt through the board's helper harness and model.
 func (e *Engine) ask(ctx context.Context, dir, prompt string) (string, error) {
-	h := config.HelperOf(e.board.Helper, "haiku")
+	h := config.HelperOf(e.board.Helper, e.board.AgentName(), "haiku")
 	return harness.For(h.Agent).Ask(ctx, dir, h.Model, prompt)
 }
 

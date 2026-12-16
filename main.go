@@ -207,7 +207,11 @@ func run(dir string) error {
 				fmt.Printf("#%d %s\n  not started yet; press r on the board to start it\n", h.Number, h.Title)
 				continue
 			}
-			fmt.Printf("#%d %s\n  cd %s && %s\n", h.Number, h.Title, claude.ShellQuote(h.Dir), harness.For(h.Agent).ResumeCommand(h.SessionID))
+			agent := harness.For(h.Agent)
+			fmt.Printf("#%d %s\n  cd %s && %s\n", h.Number, h.Title, claude.ShellQuote(h.Dir), agent.ResumeCommand(h.SessionID))
+			if !agent.ListsRunning() {
+				fmt.Printf("  drover can't tell when this runs elsewhere: quit it before you start the card on the board again\n")
+			}
 		}
 	}
 	if err == nil && ok && m.RestartRequested() {

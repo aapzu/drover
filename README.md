@@ -445,13 +445,16 @@ one card, and `drover add --agent codex` does the same from the shell.
   When a Codex card reports nothing for 20 seconds, drover tells you that it
   waits for you.
 - **`helper`** picks the harness and model of drover's own calls: summaries,
-  automation conditions and card names. It defaults to Claude Code on `haiku`;
-  `{"agent": "codex"}` uses `codex exec` on Codex's default model.
+  automation conditions and card names. It defaults to `defaultAgent`: Claude
+  Code on `haiku`, or `codex exec` on Codex's default model.
 - **`assistant.model`** is the model of the [assistant](#asking-the-board),
   `sonnet` by default. The assistant runs on Claude Code.
 
 Not on Codex yet: importing Codex sessions, token usage, holding a plan until its
-worktree is ready, background tasks and scheduled runs.
+worktree is ready, background tasks and scheduled runs. drover also can't tell
+when you resume a Codex session outside the board, so after `drover` hands one
+off, quit it before you start the card again, or two processes share the
+conversation.
 
 ## Automations
 

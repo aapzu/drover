@@ -270,7 +270,7 @@ func buildCards(board *config.Board, tasks []*store.Task) []card {
 			col, idx = config.Column{ID: t.ColumnID, Name: t.ColumnID}, len(board.Columns)
 		}
 		owner := store.Owner(tasks, t)
-		c := card{Number: t.Number, Title: t.Title, Prompt: t.Prompt, Column: col.Name, ColumnID: col.ID, Branch: owner.Branch, Worktree: owner.WorktreePath, Agent: agentState(owner, col), Model: owner.Model, Labels: t.Labels, Harness: cmp.Or(owner.Agent, board.AgentName()), order: idx}
+		c := card{Number: t.Number, Title: t.Title, Prompt: t.Prompt, Column: col.Name, ColumnID: col.ID, Branch: owner.Branch, Worktree: owner.WorktreePath, Agent: agentState(owner, col), Model: owner.Model, Labels: t.Labels, Harness: harness.For(owner.Agent).Name(), order: idx}
 		if s := owner.AgentSession(); s != nil {
 			c.Harness = harness.For(s.Agent).Name()
 			if s.Started {
