@@ -234,8 +234,12 @@ func TestApplyScannedKeepsTheCronsOfAResumedConversation(t *testing.T) {
 	s.ApplyScanned(cron("kept"), now)
 	s.ApplyScanned(cron("deleted"), now)
 	s.ApplyScanned(claude.ScheduleCall{Delete: true, ID: "deleted"}, now)
+	expired := cron("expired")
+	expired.At = now.Add(-31 * 24 * time.Hour)
+	s.ApplyScanned(expired, now)
+	s.ApplyScanned(claude.ScheduleCall{Wakeup: true, ID: "wakeup", Prompt: "p", At: made, NextAt: now.Add(time.Hour)}, now)
 	if len(s.Schedules) != 1 || s.Schedules[0].ID != "kept" {
-		t.Fatalf("schedules = %+v, want only the cron that wasn't deleted", s.Schedules)
+		t.Fatalf("schedules = %+v, want only the cron that wasn't deleted or expired", s.Schedules)
 	}
 	if want := time.Date(2026, 12, 3, 12, 5, 0, 0, time.UTC); !s.Schedules[0].NextAt.Equal(want) {
 		t.Errorf("the restored cron runs at %v, want its first run after now, %v", s.Schedules[0].NextAt, want)

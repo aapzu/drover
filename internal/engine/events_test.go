@@ -818,18 +818,26 @@ func TestScheduleScansFindSchedulesHooksMissed(t *testing.T) {
 	}
 }
 
-func TestScheduleScansFindTheCronsOfAResumedConversation(t *testing.T) {
-	dir := t.TempDir()
-	transcript := filepath.Join(dir, "old.jsonl")
+// writeOldCron writes a transcript holding a cron made an hour ago, and returns
+// its path and length.
+func writeOldCron(t *testing.T, name string) (string, int64) {
+	t.Helper()
+	transcript := filepath.Join(t.TempDir(), name+".jsonl")
 	made := time.Now().Add(-time.Hour)
-	stale := made.Add(time.Minute).UnixMilli()
-	os.WriteFile(transcript, []byte(
-		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"u1","name":"CronCreate","input":{"cron":"*/5 * * * *","prompt":"poll"}}]}}`+"\n"+
-			fmt.Sprintf(`{"type":"user","timestamp":%q,"message":{"content":[{"type":"tool_result","tool_use_id":"u1","content":"ok"}]},"toolUseResult":{"id":"c1","recurring":true,"nextFireAt":%d}}`, made.UTC().Format(time.RFC3339), stale)+"\n"), 0o644)
+	data := []byte(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"u1","name":"CronCreate","input":{"cron":"*/5 * * * *","prompt":"poll"}}]}}` + "\n" +
+		fmt.Sprintf(`{"type":"user","timestamp":%q,"message":{"content":[{"type":"tool_result","tool_use_id":"u1","content":"ok"}]},"toolUseResult":{"id":"c1","recurring":true,"nextFireAt":%d}}`, made.UTC().Format(time.RFC3339), made.Add(time.Minute).UnixMilli()) + "\n")
+	if err := os.WriteFile(transcript, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return transcript, int64(len(data))
+}
+
+func TestScheduleScansFindTheCronsOfAResumedConversation(t *testing.T) {
+	transcript, _ := writeOldCron(t, "resumed")
 	e := bareEngine(t)
 	task := &store.Task{ID: "q", Quick: true}
-	s := &store.Session{Status: store.StatusRunning, AgentSessionID: "new", Started: true, SpawnedAt: time.Now().Add(-time.Minute)}
-	consume(t, e, task, s, fmt.Sprintf(`{"hook_event_name":"SessionStart","source":"resume","session_id":"old","transcript_path":%q}`, transcript))
+	s := &store.Session{Status: store.StatusRunning, AgentSessionID: "pane", Started: true, SpawnedAt: time.Now().Add(-time.Minute)}
+	consume(t, e, task, s, fmt.Sprintf(`{"hook_event_name":"SessionStart","source":"resume","session_id":"resumed","transcript_path":%q}`, transcript))
 	e.state.Tasks = []*store.Task{task}
 
 	e.scheduleScans()[0]()
@@ -838,6 +846,30 @@ func TestScheduleScansFindTheCronsOfAResumedConversation(t *testing.T) {
 	}
 	if !s.Schedules[0].NextAt.After(time.Now()) {
 		t.Errorf("the restored cron runs at %v, in the past", s.Schedules[0].NextAt)
+	}
+}
+
+func TestRestartingAnAgentRescansItsTranscript(t *testing.T) {
+	orig := newAgentSession
+	t.Cleanup(func() { newAgentSession = orig })
+	newAgentSession = func(string, string, []string, map[string]string) error { return nil }
+	for _, resume := range []bool{true, false} {
+		t.Run(fmt.Sprintf("resume=%v", resume), func(t *testing.T) {
+			transcript, size := writeOldCron(t, "sid")
+			e := bareEngine(t)
+			s := &store.Session{Status: store.StatusRunning, Tmux: "drover-test-rescan", AgentSessionID: "sid", TranscriptPath: transcript,
+				ScheduleScan: size, ScheduleScanPath: transcript, Resumed: !resume}
+			task := &store.Task{ID: "a", Sessions: map[string]*store.Session{store.MainSession: s}}
+			e.state.Tasks = []*store.Task{task}
+
+			if err := e.startTmux(task, store.MainSession, filepath.Dir(transcript), claude.Launch{SessionID: "sid", Resume: resume}); err != nil {
+				t.Fatal(err)
+			}
+			e.scheduleScans()[0]()
+			if s.Resumed != resume || s.Polling() != resume {
+				t.Errorf("resumed = %v, schedules = %+v; want the old cron only after a resume", s.Resumed, s.Schedules)
+			}
+		})
 	}
 }
 
