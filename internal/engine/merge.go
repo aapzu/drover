@@ -73,7 +73,7 @@ func (e *Engine) PlanMerge(id string) (MergePlan, error) {
 		return MergePlan{}, fmt.Errorf("PR #%d is already in the merge queue", number)
 	}
 
-	info, err := gh.View(e.Root, url)
+	info, err := gh.ViewForAction(e.Root, url)
 	if err != nil {
 		return MergePlan{}, err
 	}
@@ -113,6 +113,7 @@ func (e *Engine) MergePR(id string, plan MergePlan) error {
 		return errors.New("the plan is not for this card's pull request")
 	}
 	if err := gh.Merge(e.Root, plan.URL, plan.Action, plan.Settings, plan.HeadSHA); err != nil {
+		e.logf(t, "Couldn't %s PR #%d: %v", plan.Action.Label(), plan.Number, err)
 		e.refreshPR(id)
 		return err
 	}

@@ -386,4 +386,7 @@ esac`)
 	if err == nil || !strings.Contains(err.Error(), "Can not approve") || hasLog(card, "Approved") || card.PR.HeadSHA != "abc" {
 		t.Errorf("err %v, log %v, head %q; want the error and the card refreshed", err, card.Log, card.PR.HeadSHA)
 	}
+	if !hasLog(card, "Couldn't approve PR #7: gh api: Can not approve your own pull request") {
+		t.Errorf("log = %v, want the failure logged", card.Log)
+	}
 }

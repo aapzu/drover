@@ -153,7 +153,7 @@ func Merge(dir, url string, action MergeAction, s RepoSettings, headSHA string) 
 	default:
 		return fmt.Errorf("gh pr merge: unknown action %q", action)
 	}
-	_, err := run(dir, "gh pr merge", args...)
+	_, err := runFor(ActionTimeout, dir, "gh pr merge", args...)
 	return err
 }
 
@@ -168,6 +168,6 @@ func approve(dir, url, headSHA string) error {
 		return errors.New("gh api: no head commit to approve")
 	}
 	path := fmt.Sprintf("repos/%s/%s/pulls/%d/reviews", m[2], m[3], Number(url))
-	_, err := run(dir, "gh api", "api", "--hostname", m[1], "-X", "POST", path, "-f", "event=APPROVE", "-f", "commit_id="+headSHA)
+	_, err := runFor(ActionTimeout, dir, "gh api", "api", "--hostname", m[1], "-X", "POST", path, "-f", "event=APPROVE", "-f", "commit_id="+headSHA)
 	return err
 }
