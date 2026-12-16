@@ -25,7 +25,6 @@ func costLabel(cost float64) string {
 	return fmt.Sprintf("$%.2f", cost)
 }
 
-// taskCost is what all of t's sessions have cost.
 func taskCost(t *store.Task) float64 {
 	var cost float64
 	for _, s := range t.Sessions {

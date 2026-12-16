@@ -556,10 +556,11 @@ func (m Model) renderCard(t *store.Task, width int, active, dragged bool, folded
 		}
 	}
 	metaLine := ansi.Truncate(strings.Join(meta, " "), content, "…")
-	s := m.sessionFor(t)
+	owner := store.Owner(m.snap.Tasks, t)
+	s := owner.AgentSession()
 	u := contextLabel(s)
 	if m.prefs.ShowCost {
-		u = strings.TrimSpace(costLabel(taskCost(store.Owner(m.snap.Tasks, t))) + " " + u)
+		u = strings.TrimSpace(costLabel(taskCost(owner)) + " " + u)
 	}
 	if u != "" && lipgloss.Width(metaLine)+lipgloss.Width(u)+1 <= content {
 		metaLine += strings.Repeat(" ", content-lipgloss.Width(metaLine)-lipgloss.Width(u)) + dim.Render(u)

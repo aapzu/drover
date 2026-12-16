@@ -35,17 +35,20 @@ func TestUsageViewListsCostsAndTotal(t *testing.T) {
 }
 
 func TestCardShowsCostWhenToggled(t *testing.T) {
-	m := realModel(t, "a")
+	m := realModel(t, "a", "b")
 	m.snap.Tasks[0].Sessions = map[string]*store.Session{
 		store.MainSession: {Usage: claude.Usage{Model: "claude-opus-5-5", Context: 420_000, Cost: 1.2}},
 	}
-	card := func() string { return ansi.Strip(m.renderCard(m.snap.Tasks[0], 60, false, false, 0)) }
-	if got := card(); strings.Contains(got, "$1.20") || !strings.Contains(got, "42%") {
+	m.snap.Tasks[1].GroupID = m.snap.Tasks[0].ID
+	card := func(i int) string { return ansi.Strip(m.renderCard(m.snap.Tasks[i], 60, false, false, 0)) }
+	if got := card(0); strings.Contains(got, "$1.20") || !strings.Contains(got, "42%") {
 		t.Errorf("card by default:\n%s", got)
 	}
 	m.prefs.ShowCost = true
-	if got := card(); !strings.Contains(got, "$1.20 42%") {
-		t.Errorf("card with cost shown:\n%s", got)
+	for i := range 2 {
+		if got := card(i); !strings.Contains(got, "$1.20 42%") {
+			t.Errorf("card %d with cost shown:\n%s", i, got)
+		}
 	}
 }
 
