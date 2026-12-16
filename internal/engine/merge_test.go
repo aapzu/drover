@@ -19,6 +19,8 @@ func mergeGh(t *testing.T, view, settings string) string {
 	merges := filepath.Join(t.TempDir(), "merges")
 	pathGh(t, `case "$*" in
 *"pr merge"*) echo "$@" >> "`+merges+`";;
+*enqueuePullRequest*) echo "$@" >> "`+merges+`"; echo MQE_1;;
+*"{id}}}"*) echo PR_kw7;;
 *"pr view"*) echo '`+view+`';;
 *autoMergeAllowed*) echo '`+settings+`';;
 *isInMergeQueue*) echo '{"isInMergeQueue":'"${FAKE_QUEUE:-false}"',"isMergeQueueEnabled":'"${FAKE_QUEUE_ON:-false}"'}';;
@@ -207,7 +209,7 @@ func TestMergePRMergesLogsAndMovesTheCardOn(t *testing.T) {
 	}
 }
 
-func TestMergePRAddsToTheMergeQueueWithoutAMergeMethod(t *testing.T) {
+func TestMergePRAddsToTheMergeQueueInsteadOfRunningGhPrMerge(t *testing.T) {
 	merges := mergeGh(t, prView("OPEN", "CLEAN", ""), squashOnly)
 	t.Setenv("FAKE_QUEUE_ON", "true")
 	e := boardEngine(t, prFlowBoard)
@@ -220,7 +222,7 @@ func TestMergePRAddsToTheMergeQueueWithoutAMergeMethod(t *testing.T) {
 		t.Fatal(err)
 	}
 	argv, _ := os.ReadFile(merges)
-	if got := strings.TrimSpace(string(argv)); got != "pr merge https://github.com/o/r/pull/7 --match-head-commit abc" {
+	if got := strings.TrimSpace(string(argv)); !strings.Contains(got, "enqueuePullRequest") || !strings.Contains(got, "sha=abc") || strings.Contains(got, "pr merge") {
 		t.Errorf("gh ran %q", got)
 	}
 	if !hasLog(card, "Added PR #7 to the merge queue") {

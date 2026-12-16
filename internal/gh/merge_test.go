@@ -99,7 +99,6 @@ func TestMergeRunsGhPrMergeWithTheRightFlags(t *testing.T) {
 		want   []string
 	}{
 		"merge now":            {MergeNow, "abc", []string{"pr", "merge", url, "--squash", "--match-head-commit", "abc"}},
-		"queue":                {MergeEnqueue, "abc", []string{"pr", "merge", url, "--match-head-commit", "abc"}},
 		"auto merge":           {MergeAuto, "abc", []string{"pr", "merge", url, "--auto", "--squash", "--match-head-commit", "abc"}},
 		"cancel auto":          {MergeCancelAuto, "abc", []string{"pr", "merge", url, "--disable-auto"}},
 		"cancel needs no head": {MergeCancelAuto, "", []string{"pr", "merge", url, "--disable-auto"}},
@@ -117,6 +116,34 @@ func TestMergeRunsGhPrMergeWithTheRightFlags(t *testing.T) {
 				t.Errorf("gh was run with %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestMergeEnqueuesThroughGraphQL(t *testing.T) {
+	dir := t.TempDir()
+	args := filepath.Join(dir, "args")
+	fakeGh(t, `echo "$@" >> "$FAKE_ARGS"
+case "$*" in
+*enqueuePullRequest*) echo "$FAKE_ENTRY";;
+*) echo PR_kw42;;
+esac`)
+	t.Setenv("FAKE_ARGS", args)
+	t.Setenv("FAKE_ENTRY", "MQE_1")
+	if err := Merge(dir, "https://ghe.example.com/acme/widgets/pull/42", MergeEnqueue, RepoSettings{}, "abc"); err != nil {
+		t.Fatal(err)
+	}
+	argv, _ := os.ReadFile(args)
+	for _, want := range []string{"n=42", "enqueuePullRequest", "--hostname ghe.example.com", "id=PR_kw42", "sha=abc"} {
+		if !strings.Contains(string(argv), want) {
+			t.Errorf("gh was run with %q, which lacks %q", argv, want)
+		}
+	}
+	if strings.Contains(string(argv), "pr merge") {
+		t.Errorf("gh pr merge was run: %q", argv)
+	}
+	t.Setenv("FAKE_ENTRY", "null")
+	if err := Merge(dir, "https://github.com/acme/widgets/pull/42", MergeEnqueue, RepoSettings{}, "abc"); err == nil || !strings.Contains(err.Error(), "merge queue") {
+		t.Errorf("no queue entry should be an error, got %v", err)
 	}
 }
 

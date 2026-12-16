@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -153,7 +154,7 @@ func Merge(dir, url string, action MergeAction, s RepoSettings, headSHA string) 
 	case MergeNow:
 		args = append(args, s.Flag(), "--match-head-commit", headSHA)
 	case MergeEnqueue:
-		args = append(args, "--match-head-commit", headSHA)
+		return enqueue(dir, url, headSHA)
 	case MergeAuto:
 		args = append(args, "--auto", s.Flag(), "--match-head-commit", headSHA)
 	case MergeCancelAuto:
@@ -163,6 +164,36 @@ func Merge(dir, url string, action MergeAction, s RepoSettings, headSHA string) 
 	}
 	_, err := run(dir, "gh pr merge", args...)
 	return err
+}
+
+const (
+	prIDQuery    = `query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){id}}}`
+	enqueueQuery = `mutation($id:ID!,$sha:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$sha}){mergeQueueEntry{id}}}`
+)
+
+// enqueue adds the pull request at url to its base branch's merge queue as of
+// headSHA. gh pr merge can't be used for this: on a merge queue branch it asks
+// for auto-merge, which does nothing in a repository that has auto-merge off,
+// and still reports success.
+func enqueue(dir, url, headSHA string) error {
+	id, err := repoGraphQL(dir, url, prIDQuery, ".data.repository.pullRequest.id", "-F", "n="+strconv.Itoa(Number(url)))
+	if err != nil {
+		return err
+	}
+	prID := strings.TrimSpace(string(id))
+	if prID == "" || prID == "null" {
+		return errors.New("gh api graphql: GitHub found no such pull request")
+	}
+	host := prURL.FindStringSubmatch(url)[1]
+	out, err := run(dir, "gh api graphql", "api", "graphql", "--hostname", host, "-f", "query="+enqueueQuery,
+		"-f", "id="+prID, "-f", "sha="+headSHA, "--jq", ".data.enqueuePullRequest.mergeQueueEntry.id")
+	if err != nil {
+		return err
+	}
+	if s := strings.TrimSpace(string(out)); s == "" || s == "null" {
+		return errors.New("gh api graphql: GitHub didn't add the pull request to the merge queue")
+	}
+	return nil
 }
 
 // approve approves the pull request at url as of headSHA, so a commit pushed
