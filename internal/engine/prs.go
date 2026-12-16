@@ -616,9 +616,10 @@ func (e *Engine) login() (string, error) {
 // reviewFlow.approved to reviewFlow.requested, and new commits move it to
 // reviewFlow.updated; both are logged and notified. So does a dismissed approval
 // of yours or merge conflicts appearing after it. A card in reviewFlow.reviewed
-// with no review of yours counts as reviewed at the head it waits on. A review already on the PR
-// when drover first looks is only recorded, so it moves nothing; a merge or
-// close still moves the card to reviewFlow.done. Called with mu held.
+// with no review of yours counts as reviewed at the head it waits on. A review
+// already on the PR when drover first looks is only recorded, so it moves
+// nothing; a merge or close still moves the card to reviewFlow.done. Called
+// with mu held.
 func (e *Engine) reviewStep(card, owner *store.Task, prevState, prevHead string, info gh.PR, me string) prMove {
 	pr := card.PR
 	flow := e.board.ReviewFlow

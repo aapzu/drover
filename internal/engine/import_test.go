@@ -676,23 +676,29 @@ func TestImportedReviewFirstRefreshOnlyRecords(t *testing.T) {
 	}
 }
 
-func TestWaitingCardWithoutYourReviewWakesOnPush(t *testing.T) {
-	for _, tc := range []struct{ column, want string }{
-		{"waiting-on-author", "reviewing"},
-		{"triage", ""},
+func TestWaitingCardWithoutYourReviewWakesUp(t *testing.T) {
+	for _, tc := range []struct{ column, onPush, onRequest string }{
+		{"waiting-on-author", "reviewing", "review-requested"},
+		{"triage", "", ""},
+		{"review-done", "", ""},
 	} {
 		t.Run(tc.column, func(t *testing.T) {
 			e := bareEngine(t)
-			card := &store.Task{ID: "a", Number: 1, ColumnID: tc.column,
-				PR: &store.PR{URL: "https://github.com/o/r/pull/7", Number: 7, Review: true, State: "OPEN", HeadSHA: "aaa"}}
+			card := &store.Task{ID: "a", Number: 1, ColumnID: tc.column}
 			e.state.Tasks = []*store.Task{card}
-			info := gh.PR{State: "OPEN", HeadSHA: "aaa", Author: gh.Author{Login: "them"}}
-			if step := e.reviewStep(card, card, "OPEN", "aaa", info, "me"); step.to.ID != "" {
-				t.Fatalf("an unchanged PR moves the card to %q", step.to.ID)
+			step := func(info gh.PR) string {
+				card.PR = &store.PR{URL: "https://github.com/o/r/pull/7", Number: 7, Review: true, State: "OPEN", HeadSHA: "aaa"}
+				info.State, info.Author = "OPEN", gh.Author{Login: "them"}
+				return e.reviewStep(card, card, "OPEN", "aaa", info, "me").to.ID
 			}
-			info.HeadSHA = "bbb"
-			if step := e.reviewStep(card, card, "OPEN", "aaa", info, "me"); step.to.ID != tc.want {
-				t.Errorf("a push moves the card to %q, want %q", step.to.ID, tc.want)
+			if to := step(gh.PR{HeadSHA: "aaa"}); to != "" {
+				t.Errorf("an unchanged PR moves the card to %q", to)
+			}
+			if to := step(gh.PR{HeadSHA: "bbb"}); to != tc.onPush {
+				t.Errorf("a push moves the card to %q, want %q", to, tc.onPush)
+			}
+			if to := step(gh.PR{HeadSHA: "aaa", ReviewRequests: []gh.Author{{Login: "me"}}}); to != tc.onRequest {
+				t.Errorf("a new request moves the card to %q, want %q", to, tc.onRequest)
 			}
 		})
 	}
