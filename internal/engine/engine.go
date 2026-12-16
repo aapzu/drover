@@ -2096,7 +2096,9 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch claude.La
 	name := s.Tmux
 	s.Cwd = worktree
 	s.ClearSchedules()
+	s.ScheduleScan, s.ScheduleScanPath = 0, ""
 	s.SpawnedAt = time.Now()
+	s.Resumed = launch.Resume
 	e.touch()
 	env := map[string]string{
 		"DROVER_TASK_ID":     t.ID,

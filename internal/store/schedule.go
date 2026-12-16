@@ -49,7 +49,9 @@ func (s *Session) ApplySchedule(c claude.ScheduleCall) {
 // reports whether it changed the schedules. It leaves out a call the session
 // already knows, which hooks reported and may have moved on, a one-shot whose
 // run is long past, and a cron that died with an earlier Claude process, which
-// is one made before SpawnedAt or, for a session that has none, a day ago.
+// is one made before SpawnedAt or, for a session that has none, a day ago,
+// unless the process resumed the conversation and so restored it. A restored
+// cron skips the runs it missed.
 func (s *Session) ApplyScanned(c claude.ScheduleCall, now time.Time) bool {
 	if !c.Delete {
 		started := s.SpawnedAt
@@ -58,9 +60,12 @@ func (s *Session) ApplyScanned(c claude.ScheduleCall, now time.Time) bool {
 		}
 		known := slices.ContainsFunc(s.Schedules, func(sc Schedule) bool { return sc.ID == c.ID })
 		spent := !c.Recurring && c.NextAt.Before(now.Add(-overdueGrace))
-		dead := !c.Wakeup && !c.Durable && c.At.Before(started)
+		dead := !c.Wakeup && !c.Durable && !s.Resumed && c.At.Before(started)
 		if known || spent || dead {
 			return false
+		}
+		if c.Recurring && c.NextAt.Before(now) {
+			c.NextAt = claude.NextRun(c.Cron, now)
 		}
 	}
 	s.ApplySchedule(c)

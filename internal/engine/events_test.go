@@ -818,6 +818,29 @@ func TestScheduleScansFindSchedulesHooksMissed(t *testing.T) {
 	}
 }
 
+func TestScheduleScansFindTheCronsOfAResumedConversation(t *testing.T) {
+	dir := t.TempDir()
+	transcript := filepath.Join(dir, "old.jsonl")
+	made := time.Now().Add(-time.Hour)
+	stale := made.Add(time.Minute).UnixMilli()
+	os.WriteFile(transcript, []byte(
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"u1","name":"CronCreate","input":{"cron":"*/5 * * * *","prompt":"poll"}}]}}`+"\n"+
+			fmt.Sprintf(`{"type":"user","timestamp":%q,"message":{"content":[{"type":"tool_result","tool_use_id":"u1","content":"ok"}]},"toolUseResult":{"id":"c1","recurring":true,"nextFireAt":%d}}`, made.UTC().Format(time.RFC3339), stale)+"\n"), 0o644)
+	e := bareEngine(t)
+	task := &store.Task{ID: "q", Quick: true}
+	s := &store.Session{Status: store.StatusRunning, AgentSessionID: "new", Started: true, SpawnedAt: time.Now().Add(-time.Minute)}
+	consume(t, e, task, s, fmt.Sprintf(`{"hook_event_name":"SessionStart","source":"resume","session_id":"old","transcript_path":%q}`, transcript))
+	e.state.Tasks = []*store.Task{task}
+
+	e.scheduleScans()[0]()
+	if !s.Polling() || s.Schedules[0].ID != "c1" {
+		t.Fatalf("schedules = %+v, want the cron the resume restored", s.Schedules)
+	}
+	if !s.Schedules[0].NextAt.After(time.Now()) {
+		t.Errorf("the restored cron runs at %v, in the past", s.Schedules[0].NextAt)
+	}
+}
+
 // registerAgent puts sessionID in the Claude Code registry under
 // CLAUDE_CONFIG_DIR as a live process with status, set age ago.
 func registerAgent(t *testing.T, sessionID, status string, age time.Duration) {
