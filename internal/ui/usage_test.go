@@ -37,18 +37,40 @@ func TestUsageViewListsCostsAndTotal(t *testing.T) {
 func TestCardShowsCostWhenToggled(t *testing.T) {
 	m := realModel(t, "a", "b")
 	m.snap.Tasks[0].Sessions = map[string]*store.Session{
-		store.MainSession: {Usage: claude.Usage{Model: "claude-opus-5-5", Context: 420_000, Cost: 1.2}},
+		store.MainSession: {
+			Usage:     claude.Usage{Model: "claude-opus-5-5", Context: 420_000, Cost: 1.2},
+			Summary:   "owner summary",
+			LastReply: "owner reply",
+		},
 	}
 	m.snap.Tasks[1].GroupID = m.snap.Tasks[0].ID
-	card := func(i int) string { return ansi.Strip(m.renderCard(m.snap.Tasks[i], 60, false, false, 0)) }
-	if got := card(0); strings.Contains(got, "$1.20") || !strings.Contains(got, "42%") {
+	card := func(i, width int) string { return ansi.Strip(m.renderCard(m.snap.Tasks[i], width, false, false, 0)) }
+	if got := card(0, 60); strings.Contains(got, "$1.20") || !strings.Contains(got, "42%") {
 		t.Errorf("card by default:\n%s", got)
 	}
+	narrow := 10
+	for ; narrow < 60 && !strings.Contains(card(0, narrow), "42%"); narrow++ {
+	}
+
 	m.prefs.ShowCost = true
 	for i := range 2 {
-		if got := card(i); !strings.Contains(got, "$1.20 42%") {
+		if got := card(i, 60); !strings.Contains(got, "$1.20 42%") || !strings.Contains(got, "owner summary") {
 			t.Errorf("card %d with cost shown:\n%s", i, got)
 		}
+	}
+	got := card(0, narrow)
+	if strings.Contains(got, "$") || !strings.Contains(got, "42%") {
+		t.Errorf("narrow card with cost shown keeps only the context:\n%s", got)
+	}
+	for _, line := range strings.Split(got, "\n") {
+		if ansi.StringWidth(line) > narrow {
+			t.Errorf("line %q is wider than the card's %d", line, narrow)
+		}
+	}
+
+	m.prefs.Density = densityTall
+	if got := card(1, 60); !strings.Contains(got, "owner reply") {
+		t.Errorf("split-off card misses its owner's last reply:\n%s", got)
 	}
 }
 
