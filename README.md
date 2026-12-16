@@ -443,7 +443,11 @@ one card, and `drover add --agent codex` does the same from the shell.
   trust them. The command is the same for every card, so it asks once. Codex also
   asks before it works in a directory it doesn't know, such as a new worktree.
   When a Codex card reports nothing for 20 seconds, drover tells you that it
-  waits for you.
+  waits for you. In drover's sessions these hooks replace hooks for the same
+  events that you define inline in `config.toml`.
+- **Instructions**: drover gives Codex its board prompt as
+  `developer_instructions`, after the `developer_instructions` in your
+  `config.toml`.
 - **`helper`** picks the harness and model of drover's own calls: summaries,
   automation conditions and card names. It defaults to `defaultAgent`: Claude
   Code on `haiku`, or `codex exec` on Codex's default model.

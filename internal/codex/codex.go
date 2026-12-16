@@ -5,14 +5,18 @@ package codex
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/BurntSushi/toml"
 
 	"github.com/aapzu/drover/internal/claude"
 )
@@ -244,4 +248,29 @@ func Ask(ctx context.Context, dir, model, prompt string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(answer)), nil
+}
+
+// WithOwnInstructions is prompt after the developer_instructions in your
+// config.toml, which passing prompt with -c would otherwise replace.
+func WithOwnInstructions(prompt string) string {
+	home := os.Getenv("CODEX_HOME")
+	if home == "" {
+		dir, err := os.UserHomeDir()
+		if err != nil {
+			return prompt
+		}
+		home = filepath.Join(dir, ".codex")
+	}
+	var config struct {
+		DeveloperInstructions string `toml:"developer_instructions"`
+	}
+	// A config Codex can't read fails its own launch, which says why.
+	if _, err := toml.DecodeFile(filepath.Join(home, "config.toml"), &config); err != nil {
+		return prompt
+	}
+	own := strings.TrimSpace(config.DeveloperInstructions)
+	if own == "" || prompt == "" {
+		return cmp.Or(prompt, own)
+	}
+	return own + "\n\n" + prompt
 }

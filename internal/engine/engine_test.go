@@ -169,6 +169,7 @@ func setupProject(t *testing.T) (root, log string) {
 	t.Setenv("FAKE_LOG", log)
 	t.Setenv("XDG_STATE_HOME", filepath.Join(tmp, "state"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(tmp, "config"))
+	t.Setenv("CODEX_HOME", filepath.Join(tmp, "codex"))
 	isolateTmux(t)
 
 	for _, args := range [][]string{

@@ -151,7 +151,7 @@ func (codexHarness) Argv(l Launch) []string {
 		PermissionMode: l.PermissionMode,
 		Model:          l.Model,
 		Effort:         l.Effort,
-		SystemPrompt:   l.SystemPrompt,
+		SystemPrompt:   codex.WithOwnInstructions(l.SystemPrompt),
 		Prompt:         l.Prompt,
 	}.Argv()
 }

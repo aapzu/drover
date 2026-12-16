@@ -198,3 +198,22 @@ func TestAsk(t *testing.T) {
 		}
 	}
 }
+
+func TestWithOwnInstructions(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	if got := WithOwnInstructions("board"); got != "board" {
+		t.Errorf("without a config.toml: %q", got)
+	}
+	os.WriteFile(filepath.Join(home, "config.toml"), []byte("model = \"x\"\ndeveloper_instructions = \"\"\"\nBe terse.\n\"\"\"\n"), 0o644)
+	if got := WithOwnInstructions("board"); got != "Be terse.\n\nboard" {
+		t.Errorf("your instructions come first: %q", got)
+	}
+	if got := WithOwnInstructions(""); got != "Be terse." {
+		t.Errorf("no board prompt: %q", got)
+	}
+	os.WriteFile(filepath.Join(home, "config.toml"), []byte("not = = toml"), 0o644)
+	if got := WithOwnInstructions("board"); got != "board" {
+		t.Errorf("an unreadable config: %q", got)
+	}
+}
