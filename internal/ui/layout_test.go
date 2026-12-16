@@ -632,6 +632,9 @@ func TestSelectedCardKeepsTitleLinks(t *testing.T) {
 		if !strings.Contains(got, ansi.SetHyperlink(url)) || !strings.Contains(got, ansi.ResetHyperlink()) {
 			t.Errorf("density %v: link broken:\n%q", density, got)
 		}
+		if !strings.Contains(ansi.Strip(got), card.Title) {
+			t.Errorf("density %v: title text lost:\n%q", density, got)
+		}
 		for _, line := range strings.Split(got, "\n") {
 			if w := ansi.StringWidth(line); w != 50 {
 				t.Errorf("density %v: line %d wide, want 50:\n%q", density, w, line)
