@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.43.1](https://github.com/aapzu/drover/compare/v0.43.0...v0.43.1) - 2026-12-16
+
+- Selected cards no longer show a linked PR's raw URL in their title.
+
 ## [0.43.0](https://github.com/aapzu/drover/compare/v0.42.1...v0.43.0) - 2026-12-15
 
 - Label cards: `#` adds and removes labels, `K` starts a card with a model and labels, `drover label` changes them from a shell, imports copy Linear and GitHub labels, and agents get theirs in `$DROVER_TASK_LABELS`.
