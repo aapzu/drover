@@ -73,6 +73,13 @@ func (e *Engine) PlanMerge(id string) (MergePlan, error) {
 		return MergePlan{}, fmt.Errorf("PR #%d is already in the merge queue", number)
 	}
 
+	queue := make(chan gh.MergeQueueState, 1)
+	if !review {
+		go func() {
+			q, _ := gh.MergeQueue(e.Root, url)
+			queue <- q
+		}()
+	}
 	info, err := gh.ViewForAction(e.Root, url)
 	if err != nil {
 		return MergePlan{}, err
@@ -92,7 +99,7 @@ func (e *Engine) PlanMerge(id string) (MergePlan, error) {
 	if err != nil {
 		return MergePlan{}, err
 	}
-	action, reason := info.MergeAction(settings.AutoMerge)
+	action, reason := info.MergeAction(settings.AutoMerge, (<-queue).Enabled)
 	if action == gh.MergeNone {
 		return MergePlan{}, fmt.Errorf("PR #%d can't be merged: %s", number, reason)
 	}

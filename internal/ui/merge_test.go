@@ -103,6 +103,7 @@ func TestFooterShowsWhatTheMergeKeyWouldDo(t *testing.T) {
 		want string
 	}{
 		"merge":         {&store.PR{Number: 7, State: "OPEN", MergeAction: "merge"}, "Y merge"},
+		"queue":         {&store.PR{Number: 7, State: "OPEN", MergeAction: "queue"}, "Y add to merge queue"},
 		"auto merge":    {&store.PR{Number: 7, State: "OPEN", MergeAction: "auto"}, "Y auto merge"},
 		"cancel auto":   {&store.PR{Number: 7, State: "OPEN", MergeAction: "disable-auto", AutoMerge: true}, "Y cancel auto merge"},
 		"approve":       {&store.PR{Number: 7, State: "OPEN", Review: true, MergeAction: "approve"}, "Y approve"},

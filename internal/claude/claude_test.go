@@ -223,7 +223,7 @@ func TestArgv(t *testing.T) {
 
 func TestBoardPrompt(t *testing.T) {
 	got := BoardPrompt("/opt/it's/drover", "")
-	for _, want := range []string{"`'/opt/it'\\''s/drover' move $DROVER_TASK_NUMBER <column>`", "`'/opt/it'\\''s/drover' list`"} {
+	for _, want := range []string{"`'/opt/it'\\''s/drover' move $DROVER_TASK_NUMBER <column>`", "`'/opt/it'\\''s/drover' list`", "$DROVER_TASK_LABELS", "`'/opt/it'\\''s/drover' label $DROVER_TASK_NUMBER +name -name`"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("BoardPrompt is missing %q:\n%s", want, got)
 		}

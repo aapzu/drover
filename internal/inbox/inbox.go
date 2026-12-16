@@ -23,6 +23,7 @@ const (
 	OpRemove  = "rm"
 	OpSuspend = "suspend"
 	OpResume  = "resume"
+	OpLabel   = "label"
 )
 
 // staleAfter is how long an unclaimed result or leftover temp file is kept, for
@@ -38,23 +39,26 @@ const (
 
 // Request is one change to the board.
 type Request struct {
-	Op     string  `json:"op"`
-	Number int     `json:"number,omitempty"`
-	Title  *string `json:"title,omitempty"`
-	Prompt *string `json:"prompt,omitempty"`
-	Column string  `json:"column,omitempty"`
-	Linear string  `json:"linear,omitempty"`
-	Model  *string `json:"model,omitempty"`
-	Force  bool    `json:"force,omitempty"`
+	Op       string   `json:"op"`
+	Number   int      `json:"number,omitempty"`
+	Title    *string  `json:"title,omitempty"`
+	Prompt   *string  `json:"prompt,omitempty"`
+	Column   string   `json:"column,omitempty"`
+	Linear   string   `json:"linear,omitempty"`
+	Model    *string  `json:"model,omitempty"`
+	Force    bool     `json:"force,omitempty"`
+	Labels   []string `json:"labels,omitempty"`
+	Unlabels []string `json:"unlabels,omitempty"`
 }
 
 // Result is the board's answer to a request.
 type Result struct {
-	Number int    `json:"number,omitempty"`
-	Title  string `json:"title,omitempty"`
-	Column string `json:"column,omitempty"`
-	Queued bool   `json:"queued,omitempty"`
-	Error  string `json:"error,omitempty"`
+	Number int      `json:"number,omitempty"`
+	Title  string   `json:"title,omitempty"`
+	Column string   `json:"column,omitempty"`
+	Queued bool     `json:"queued,omitempty"`
+	Labels []string `json:"labels,omitempty"`
+	Error  string   `json:"error,omitempty"`
 }
 
 // Pending is a request claimed from the inbox. Err is set when its file could

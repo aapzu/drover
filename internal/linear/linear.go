@@ -52,9 +52,23 @@ type Issue struct {
 		ID  string `json:"id"`
 		Key string `json:"key"`
 	} `json:"team"`
+	Labels struct {
+		Nodes []struct {
+			Name string `json:"name"`
+		} `json:"nodes"`
+	} `json:"labels"`
 }
 
-const issueFields = `id identifier title description url branchName state { name type } team { id key }`
+// LabelNames returns the names of the issue's labels.
+func (i Issue) LabelNames() []string {
+	var names []string
+	for _, n := range i.Labels.Nodes {
+		names = append(names, n.Name)
+	}
+	return names
+}
+
+const issueFields = `id identifier title description url branchName state { name type } team { id key } labels { nodes { name } }`
 
 func (c *Client) do(ctx context.Context, query string, vars map[string]any, out any) error {
 	body, _ := json.Marshal(map[string]any{"query": query, "variables": vars})
