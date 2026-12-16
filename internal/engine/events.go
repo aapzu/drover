@@ -156,13 +156,8 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 				continue
 			}
 			s.Forked = ev.Source == "fork"
-			switch ev.Source {
-			case "resume":
-				s.Resumed = true
-			case "startup":
-				s.Resumed = false
-			}
 			if ev.Source == "startup" || ev.Source == "resume" {
+				s.Resumed = ev.Source == "resume"
 				s.Background = nil
 			}
 			// /clear, /compact and forks continue under a new id; resume that one.

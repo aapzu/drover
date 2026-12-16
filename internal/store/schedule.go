@@ -63,16 +63,8 @@ func (s *Session) ApplyScanned(c claude.ScheduleCall, now time.Time) bool {
 		known := slices.ContainsFunc(s.Schedules, func(sc Schedule) bool { return sc.ID == c.ID })
 		spent := !c.Recurring && c.NextAt.Before(now.Add(-overdueGrace))
 		earlier := !c.Durable && c.At.Before(started)
-		var dead bool
-		switch {
-		case !earlier:
-		case c.Wakeup:
-			dead = !s.SpawnedAt.IsZero()
-		case s.Resumed:
-			dead = c.Recurring && c.At.Before(now.Add(-cronMaxAge))
-		default:
-			dead = true
-		}
+		restored := s.Resumed && !c.Wakeup && !(c.Recurring && c.At.Before(now.Add(-cronMaxAge)))
+		dead := earlier && !restored && !(c.Wakeup && s.SpawnedAt.IsZero())
 		if known || spent || dead {
 			return false
 		}
