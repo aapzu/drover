@@ -677,29 +677,40 @@ func TestImportedReviewFirstRefreshOnlyRecords(t *testing.T) {
 }
 
 func TestWaitingCardWithoutYourReviewWakesUp(t *testing.T) {
-	for _, tc := range []struct{ column, onPush, onRequest string }{
-		{"waiting-on-author", "reviewing", "review-requested"},
-		{"triage", "", ""},
-		{"review-done", "", ""},
+	for _, tc := range []struct{ column, onPush, onRequest, reviewedSHA string }{
+		{"waiting-on-author", "reviewing", "review-requested", "aaa"},
+		{"triage", "", "", ""},
+		{"review-done", "", "", ""},
 	} {
 		t.Run(tc.column, func(t *testing.T) {
 			e := bareEngine(t)
-			step := func(info gh.PR) string {
+			step := func(info gh.PR) (*store.Task, string) {
 				card := reviewPRCard(e)
-				card.ColumnID, card.PR.HeadSHA = tc.column, "aaa"
+				card.ColumnID, card.PR.HeadSHA = tc.column, info.HeadSHA
 				info.State, info.Author = "OPEN", gh.Author{Login: "them"}
-				return e.reviewStep(card, card, "OPEN", "aaa", info, "me").to.ID
+				return card, e.reviewStep(card, card, "OPEN", "aaa", info, "me").to.ID
 			}
-			if to := step(gh.PR{HeadSHA: "aaa"}); to != "" {
+			if _, to := step(gh.PR{HeadSHA: "aaa"}); to != "" {
 				t.Errorf("an unchanged PR moves the card to %q", to)
 			}
-			if to := step(gh.PR{HeadSHA: "bbb"}); to != tc.onPush {
-				t.Errorf("a push moves the card to %q, want %q", to, tc.onPush)
+			card, to := step(gh.PR{HeadSHA: "bbb"})
+			if to != tc.onPush || card.PR.ReviewedSHA != tc.reviewedSHA {
+				t.Errorf("a push moves the card to %q with ReviewedSHA %q, want %q and %q", to, card.PR.ReviewedSHA, tc.onPush, tc.reviewedSHA)
 			}
-			if to := step(gh.PR{HeadSHA: "aaa", ReviewRequests: []gh.Author{{Login: "me"}}}); to != tc.onRequest {
+			if _, to := step(gh.PR{HeadSHA: "aaa", ReviewRequests: []gh.Author{{Login: "me"}}}); to != tc.onRequest {
 				t.Errorf("a new request moves the card to %q, want %q", to, tc.onRequest)
 			}
 		})
+	}
+}
+
+func TestWaitingAgainWithoutYourReviewRecordsTheNewHead(t *testing.T) {
+	e := bareEngine(t)
+	card := reviewPRCard(e)
+	card.ColumnID, card.PR.HeadSHA, card.PR.ReviewedSHA = "waiting-on-author", "bbb", "aaa"
+	info := gh.PR{State: "OPEN", HeadSHA: "bbb", Author: gh.Author{Login: "them"}}
+	if to := e.reviewStep(card, card, "OPEN", "bbb", info, "me").to.ID; to != "" || card.PR.ReviewedSHA != "bbb" {
+		t.Errorf("waiting again at bbb moves the card to %q with ReviewedSHA %q, want no move and bbb", to, card.PR.ReviewedSHA)
 	}
 }
 

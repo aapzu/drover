@@ -675,7 +675,7 @@ func (e *Engine) reviewStep(card, owner *store.Task, prevState, prevHead string,
 	}
 	inReviewed := e.inColumn(card, flow.Reviewed)
 	waiting := inReviewed || e.inColumn(card, flow.Approved)
-	if pr.ReviewedSHA == "" && prevHead != "" && inReviewed {
+	if pr.MyReviewAt.IsZero() && prevHead != "" && inReviewed {
 		pr.ReviewedSHA = prevHead
 	}
 	if reasked && pr.ReviewedSHA != "" {
