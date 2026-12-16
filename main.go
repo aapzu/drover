@@ -21,9 +21,11 @@ import (
 
 	"github.com/aapzu/drover/internal/assistant"
 	"github.com/aapzu/drover/internal/claude"
+	"github.com/aapzu/drover/internal/codex"
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/engine"
 	"github.com/aapzu/drover/internal/gitx"
+	"github.com/aapzu/drover/internal/harness"
 	"github.com/aapzu/drover/internal/inbox"
 	"github.com/aapzu/drover/internal/store"
 	"github.com/aapzu/drover/internal/tmux"
@@ -59,6 +61,10 @@ func main() {
 		if len(args) == 2 {
 			claude.RecordHook(args[1], os.Stdin)
 		}
+		return
+	}
+	if len(args) > 0 && args[0] == "hook-env" {
+		codex.RecordEnvHook(os.Stdin)
 		return
 	}
 	if len(args) > 0 && args[0] == "hook-gate" {
@@ -201,7 +207,7 @@ func run(dir string) error {
 				fmt.Printf("#%d %s\n  not started yet; press r on the board to start it\n", h.Number, h.Title)
 				continue
 			}
-			fmt.Printf("#%d %s\n  cd %s && claude --resume %s\n", h.Number, h.Title, claude.ShellQuote(h.Dir), h.SessionID)
+			fmt.Printf("#%d %s\n  cd %s && %s\n", h.Number, h.Title, claude.ShellQuote(h.Dir), harness.For(h.Agent).ResumeCommand(h.SessionID))
 		}
 	}
 	if err == nil && ok && m.RestartRequested() {

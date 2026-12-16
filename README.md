@@ -19,6 +19,8 @@ starts.
 
 - `tmux` and `git`
 - [Claude Code](https://claude.com/claude-code) (`claude`) on your `PATH`, signed in
+- Optionally [Codex](https://github.com/openai/codex) (`codex`), signed in, to run
+  cards on it; see [Codex](#codex)
 
 ## Install
 
@@ -379,6 +381,50 @@ the agent, and shows the wait instead of plain idle:
 - An agent with runs scheduled is not suspended by `idleTimeoutMinutes` or to
   free a slot, because Claude Code loses its runs when the agent stops. They are
   dropped from the board when the agent stops running.
+
+## Codex
+
+Cards run on Claude Code unless you pick Codex. `defaultAgent` sets the harness
+of new cards, and a card keeps the one it started on in every column, because a
+conversation can't move between them. `K` takes `codex` or `codex:<model>` for
+one card, and `drover add --agent codex` does the same from the shell.
+
+```json
+{
+  "defaultAgent": "claude",
+  "agents": { "codex": { "model": "gpt-5.6-sol", "effort": "high" } },
+  "columns": [
+    {"id": "exec", "name": "Executing", "autoSpawn": true, "agentOverrides": {"codex": {"effort": "xhigh"}}}
+  ],
+  "helper": { "agent": "claude", "model": "haiku" },
+  "assistant": { "model": "sonnet" }
+}
+```
+
+- **`agents.codex`** holds Codex's default `model` and `effort`. A column's
+  `modelOverride` and `effortOverride` are Claude Code's; `agentOverrides.codex`
+  sets them for Codex cards. Without either, Codex uses its own config.
+- **Permission modes** keep Claude Code's names and map onto Codex's sandbox and
+  approvals: `plan` runs read-only, `default` asks for untrusted commands,
+  `acceptEdits` lets it write the workspace and ask when it needs to, `auto`
+  hands approvals to Codex's auto-reviewer, `dontAsk` never asks and
+  `bypassPermissions` turns off sandbox and approvals. Codex can't switch modes
+  in place, so moving a card to a column with another mode resumes it in a new
+  process.
+- **Hooks**: drover passes its hooks to Codex with `-c` on every launch. The
+  first time, Codex asks you to review them; attach to the card and choose to
+  trust them. The command is the same for every card, so it asks once. Codex also
+  asks before it works in a directory it doesn't know, such as a new worktree.
+  When a Codex card reports nothing for 20 seconds, drover tells you that it
+  waits for you.
+- **`helper`** picks the harness and model of drover's own calls: summaries,
+  automation conditions and card names. It defaults to Claude Code on `haiku`;
+  `{"agent": "codex"}` uses `codex exec` on Codex's default model.
+- **`assistant.model`** is the model of the [assistant](#asking-the-board),
+  `sonnet` by default. The assistant runs on Claude Code.
+
+Not on Codex yet: importing Codex sessions, token usage, holding a plan until its
+worktree is ready, background tasks and scheduled runs.
 
 ## Automations
 

@@ -273,6 +273,10 @@ func TestConfigOptionsMatchTheBoard(t *testing.T) {
 	board.QuickWorkdir = config.QuickRoot
 	board.DisableUpdateCheck = true
 	board.TeamReviewRequests = true
+	board.DefaultAgent = "codex"
+	board.Agents = map[string]config.AgentSettings{"codex": {Model: "gpt-5.6-sol", Effort: "high"}}
+	board.Helper = &config.HelperAgent{Agent: "claude", Model: "haiku"}
+	board.Assistant = &config.HelperAgent{Agent: "claude", Model: "sonnet"}
 	data, err := json.Marshal(board)
 	if err != nil {
 		t.Fatal(err)

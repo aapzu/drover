@@ -32,3 +32,17 @@ func TestNewModelPromptEscCancels(t *testing.T) {
 		t.Errorf("mode %v cmd nil %v, want the board and nothing started", m.mode, cmd == nil)
 	}
 }
+
+func TestParseAgentModel(t *testing.T) {
+	for in, want := range map[string][2]string{
+		"haiku":              {"", "haiku"},
+		"codex":              {"codex", ""},
+		" codex:gpt-5.6-sol": {"codex", "gpt-5.6-sol"},
+		"claude:opus":        {"claude", "opus"},
+		"us.anthropic:x":     {"", "us.anthropic:x"},
+	} {
+		if agent, model := parseAgentModel(in); agent != want[0] || model != want[1] {
+			t.Errorf("parseAgentModel(%q) = %q, %q, want %q, %q", in, agent, model, want[0], want[1])
+		}
+	}
+}

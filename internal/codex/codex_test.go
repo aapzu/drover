@@ -1,0 +1,155 @@
+package codex
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestArgvFresh(t *testing.T) {
+	argv := Launch{Exe: "/bin/drover", PermissionMode: "acceptEdits", Model: "gpt-5.6-sol", Effort: "high", SystemPrompt: `say "hi"`, Prompt: "fix it"}.Argv()
+	got := strings.Join(argv, " ")
+	for _, want := range []string{
+		"-s workspace-write -a on-request",
+		"-m gpt-5.6-sol",
+		`-c model_reasoning_effort="high"`,
+		`-c developer_instructions="say \"hi\""`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("argv lacks %q:\n%s", want, got)
+		}
+	}
+	if argv[0] != "codex" || argv[1] == "resume" {
+		t.Errorf("a fresh launch runs codex itself: %v", argv[:2])
+	}
+	if !slices.Equal(argv[len(argv)-2:], []string{"--", "fix it"}) {
+		t.Errorf("the prompt comes last: %v", argv)
+	}
+}
+
+func TestArgvResume(t *testing.T) {
+	argv := Launch{Exe: "/bin/drover", SessionID: "abc", Resume: true, Prompt: "ignored"}.Argv()
+	if argv[1] != "resume" || argv[len(argv)-1] != "abc" || slices.Contains(argv, "ignored") {
+		t.Errorf("resume argv %v", argv)
+	}
+}
+
+func TestModeArgs(t *testing.T) {
+	for _, mode := range PermissionModes() {
+		if len(modeArgs(mode)) == 0 {
+			t.Errorf("mode %q maps to nothing", mode)
+		}
+	}
+	if modeArgs("") != nil {
+		t.Error("no mode leaves Codex's own config")
+	}
+}
+
+func TestHookArgsStaySameAcrossSessions(t *testing.T) {
+	// Codex asks you to trust a hook again whenever its command changes.
+	a, b := HookArgs("/bin/drover"), HookArgs("/bin/drover")
+	if !slices.Equal(a, b) {
+		t.Fatal("hook args differ between launches")
+	}
+	joined := strings.Join(a, "\n")
+	for _, name := range hookEvents {
+		if !strings.Contains(joined, "hooks."+name+"=") {
+			t.Errorf("no hook for %s", name)
+		}
+	}
+	if !strings.Contains(joined, "hook-env") {
+		t.Errorf("hooks don't run hook-env:\n%s", joined)
+	}
+}
+
+func TestRecordEnvHook(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	t.Setenv(EventsVar, path)
+	RecordEnvHook(strings.NewReader("{\n \"hook_event_name\": \"Stop\"\n}"))
+	data, _ := os.ReadFile(path)
+	if string(data) != `{"hook_event_name":"Stop"}`+"\n" {
+		t.Errorf("recorded %q", data)
+	}
+	t.Setenv(EventsVar, "")
+	RecordEnvHook(strings.NewReader(`{"hook_event_name":"Stop"}`))
+}
+
+func writeRollout(t *testing.T, lines ...string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestLastAssistantText(t *testing.T) {
+	path := writeRollout(t,
+		`{"type":"session_meta","payload":{"id":"x"}}`,
+		`{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"first"}]}}`,
+		`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"again"}]}}`,
+		`{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"second"}]}}`,
+		`{"type":"response_item","payload":{"type":"function_call","name":"shell"}}`,
+	)
+	if got := LastAssistantText(path); got != "second" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestInterrupted(t *testing.T) {
+	before := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	aborted := writeRollout(t,
+		`{"timestamp":"2026-01-01T00:00:05Z","type":"event_msg","payload":{"type":"task_started"}}`,
+		`{"timestamp":"2026-01-01T00:00:09Z","type":"event_msg","payload":{"type":"turn_aborted"}}`,
+	)
+	if !Interrupted(aborted, before) {
+		t.Error("an abort after the time is an interrupt")
+	}
+	if Interrupted(aborted, before.Add(time.Minute)) {
+		t.Error("an abort before the time is an earlier turn's")
+	}
+	working := writeRollout(t,
+		`{"timestamp":"2026-01-01T00:00:09Z","type":"event_msg","payload":{"type":"turn_aborted"}}`,
+		`{"timestamp":"2026-01-01T00:00:10Z","type":"event_msg","payload":{"type":"user_message"}}`,
+	)
+	if Interrupted(working, before) {
+		t.Error("a new prompt after the abort starts another turn")
+	}
+}
+
+func TestRolloutPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	dir := filepath.Join(home, "sessions", "2026", "12", "16")
+	os.MkdirAll(dir, 0o755)
+	want := filepath.Join(dir, "rollout-2026-12-16T10-00-00-abc.jsonl")
+	os.WriteFile(want, nil, 0o644)
+	if got := RolloutPath("abc"); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if RolloutPath("") != "" || RolloutPath("nope") != "" {
+		t.Error("an unknown session has no rollout")
+	}
+}
+
+func TestAsk(t *testing.T) {
+	bin := t.TempDir()
+	args := filepath.Join(bin, "args")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + args + "'\nwhile [ $# -gt 0 ]; do if [ \"$1\" = -o ]; then printf '  an answer\\n' > \"$2\"; fi; shift; done\n"
+	os.WriteFile(filepath.Join(bin, "codex"), []byte(script), 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	got, err := Ask(context.Background(), t.TempDir(), "gpt-5.6-luna", "what?")
+	if err != nil || got != "an answer" {
+		t.Fatalf("got %q, err %v", got, err)
+	}
+	recorded, _ := os.ReadFile(args)
+	for _, want := range []string{"exec\n", "--ephemeral\n", "-s\nread-only\n", "-m\ngpt-5.6-luna\n", "--\nwhat?\n"} {
+		if !strings.Contains(string(recorded), want) {
+			t.Errorf("codex ran without %q:\n%s", want, recorded)
+		}
+	}
+}

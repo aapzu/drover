@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"github.com/aapzu/drover/internal/assistant"
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/engine"
+	"github.com/aapzu/drover/internal/harness"
 	"github.com/aapzu/drover/internal/inbox"
 	"github.com/aapzu/drover/internal/linear"
 	"github.com/aapzu/drover/internal/store"
@@ -24,8 +26,8 @@ import (
 
 const cliUsage = `Change the board from outside it:
   drover list [--json]                      list the cards
-  drover add <title> [-p prompt] [-c column | --review] [--model m]
-  drover add --linear <key or url> [-c column | --review] [--model m]
+  drover add <title> [-p prompt] [-c column | --review] [--model m] [--agent a]
+  drover add --linear <key or url> [-c column | --review] [--model m] [--agent a]
   drover move <number> <column>
   drover edit <number> [--title t] [--prompt p] [--model m]
   drover rm <number> [--force]
@@ -36,7 +38,8 @@ const cliUsage = `Change the board from outside it:
 Cards are addressed by the number list shows. Columns are ids or names. A
 prompt of - is read from stdin, as is a question of -. --review adds to the
 review lane. --model gives the card its own model in every column, and
-edit --model "" hands it back to the columns. --force lets rm discard a dirty
+edit --model "" hands it back to the columns. --agent runs the card on claude
+or codex instead of the board's defaultAgent. --force lets rm discard a dirty
 worktree. Changes go through the open board, or are applied the next time it
 opens.
 `
@@ -201,6 +204,7 @@ type card struct {
 	Agent    string  `json:"agent,omitempty"`
 	Session  string  `json:"session,omitempty"`
 	Model    string  `json:"model,omitempty"`
+	Harness  string  `json:"harness"`
 	order    int
 }
 
@@ -238,7 +242,11 @@ func cmdList(root string, args []string) error {
 		if title == "" {
 			title = "(untitled)"
 		}
-		fmt.Fprintf(w, "#%d\t%s\t%s\t%s\t%s\t%s\n", c.Number, c.Column, c.Agent, title, c.Session, c.ref())
+		agent := c.Agent
+		if c.Harness != board.AgentName() && agent != "" {
+			agent += " (" + c.Harness + ")"
+		}
+		fmt.Fprintf(w, "#%d\t%s\t%s\t%s\t%s\t%s\n", c.Number, c.Column, agent, title, c.Session, c.ref())
 	}
 	return w.Flush()
 }
@@ -257,9 +265,12 @@ func buildCards(board *config.Board, tasks []*store.Task) []card {
 			col, idx = config.Column{ID: t.ColumnID, Name: t.ColumnID}, len(board.Columns)
 		}
 		owner := store.Owner(tasks, t)
-		c := card{Number: t.Number, Title: t.Title, Prompt: t.Prompt, Column: col.Name, ColumnID: col.ID, Branch: owner.Branch, Worktree: owner.WorktreePath, Agent: agentState(owner, col), Model: owner.Model, order: idx}
-		if s := owner.AgentSession(); s != nil && s.Started {
-			c.Session = s.AgentSessionID
+		c := card{Number: t.Number, Title: t.Title, Prompt: t.Prompt, Column: col.Name, ColumnID: col.ID, Branch: owner.Branch, Worktree: owner.WorktreePath, Agent: agentState(owner, col), Model: owner.Model, Harness: cmp.Or(owner.Agent, board.AgentName()), order: idx}
+		if s := owner.AgentSession(); s != nil {
+			c.Harness = cmp.Or(s.Agent, harness.Claude)
+			if s.Started {
+				c.Session = s.AgentSessionID
+			}
 		}
 		if t.Issue != nil {
 			c.Issue = t.Issue.Key
@@ -309,7 +320,7 @@ func agentState(owner *store.Task, col config.Column) string {
 
 func cmdAdd(root string, args []string) error {
 	fs := flag.NewFlagSet("add", flag.ContinueOnError)
-	var prompt, column, issue, model string
+	var prompt, column, issue, model, agent string
 	review := fs.Bool("review", false, "")
 	fs.StringVar(&prompt, "p", "", "")
 	fs.StringVar(&prompt, "prompt", "", "")
@@ -317,12 +328,16 @@ func cmdAdd(root string, args []string) error {
 	fs.StringVar(&column, "column", "", "")
 	fs.StringVar(&issue, "linear", "", "")
 	fs.StringVar(&model, "model", "", "")
+	fs.StringVar(&agent, "agent", "", "")
 	rest, err := parseArgs(fs, args)
 	if err != nil {
 		return err
 	}
 	if err := modelArg(fs, model); err != nil {
 		return err
+	}
+	if !harness.Valid(agent) {
+		return fmt.Errorf("--agent must be one of %s", strings.Join(harness.Names, ", "))
 	}
 	if *review {
 		if column != "" {
@@ -338,12 +353,12 @@ func cmdAdd(root string, args []string) error {
 		}
 		column = entry.ID
 	}
-	req := inbox.Request{Op: inbox.OpAdd, Column: column, Linear: issue}
+	req := inbox.Request{Op: inbox.OpAdd, Column: column, Linear: issue, Agent: agent}
 	switch {
 	case issue != "" && (len(rest) > 0 || prompt != ""):
 		return errors.New("--linear takes the title and prompt from the issue")
 	case issue == "" && (len(rest) != 1 || strings.TrimSpace(rest[0]) == ""):
-		return errors.New("usage: drover add <title> [-p prompt] [-c column | --review] [--model m]")
+		return errors.New("usage: drover add <title> [-p prompt] [-c column | --review] [--model m] [--agent a]")
 	}
 	if len(rest) == 1 {
 		req.Title = &rest[0]

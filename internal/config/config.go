@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aapzu/drover/internal/harness"
 	"github.com/aapzu/drover/internal/store"
 )
 
@@ -40,31 +41,37 @@ func ProjectPath(root string) string {
 const maxArchiveDays = 100 * 365
 
 type Board struct {
-	DefaultBaseBranch     string        `json:"defaultBaseBranch,omitempty"`
-	DefaultPermissionMode string        `json:"defaultPermissionMode,omitempty"`
-	DefaultModel          string        `json:"defaultModel,omitempty"`
-	WorktreesDir          string        `json:"worktreesDir,omitempty"`
-	ArchiveDoneAfter      string        `json:"archiveDoneAfter,omitempty"`
-	LinkUntracked         bool          `json:"linkUntracked,omitempty"`
-	LinkFiles             []string      `json:"linkFiles,omitempty"`
-	LinkExclude           []string      `json:"linkExclude,omitempty"`
-	InitScript            string        `json:"initScript,omitempty"`
-	MaxConcurrent         int           `json:"maxConcurrent,omitempty"`
-	IdleTimeoutMinutes    int           `json:"idleTimeoutMinutes,omitempty"`
-	Notifications         Notifications `json:"notifications"`
-	AutoName              bool          `json:"autoName"`
-	SplitByPR             bool          `json:"splitByPR"`
-	IssueTracker          string        `json:"issueTracker,omitempty"`
-	QuickWorkdir          string        `json:"quickWorkdir,omitempty"`
-	DisableUpdateCheck    bool          `json:"disableUpdateCheck,omitempty"`
-	TeamReviewRequests    bool          `json:"teamReviewRequests,omitempty"`
-	ReviewRepos           []string      `json:"reviewRepos,omitempty"`
-	AssistantPlugins      []string      `json:"assistantPlugins,omitempty"`
-	AssistantTools        []string      `json:"assistantTools,omitempty"`
-	Columns               []Column      `json:"columns"`
-	PRFlow                *PRFlow       `json:"prFlow,omitempty"`
-	ReviewFlow            *ReviewFlow   `json:"reviewFlow,omitempty"`
-	LegacyTodo            []string      `json:"-"`
+	DefaultBaseBranch     string `json:"defaultBaseBranch,omitempty"`
+	DefaultPermissionMode string `json:"defaultPermissionMode,omitempty"`
+	DefaultModel          string `json:"defaultModel,omitempty"`
+	DefaultAgent          string `json:"defaultAgent,omitempty"`
+	// Agents holds the default model and effort of each harness but Claude
+	// Code, whose defaults are defaultModel and the columns' own.
+	Agents             map[string]AgentSettings `json:"agents,omitempty"`
+	Helper             *HelperAgent             `json:"helper,omitempty"`
+	Assistant          *HelperAgent             `json:"assistant,omitempty"`
+	WorktreesDir       string                   `json:"worktreesDir,omitempty"`
+	ArchiveDoneAfter   string                   `json:"archiveDoneAfter,omitempty"`
+	LinkUntracked      bool                     `json:"linkUntracked,omitempty"`
+	LinkFiles          []string                 `json:"linkFiles,omitempty"`
+	LinkExclude        []string                 `json:"linkExclude,omitempty"`
+	InitScript         string                   `json:"initScript,omitempty"`
+	MaxConcurrent      int                      `json:"maxConcurrent,omitempty"`
+	IdleTimeoutMinutes int                      `json:"idleTimeoutMinutes,omitempty"`
+	Notifications      Notifications            `json:"notifications"`
+	AutoName           bool                     `json:"autoName"`
+	SplitByPR          bool                     `json:"splitByPR"`
+	IssueTracker       string                   `json:"issueTracker,omitempty"`
+	QuickWorkdir       string                   `json:"quickWorkdir,omitempty"`
+	DisableUpdateCheck bool                     `json:"disableUpdateCheck,omitempty"`
+	TeamReviewRequests bool                     `json:"teamReviewRequests,omitempty"`
+	ReviewRepos        []string                 `json:"reviewRepos,omitempty"`
+	AssistantPlugins   []string                 `json:"assistantPlugins,omitempty"`
+	AssistantTools     []string                 `json:"assistantTools,omitempty"`
+	Columns            []Column                 `json:"columns"`
+	PRFlow             *PRFlow                  `json:"prFlow,omitempty"`
+	ReviewFlow         *ReviewFlow              `json:"reviewFlow,omitempty"`
+	LegacyTodo         []string                 `json:"-"`
 }
 
 // Notifications picks the agent events that raise a desktop notification and
@@ -174,19 +181,22 @@ func (f *PRFlow) FixesConflicts() bool {
 }
 
 type Column struct {
-	ID             string      `json:"id"`
-	Name           string      `json:"name"`
-	Role           string      `json:"role,omitempty"`
-	Lane           string      `json:"lane,omitempty"`
-	Color          string      `json:"color,omitempty"`
-	AutoSpawn      bool        `json:"autoSpawn,omitempty"`
-	KeepAgent      bool        `json:"keepAgent,omitempty"`
-	PermissionMode string      `json:"permissionMode,omitempty"`
-	ModelOverride  string      `json:"modelOverride,omitempty"`
-	EffortOverride string      `json:"effortOverride,omitempty"`
-	PlanExitTarget string      `json:"planExitTarget,omitempty"`
-	NoWorktree     bool        `json:"noWorktree,omitempty"`
-	Automations    Automations `json:"automations,omitzero"`
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	Role           string `json:"role,omitempty"`
+	Lane           string `json:"lane,omitempty"`
+	Color          string `json:"color,omitempty"`
+	AutoSpawn      bool   `json:"autoSpawn,omitempty"`
+	KeepAgent      bool   `json:"keepAgent,omitempty"`
+	PermissionMode string `json:"permissionMode,omitempty"`
+	ModelOverride  string `json:"modelOverride,omitempty"`
+	EffortOverride string `json:"effortOverride,omitempty"`
+	// AgentOverrides are the model and effort for cards on another harness
+	// than Claude Code, which modelOverride and effortOverride are for.
+	AgentOverrides map[string]AgentSettings `json:"agentOverrides,omitempty"`
+	PlanExitTarget string                   `json:"planExitTarget,omitempty"`
+	NoWorktree     bool                     `json:"noWorktree,omitempty"`
+	Automations    Automations              `json:"automations,omitzero"`
 }
 
 type Automations struct {
@@ -209,6 +219,19 @@ type Automation struct {
 
 // Conditional reports whether the row is gated.
 func (a Automation) Conditional() bool { return a.Condition != "" || a.ConditionScript != "" }
+
+// AgentSettings are the model and effort a harness runs with.
+type AgentSettings struct {
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+}
+
+// HelperAgent is the harness and model of drover's own calls: the assistant
+// panel, or the summaries, automation conditions and card names.
+type HelperAgent struct {
+	Agent string `json:"agent,omitempty"`
+	Model string `json:"model,omitempty"`
+}
 
 // OpensAgent reports whether the row can be the first prompt of a new agent.
 func (a Automation) OpensAgent() bool { return a.Type == "send_message" && !a.Conditional() }
@@ -500,6 +523,25 @@ func (b *Board) validate() error {
 			return fmt.Errorf("config: assistantTools entry %q must be an MCP tool pattern starting with mcp__", t)
 		}
 	}
+	if b.DefaultAgent != "" && !slices.Contains(harness.Names, b.DefaultAgent) {
+		return fmt.Errorf("config: defaultAgent %q must be one of %s", b.DefaultAgent, strings.Join(harness.Names, ", "))
+	}
+	for name := range b.Agents {
+		if !slices.Contains(harness.Names, name) || name == harness.Claude {
+			return fmt.Errorf("config: agents key %q must be one of %s; Claude Code uses defaultModel", name, strings.Join(harness.Names[1:], ", "))
+		}
+	}
+	for _, h := range []struct {
+		key string
+		h   *HelperAgent
+	}{{"helper", b.Helper}, {"assistant", b.Assistant}} {
+		if h.h != nil && h.h.Agent != "" && !slices.Contains(harness.Names, h.h.Agent) {
+			return fmt.Errorf("config: %s.agent %q must be one of %s", h.key, h.h.Agent, strings.Join(harness.Names, ", "))
+		}
+	}
+	if b.Assistant != nil && b.Assistant.Agent != "" && b.Assistant.Agent != harness.Claude {
+		return fmt.Errorf("config: assistant.agent %q is not supported yet; the assistant runs on claude", b.Assistant.Agent)
+	}
 	if b.Columns[0].InReviewLane() {
 		return fmt.Errorf("config: the first column must not be in the %s lane, since new cards land there", LaneReview)
 	}
@@ -514,6 +556,11 @@ func (b *Board) validate() error {
 		seen[c.ID] = true
 		if c.Lane != "" && !c.InReviewLane() {
 			return fmt.Errorf("config: column %s has unknown lane %q, only %q is supported", c.ID, c.Lane, LaneReview)
+		}
+		for name := range c.AgentOverrides {
+			if !slices.Contains(harness.Names, name) || name == harness.Claude {
+				return fmt.Errorf("config: column %s agentOverrides key %q must be one of %s; Claude Code uses modelOverride and effortOverride", c.ID, name, strings.Join(harness.Names[1:], ", "))
+			}
 		}
 		if c.KeepAgent && (c.AutoSpawn || c.IsDone()) {
 			return fmt.Errorf("config: keepAgent column %s must not be autoSpawn or Done", c.ID)
@@ -593,6 +640,34 @@ func (b *Board) Find(ref string) (Column, bool) {
 
 // PermissionMode is the column's own mode, else the board default, else ""
 // to leave the choice to Claude Code.
+// AgentName is the harness of new cards.
+func (b *Board) AgentName() string { return cmp.Or(b.DefaultAgent, harness.Claude) }
+
+// AgentSettings are the model and effort agent runs with in c.
+func (b *Board) AgentSettings(c Column, agent string) AgentSettings {
+	if agent == "" || agent == harness.Claude {
+		return AgentSettings{Model: c.ModelOverride, Effort: c.EffortOverride}
+	}
+	col, def := c.AgentOverrides[agent], b.Agents[agent]
+	return AgentSettings{Model: cmp.Or(col.Model, def.Model), Effort: cmp.Or(col.Effort, def.Effort)}
+}
+
+// HelperOf is helper with the defaults of drover's calls filled in: Claude
+// Code on model.
+func HelperOf(h *HelperAgent, model string) HelperAgent {
+	if h == nil {
+		return HelperAgent{Agent: harness.Claude, Model: model}
+	}
+	out := *h
+	if out.Agent == "" {
+		out.Agent = harness.Claude
+	}
+	if out.Model == "" && out.Agent == harness.Claude {
+		out.Model = model
+	}
+	return out
+}
+
 func (b *Board) PermissionMode(c Column) string {
 	switch {
 	case c.PermissionMode != "":

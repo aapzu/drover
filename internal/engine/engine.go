@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,6 +31,7 @@ import (
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/gitx"
+	"github.com/aapzu/drover/internal/harness"
 	"github.com/aapzu/drover/internal/linear"
 	"github.com/aapzu/drover/internal/store"
 	"github.com/aapzu/drover/internal/tmux"
@@ -641,16 +643,25 @@ func (e *Engine) addTask(t *store.Task) *store.Task {
 }
 
 // NewSession adds a card in the first column and starts its agent right away.
-func (e *Engine) NewSession() (*store.Task, error) { return e.NewSessionWithModel("") }
+func (e *Engine) NewSession() (*store.Task, error) { return e.NewSessionOn("", "") }
 
 // NewSessionWithModel is NewSession for a card that keeps model in every
 // column; an empty model follows the columns.
 func (e *Engine) NewSessionWithModel(model string) (*store.Task, error) {
+	return e.NewSessionOn("", model)
+}
+
+// NewSessionOn is NewSessionWithModel for a card on harness agent; "" is the
+// board's default.
+func (e *Engine) NewSessionOn(agent, model string) (*store.Task, error) {
+	if !harness.Valid(agent) {
+		return nil, fmt.Errorf("unknown agent %q", agent)
+	}
 	col := e.firstColumn()
 	if !col.IsAgent() {
 		return nil, fmt.Errorf("%s, the first column, runs no agent; make it an agent column in your config to start sessions with n", col.Name)
 	}
-	return e.startSession(col, model)
+	return e.startSession(col, agent, model)
 }
 
 // NewReviewSession adds a card in the review lane's entry column and starts
@@ -665,7 +676,7 @@ func (e *Engine) NewReviewSession() (*store.Task, error) {
 	case !col.IsAgent():
 		return nil, fmt.Errorf("%s, where reviews start, runs no agent; make it an agent column in your config to start reviews with ctrl+n", col.Name)
 	}
-	return e.startSession(col, "")
+	return e.startSession(col, "", "")
 }
 
 // NewQuick adds a quick task and starts its agent in a worktree of its own, or
@@ -677,10 +688,10 @@ func (e *Engine) NewQuick() (*store.Task, error) {
 	return e.startCard(e.addTask(&store.Task{Quick: true}), col, false, "quick task")
 }
 
-// startSession adds a card in col and starts its agent, on model when it is
-// set and on col's model otherwise.
-func (e *Engine) startSession(col config.Column, model string) (*store.Task, error) {
-	return e.startCard(e.addTask(&store.Task{ColumnID: col.ID, Model: model}), col, true, "session")
+// startSession adds a card in col and starts its agent on harness agent, on
+// model when it is set and on col's model otherwise.
+func (e *Engine) startSession(col config.Column, agent, model string) (*store.Task, error) {
+	return e.startCard(e.addTask(&store.Task{ColumnID: col.ID, Model: model, Agent: agent}), col, true, "session")
 }
 
 // startCard starts task's agent under col, running col's enter group when
@@ -1251,6 +1262,7 @@ type Handoff struct {
 	Title     string
 	Dir       string
 	SessionID string
+	Agent     string
 }
 
 // SuspendAll suspends every running or queued agent at once and returns the
@@ -1273,7 +1285,7 @@ func (e *Engine) SuspendAll() []Handoff {
 			if dir == "" {
 				dir = e.dirOf(t)
 			}
-			h := Handoff{Number: t.Number, Title: t.Title, Dir: dir}
+			h := Handoff{Number: t.Number, Title: t.Title, Dir: dir, Agent: s.Agent}
 			if s.Started {
 				h.SessionID = s.AgentSessionID
 				s.HandedOff = true
@@ -1407,8 +1419,15 @@ func (e *Engine) moveConversation(t *store.Task, path, worktree string) {
 // removed, next to worktree so `claude --resume` finds it there.
 func (e *Engine) carryTranscript(t *store.Task, key, worktree string) {
 	e.mu.Lock()
-	id := t.Sessions[key].AgentSessionID
+	s := t.Sessions[key]
+	id, agent := "", ""
+	if s != nil {
+		id, agent = s.AgentSessionID, s.Agent
+	}
 	e.mu.Unlock()
+	if id == "" || !harness.For(agent).MovesTranscript() {
+		return
+	}
 	if _, err := os.Stat(claude.TranscriptPath(id, worktree)); err == nil {
 		return
 	}
@@ -1417,7 +1436,7 @@ func (e *Engine) carryTranscript(t *store.Task, key, worktree string) {
 
 // settingsDiffer reports whether owner's session s runs with other settings
 // than col wants, or in another directory than worktree.
-func settingsDiffer(s *store.Session, owner *store.Task, col config.Column, mode, worktree string) bool {
+func settingsDiffer(s *store.Session, want config.AgentSettings, mode, worktree string) bool {
 	if s.MovedFrom(worktree) {
 		return true
 	}
@@ -1425,15 +1444,21 @@ func settingsDiffer(s *store.Session, owner *store.Task, col config.Column, mode
 	if mode == "" {
 		modeDiffers = !s.ModeInherited
 	}
-	return modeDiffers || s.Model != agentModel(owner, col) || s.Effort != col.EffortOverride
+	return modeDiffers || s.Model != want.Model || s.Effort != want.Effort
 }
 
 // restarts reports whether switching s to col's settings needs a new process,
 // which kills its background tasks, rather than a retune: a move, a mode left
 // to Claude Code, or a model or effort change, since /model and /effort save
 // your pick as the default for every new session.
-func restarts(s *store.Session, owner *store.Task, col config.Column, mode, worktree string) bool {
-	return s.MovedFrom(worktree) || s.Model != agentModel(owner, col) || s.Effort != col.EffortOverride || mode == ""
+func restarts(s *store.Session, want config.AgentSettings, mode, worktree string) bool {
+	return s.MovedFrom(worktree) || s.Model != want.Model || s.Effort != want.Effort || mode == ""
+}
+
+// restarts is restarts for owner's session s in col, which a harness that
+// can't switch modes in place always needs.
+func (e *Engine) restarts(s *store.Session, owner *store.Task, col config.Column, mode, worktree string) bool {
+	return !harness.For(s.Agent).SwitchesMode() || restarts(s, e.agentSettings(owner, col, s.Agent), mode, worktree)
 }
 
 // dropBackground forgets s's background tasks, which stopping it kills, and
@@ -1466,7 +1491,7 @@ func (e *Engine) switchSettings(t *store.Task, key string, col config.Column, wo
 	e.mu.Lock()
 	s := t.Sessions[key]
 	name, lost := s.Tmux, s.HasBackground()
-	restart := restarts(s, t, col, e.board.PermissionMode(col), worktree)
+	restart := e.restarts(s, t, col, e.board.PermissionMode(col), worktree)
 	e.mu.Unlock()
 	if !restart && e.retune(t, key, col) {
 		return nil
@@ -1762,10 +1787,10 @@ func (e *Engine) activate(card *store.Task, col, from config.Column, message str
 	if live && sess.MovedFrom(worktree) && !e.talkedTo(t, key) {
 		stale, live = sess.Tmux, false
 	}
-	changed := live && settingsDiffer(sess, t, col, mode, worktree)
+	changed := live && settingsDiffer(sess, e.agentSettings(t, col, sess.Agent), mode, worktree)
 	busy := changed && sess.Activity != store.ActivityIdle && sess.Activity != store.ActivityStarting
 	interrupt := busy && mode == "plan" && sess.PermissionMode != "plan" && !sess.RespawnPending
-	waits := changed && !busy && !later && restarts(sess, t, col, mode, worktree) && waitsForBackground(sess, mode)
+	waits := changed && !busy && !later && e.restarts(sess, t, col, mode, worktree) && waitsForBackground(sess, mode)
 	name := ""
 	if waits || busy {
 		sess.RespawnPending = true
@@ -1883,7 +1908,7 @@ func (e *Engine) moveIntoWorktree(cardID string) {
 	key := store.MainSession
 	var idle bool
 	e.mu.Lock()
-	if s := owner.Sessions[key]; s != nil && s.Status == store.StatusRunning && settingsDiffer(s, owner, cur, e.board.PermissionMode(cur), e.dirOf(owner)) {
+	if s := owner.Sessions[key]; s != nil && s.Status == store.StatusRunning && settingsDiffer(s, e.agentSettings(owner, cur, s.Agent), e.board.PermissionMode(cur), e.dirOf(owner)) {
 		s.RespawnPending = true
 		e.touch()
 		idle = s.Activity == store.ActivityIdle || s.Activity == store.ActivityStarting
@@ -2010,8 +2035,15 @@ func (e *Engine) notifyQueued(t *store.Task) {
 func (e *Engine) spawn(t *store.Task, col config.Column, key, worktree string, fresh bool, prompt string, evict bool) error {
 	dir := e.sessionDir(t, key)
 	events := filepath.Join(dir, "events.jsonl")
-	settings := filepath.Join(dir, "settings.json")
-	if err := claude.WriteSettings(settings, e.exe, events); err != nil {
+	e.mu.Lock()
+	agent := cmp.Or(t.Agent, e.board.AgentName())
+	if s := t.Sessions[key]; s != nil && !fresh {
+		agent = s.Agent
+	}
+	e.mu.Unlock()
+	h := harness.For(agent)
+	launch := harness.Launch{Exe: e.exe, Dir: dir, Events: events}
+	if err := h.Prepare(launch); err != nil {
 		return err
 	}
 
@@ -2019,7 +2051,6 @@ func (e *Engine) spawn(t *store.Task, col config.Column, key, worktree string, f
 		e.carryTranscript(t, key, worktree)
 	}
 
-	var launch claude.Launch
 	queue := false
 	stop := ""
 	e.with(func() {
@@ -2032,7 +2063,11 @@ func (e *Engine) spawn(t *store.Task, col config.Column, key, worktree string, f
 			t.Sessions[key] = s
 		}
 		if fresh {
-			s.AgentSessionID = uuid.NewString()
+			s.Agent = agent
+			s.AgentSessionID = ""
+			if h.PresetID() {
+				s.AgentSessionID = uuid.NewString()
+			}
 			s.Started = false
 			s.LastReply = ""
 			s.Summary = ""
@@ -2042,22 +2077,19 @@ func (e *Engine) spawn(t *store.Task, col config.Column, key, worktree string, f
 			// Skip events the previous process wrote while shutting down.
 			s.EventsOffset = info.Size()
 		}
-		s.Model, s.Effort = agentModel(t, col), col.EffortOverride
+		settings := e.agentSettings(t, col, s.Agent)
+		s.Model, s.Effort = settings.Model, settings.Effort
 		want := e.board.PermissionMode(col)
 		// Read before SetMode overwrites the observed mode.
 		launchMode := resumeMode(want, s.PermissionMode, fresh)
 		s.SetMode(want)
 		s.RespawnPending = false
 		s.UpdatedAt = time.Now()
-		launch = claude.Launch{
-			SettingsPath:   settings,
-			SessionID:      s.AgentSessionID,
-			Resume:         !fresh,
-			PermissionMode: launchMode,
-			Model:          s.Model,
-			Effort:         col.EffortOverride,
-			Prompt:         prompt,
-		}
+		launch.SessionID = s.AgentSessionID
+		launch.Resume = !fresh && s.AgentSessionID != ""
+		launch.PermissionMode = launchMode
+		launch.Model, launch.Effort = s.Model, s.Effort
+		launch.Prompt = prompt
 		if evict && e.runningCountExcept(s) >= e.limit() {
 			stop = e.freeSlot(t)
 		}
@@ -2090,13 +2122,15 @@ func (e *Engine) spawn(t *store.Task, col config.Column, key, worktree string, f
 	return e.startTmux(t, key, worktree, launch)
 }
 
-func (e *Engine) startTmux(t *store.Task, key, worktree string, launch claude.Launch) error {
+func (e *Engine) startTmux(t *store.Task, key, worktree string, launch harness.Launch) error {
 	e.mu.Lock()
 	s := t.Sessions[key]
 	name := s.Tmux
+	h := harness.For(s.Agent)
 	s.Cwd = worktree
 	s.ClearSchedules()
 	s.SpawnedAt = time.Now()
+	spawned := s.SpawnedAt
 	e.touch()
 	env := map[string]string{
 		"DROVER_TASK_ID":     t.ID,
@@ -2109,8 +2143,9 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch claude.La
 	if t.Quick {
 		launch.SystemPrompt = claude.QuickPrompt
 	}
+	maps.Copy(env, h.Env(launch))
 	tmux.Kill(name)
-	if err := newAgentSession(name, worktree, launch.Argv(), env); err != nil {
+	if err := newAgentSession(name, worktree, h.Argv(launch), env); err != nil {
 		e.with(func() {
 			s.Status = store.StatusExited
 			s.Activity = store.ActivityIdle
@@ -2123,13 +2158,38 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch claude.La
 	if launch.Resume {
 		verb = "Resumed"
 	}
-	e.logf(t, "%s agent (%s)", verb, describeLaunch(launch))
+	e.logf(t, "%s agent (%s)", verb, describeLaunch(h.Name(), launch))
+	if !h.PresetID() {
+		e.work.Go(func() { e.awaitSessionStart(t, s, spawned) })
+	}
 	e.syncIssueStarted(t)
 	return nil
 }
 
-func describeLaunch(l claude.Launch) string {
-	parts := []string{"claude"}
+// sessionStartWait is how long a harness that names its own sessions may take
+// to report one before drover asks you to look.
+var sessionStartWait = 20 * time.Second
+
+// awaitSessionStart tells you when the agent spawned at spawned still hasn't
+// reported its session after sessionStartWait. Codex holds its hooks until you
+// trust them, and asks before it works in a directory it doesn't know.
+func (e *Engine) awaitSessionStart(t *store.Task, s *store.Session, spawned time.Time) {
+	select {
+	case <-e.stopping.Done():
+		return
+	case <-time.After(sessionStartWait):
+	}
+	e.with(func() {
+		if s.Status != store.StatusRunning || !s.SpawnedAt.Equal(spawned) || s.AgentSessionID != "" {
+			return
+		}
+		t.AddLog("The agent hasn't reported its session: it may be asking you to trust this directory or drover's hooks. Attach and trust them, or its card won't follow it")
+		e.alert(t, alertNeedsYou, "needs you: the agent waits for you to trust its directory or hooks")
+	})
+}
+
+func describeLaunch(agent string, l harness.Launch) string {
+	parts := []string{agent}
 	for _, p := range []string{l.PermissionMode, l.Model, l.Effort} {
 		if p != "" {
 			parts = append(parts, p)

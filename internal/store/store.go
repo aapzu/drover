@@ -80,6 +80,9 @@ type Task struct {
 	Quick bool `json:"quick,omitempty"`
 	// Model, when set, replaces every column's model for this card's agent.
 	Model string `json:"model,omitempty"`
+	// Agent is the harness of the card's agent, such as "codex"; "" is the
+	// board's default.
+	Agent string `json:"agent,omitempty"`
 	Issue *Issue `json:"issue,omitempty"`
 	PR    *PR    `json:"pr,omitempty"`
 	// GroupID is set on cards split off when one session opens several PRs.
@@ -109,9 +112,12 @@ type Session struct {
 	Key string `json:"key"`
 	// Dir holds the session's settings and events. It is fixed at spawn so
 	// the session keeps it when another task takes over the group.
-	Dir            string        `json:"dir,omitempty"`
-	Cwd            string        `json:"cwd,omitempty"`
-	AgentSessionID string        `json:"agentSessionId"`
+	Dir            string `json:"dir,omitempty"`
+	Cwd            string `json:"cwd,omitempty"`
+	AgentSessionID string `json:"agentSessionId"`
+	// Agent is the harness running the conversation, fixed when it starts; ""
+	// is Claude Code.
+	Agent          string        `json:"agent,omitempty"`
 	Tmux           string        `json:"tmux"`
 	Status         SessionStatus `json:"status"`
 	Activity       Activity      `json:"activity"`

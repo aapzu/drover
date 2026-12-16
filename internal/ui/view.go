@@ -15,6 +15,7 @@ import (
 
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/config"
+	"github.com/aapzu/drover/internal/harness"
 	"github.com/aapzu/drover/internal/store"
 )
 
@@ -233,7 +234,11 @@ func (m Model) boardFooter() string {
 			if s.ModeInherited {
 				perm = ""
 			}
-			for _, p := range []string{s.Model, s.Effort, perm} {
+			agent := cmp.Or(s.Agent, harness.Claude)
+			if agent == m.snap.Board.AgentName() {
+				agent = ""
+			}
+			for _, p := range []string{agent, s.Model, s.Effort, perm} {
 				if p != "" {
 					parts = append(parts, muted.Render(p))
 				}

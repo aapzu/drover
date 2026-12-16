@@ -179,7 +179,7 @@ func TestReadEventsKeepsPartialLine(t *testing.T) {
 	if err != nil || len(events) != 2 {
 		t.Fatalf("got %d events, err %v", len(events), err)
 	}
-	if events[1].Name != "Stop" || events[1].Reply() != "ok" {
+	if events[1].Name != "Stop" || events[1].LastAssistantMessage != "ok" {
 		t.Errorf("bad stop event: %+v", events[1])
 	}
 	again, offset2, _ := ReadEvents(path, offset)
@@ -502,13 +502,13 @@ func fakeClaude(t *testing.T, reply string, status int) (argsFile string) {
 	return argsFile
 }
 
-func TestAskHaiku(t *testing.T) {
+func TestAsk(t *testing.T) {
 	argsFile := fakeClaude(t, "  an answer\n", 0)
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := AskHaiku(context.Background(), dir, "what?")
+	got, err := Ask(context.Background(), dir, "", "what?")
 	if err != nil || got != "an answer" {
 		t.Fatalf("got %q, err %v", got, err)
 	}
@@ -519,9 +519,22 @@ func TestAskHaiku(t *testing.T) {
 	}
 }
 
-func TestAskHaikuFailure(t *testing.T) {
+func haiku(ctx context.Context, dir, prompt string) (string, error) { return Ask(ctx, dir, "", prompt) }
+
+func TestAskModel(t *testing.T) {
+	argsFile := fakeClaude(t, "ok", 0)
+	if _, err := Ask(context.Background(), t.TempDir(), "sonnet", "what?"); err != nil {
+		t.Fatal(err)
+	}
+	recorded, _ := os.ReadFile(argsFile)
+	if !strings.Contains(string(recorded), "--model\nsonnet\n") {
+		t.Errorf("claude ran with:\n%s", recorded)
+	}
+}
+
+func TestAskFailure(t *testing.T) {
 	fakeClaude(t, "", 3)
-	if _, err := AskHaiku(context.Background(), t.TempDir(), "what?"); err == nil {
+	if _, err := Ask(context.Background(), t.TempDir(), "", "what?"); err == nil {
 		t.Error("a failing claude must return an error")
 	}
 }
@@ -540,7 +553,7 @@ func TestEvalCondition(t *testing.T) {
 	}
 	for _, c := range cases {
 		argsFile := fakeClaude(t, c.answer, 0)
-		got, answer, err := EvalCondition(context.Background(), t.TempDir(), "tests pass", "all green")
+		got, answer, err := EvalCondition(context.Background(), haiku, t.TempDir(), "tests pass", "all green")
 		if err != nil || got != c.want || answer != strings.TrimSpace(c.answer) {
 			t.Errorf("answer %q: got %v, %q, err %v, want %v", c.answer, got, answer, err, c.want)
 		}
@@ -555,7 +568,7 @@ func TestEvalCondition(t *testing.T) {
 
 func TestEvalConditionFailure(t *testing.T) {
 	fakeClaude(t, "YES", 1)
-	got, _, err := EvalCondition(context.Background(), t.TempDir(), "c", "r")
+	got, _, err := EvalCondition(context.Background(), haiku, t.TempDir(), "c", "r")
 	if err == nil || got || !strings.Contains(err.Error(), "condition check failed") {
 		t.Errorf("got %v, err %v", got, err)
 	}
@@ -580,7 +593,7 @@ func TestSummarize(t *testing.T) {
 	}
 	for _, c := range cases {
 		argsFile := fakeClaude(t, c.answer, 0)
-		summary, asksYou, err := Summarize(context.Background(), t.TempDir(), "done")
+		summary, asksYou, err := Summarize(context.Background(), haiku, t.TempDir(), "done")
 		if err != nil || summary != c.summary || asksYou != c.asksYou {
 			t.Errorf("answer %q: got %q, %v, err %v, want %q, %v", c.answer, summary, asksYou, err, c.summary, c.asksYou)
 		}
@@ -651,25 +664,6 @@ func TestReadEvents(t *testing.T) {
 	events, _, err := ReadEvents(path, 0)
 	if err != nil || len(events) != 2 || events[0].Name != "SessionStart" || events[1].Name != "Stop" {
 		t.Errorf("events = %+v, %v; want the two well-formed, named ones", events, err)
-	}
-}
-
-func TestEventReplyFallsBackToTheTranscript(t *testing.T) {
-	transcript := filepath.Join(t.TempDir(), "t.jsonl")
-	os.WriteFile(transcript, []byte(`{"type":"assistant","message":{"content":[{"type":"text","text":"from transcript"}]}}`+"\n"), 0o644)
-
-	for name, c := range map[string]struct {
-		ev   Event
-		want string
-	}{
-		"the payload wins":           {Event{LastAssistantMessage: "from payload", TranscriptPath: transcript}, "from payload"},
-		"older payloads use the log": {Event{TranscriptPath: transcript}, "from transcript"},
-		"no transcript":              {Event{}, ""},
-		"unreadable transcript":      {Event{TranscriptPath: filepath.Join(t.TempDir(), "missing")}, ""},
-	} {
-		if got := c.ev.Reply(); got != c.want {
-			t.Errorf("%s: Reply = %q, want %q", name, got, c.want)
-		}
 	}
 }
 

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -748,7 +749,8 @@ func TestSettingsDiffer(t *testing.T) {
 		{"launched in the worktree", store.Session{PermissionMode: "plan", Cwd: "/root/wt"}, config.Column{}, "plan", "/root/wt", false, store.Task{}},
 		{"launch directory not recorded", store.Session{PermissionMode: "plan"}, config.Column{}, "plan", "/root/wt", false, store.Task{}},
 	} {
-		if got := settingsDiffer(&tc.s, &tc.card, tc.col, tc.mode, tc.dir); got != tc.want {
+		want := config.AgentSettings{Model: cmp.Or(tc.card.Model, tc.col.ModelOverride), Effort: tc.col.EffortOverride}
+		if got := settingsDiffer(&tc.s, want, tc.mode, tc.dir); got != tc.want {
 			t.Errorf("%s: settingsDiffer = %v, want %v", tc.name, got, tc.want)
 		}
 	}
