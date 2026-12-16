@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.44.1](https://github.com/aapzu/drover/compare/v0.44.0...v0.44.1) - 2026-12-16
+
+- A review card moved to Waiting on author without a review of yours now comes back to Reviewing when the author pushes
+
 ## [0.44.0](https://github.com/aapzu/drover/compare/v0.43.1...v0.44.0) - 2026-12-16
 
 - Press `d` to show each card's estimated cost on the board.
