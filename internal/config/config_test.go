@@ -1,6 +1,7 @@
 package config
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -786,6 +787,10 @@ func TestLoadRejectsAnInvalidBoard(t *testing.T) {
 		{"empty assistant plugin id", `{"assistantPlugins":[" "],"columns":[{"id":"a","name":"A"}]}`, "assistantPlugins"},
 		{"unknown lane", `{"columns":[{"id":"a","name":"A"},{"id":"b","name":"B","lane":"side"}]}`, `unknown lane "side"`},
 		{"first column in the review lane", `{"columns":[{"id":"a","name":"A","lane":"review"}]}`, "first column must not be in the review lane"},
+		{"bad labelColors color", `{"labelColors":{"bug":"red"},"columns":[{"id":"a","name":"A"}]}`, `labelColors entry "bug"`},
+		{"labelColors name twice", `{"labelColors":{"bug":"1","Bug":"2"},"columns":[{"id":"a","name":"A"}]}`, `labelColors names "bug" twice`},
+		{"labelColors blank name", `{"labelColors":{" ":"1"},"columns":[{"id":"a","name":"A"}]}`, "blank label name"},
+		{"labelColors number out of range", `{"labelColors":{"bug":"256"},"columns":[{"id":"a","name":"A"}]}`, `labelColors entry "bug"`},
 		{"unknown prFlow column", `{"columns":[{"id":"a","name":"A"}],"prFlow":{"merged":"nowhere"}}`, `unknown column "nowhere"`},
 	}
 	for _, tc := range cases {
@@ -955,5 +960,40 @@ func TestAgentsMergeAcrossLayers(t *testing.T) {
 	}
 	if got, want := b.Agents["codex"], (AgentSettings{Model: "gpt-5.6-sol", Effort: "high"}); got != want {
 		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestLabelColorsMergeAcrossLayersAndIgnoreCase(t *testing.T) {
+	b, err := loadJSON(t, `{"labelColors":{"Bug":"#f00","ui":"12"}}`, `{"labelColors":{"UI":"#00ff00","docs":"#abc"}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for label, want := range map[string]string{"bug": "#f00", "UI": "#00ff00", "docs": "#abc", "other": ""} {
+		if got := b.LabelColor(label); got != want {
+			t.Errorf("LabelColor(%q) = %q, want %q", label, got, want)
+		}
+	}
+	if !maps.Equal(b.LabelColors, map[string]string{"Bug": "#f00", "UI": "#00ff00", "docs": "#abc"}) {
+		t.Errorf("labelColors keep their spelling: %v", b.LabelColors)
+	}
+}
+
+func TestLabelColorsNormalizeCommas(t *testing.T) {
+	b, err := loadJSON(t, `{"labelColors":{" Needs,Review ":"#f00"}}`, `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := b.LabelColor("needs review"); got != "#f00" {
+		t.Errorf("LabelColor = %q, want #f00 (%v)", got, b.LabelColors)
+	}
+}
+
+func TestLabelColorsSurviveALayerWithout(t *testing.T) {
+	b, err := loadJSON(t, `{"labelColors":{"bug":"#f00"}}`, `{"defaultModel":"opus"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := b.LabelColor("bug"); got != "#f00" {
+		t.Errorf("LabelColor(bug) = %q after a layer with no labelColors", got)
 	}
 }

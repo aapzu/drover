@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -70,6 +71,7 @@ type Board struct {
 	ReviewRepos        []string                 `json:"reviewRepos,omitempty"`
 	AssistantPlugins   []string                 `json:"assistantPlugins,omitempty"`
 	AssistantTools     []string                 `json:"assistantTools,omitempty"`
+	LabelColors        map[string]string        `json:"labelColors,omitempty"`
 	Columns            []Column                 `json:"columns"`
 	PRFlow             *PRFlow                  `json:"prFlow,omitempty"`
 	ReviewFlow         *ReviewFlow              `json:"reviewFlow,omitempty"`
@@ -287,10 +289,13 @@ func (b *Board) applyLayer(path string) error {
 	} else if err != nil {
 		return err
 	}
-	columns, prFlow, reviewFlow, agents := b.Columns, b.PRFlow, b.ReviewFlow, b.Agents
-	b.Columns, b.PRFlow, b.ReviewFlow, b.Agents = nil, nil, nil, nil
+	columns, prFlow, reviewFlow, colors, agents := b.Columns, b.PRFlow, b.ReviewFlow, b.LabelColors, b.Agents
+	b.Columns, b.PRFlow, b.ReviewFlow, b.LabelColors, b.Agents = nil, nil, nil, nil, nil
 	if err := json.Unmarshal(data, b); err != nil {
 		return fmt.Errorf("parse %s: %w", path, err)
+	}
+	if b.LabelColors, err = mergeLabelColors(colors, b.LabelColors); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
 	}
 	b.Agents = mergeAgents(agents, b.Agents)
 	if b.Columns == nil {
@@ -521,6 +526,54 @@ func (b *Board) ArchiveAfter() time.Duration {
 	return d
 }
 
+var hexColor = regexp.MustCompile(`^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
+
+func validColor(c string) bool {
+	if n, err := strconv.Atoi(c); err == nil {
+		return n >= 0 && n <= 255
+	}
+	return hexColor.MatchString(c)
+}
+
+// mergeLabelColors adds layer's labelColors to base, replacing base's entry
+// for the same label in any case. Names keep their spelling.
+func mergeLabelColors(base, layer map[string]string) (map[string]string, error) {
+	if len(layer) == 0 {
+		return base, nil
+	}
+	out := make(map[string]string, len(base)+len(layer))
+	maps.Copy(out, base)
+	var seen []string
+	for name, c := range layer {
+		key := labelColorKey(name)
+		switch {
+		case key == "":
+			return nil, errors.New("labelColors has a blank label name")
+		case store.HasLabel(seen, key):
+			return nil, fmt.Errorf("labelColors names %q twice, ignoring case", strings.ToLower(key))
+		}
+		seen = append(seen, key)
+		maps.DeleteFunc(out, func(k, _ string) bool { return strings.EqualFold(k, key) })
+		out[key] = c
+	}
+	return out, nil
+}
+
+// LabelColor is the color labelColors pins for label, or "" when it pins none.
+func (b *Board) LabelColor(label string) string {
+	label = labelColorKey(label)
+	for name, c := range b.LabelColors {
+		if strings.EqualFold(name, label) {
+			return c
+		}
+	}
+	return ""
+}
+
+func labelColorKey(label string) string {
+	return strings.Join(store.NormalizeLabels([]string{label}), "")
+}
+
 func (b *Board) validate() error {
 	if len(b.Columns) == 0 {
 		return errors.New("config has no columns")
@@ -557,6 +610,11 @@ func (b *Board) validate() error {
 	}
 	if b.Assistant != nil && b.Assistant.Agent != "" && b.Assistant.Agent != harness.Claude {
 		return fmt.Errorf("config: assistant.agent %q is not supported yet; the assistant runs on claude", b.Assistant.Agent)
+	}
+	for name, c := range b.LabelColors {
+		if !validColor(c) {
+			return fmt.Errorf("config: labelColors entry %q has color %q, which must be #rgb, #rrggbb or an ANSI number 0-255", name, c)
+		}
 	}
 	if b.Columns[0].InReviewLane() {
 		return fmt.Errorf("config: the first column must not be in the %s lane, since new cards land there", LaneReview)

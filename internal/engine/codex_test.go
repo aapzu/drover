@@ -54,7 +54,7 @@ func TestCodexCardStartsAndResumesOnCodex(t *testing.T) {
 	}
 	runEngine(t, e)
 
-	task, err := e.NewSessionOn("codex", "")
+	task, err := e.NewSessionWith(NewOptions{Agent: "codex"})
 	if err != nil {
 		t.Fatal(err)
 	}

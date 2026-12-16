@@ -14,6 +14,7 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"github.com/aapzu/drover/internal/assistant"
 	"github.com/aapzu/drover/internal/config"
@@ -26,9 +27,10 @@ import (
 
 const cliUsage = `Change the board from outside it:
   drover list [--json]                      list the cards
-  drover add <title> [-p prompt] [-c column | --review] [--model m] [--agent a]
-  drover add --linear <key or url> [-c column | --review] [--model m] [--agent a]
+  drover add <title> [-p prompt] [-c column | --review] [--model m] [--agent a] [-l label]...
+  drover add --linear <key or url> [-c column | --review] [--model m] [--agent a] [-l label]...
   drover move <number> <column>
+  drover label <number> [+label | -label]...  add or remove labels, or list them
   drover edit <number> [--title t] [--prompt p] [--model m]
   drover rm <number> [--force]
   drover suspend <number>                   stop a card's agent, keeping its conversation
@@ -39,9 +41,10 @@ Cards are addressed by the number list shows. Columns are ids or names. A
 prompt of - is read from stdin, as is a question of -. --review adds to the
 review lane. --model gives the card its own model in every column, and
 edit --model "" hands it back to the columns. --agent runs the card on claude
-or codex instead of the board's defaultAgent. --force lets rm discard a dirty
-worktree. Changes go through the open board, or are applied the next time it
-opens.
+or codex instead of the board's defaultAgent. -l adds a label, and can be
+repeated. label takes label or +label to add one and -label to remove it.
+--force lets rm discard a dirty worktree. Changes go through the open board,
+or are applied the next time it opens.
 `
 
 // ask is replaced in tests.
@@ -58,6 +61,7 @@ var cliCommands = map[string]func(root string, args []string) error{
 	"rm":      cmdRemove,
 	"suspend": cmdSuspend,
 	"resume":  cmdResume,
+	"label":   cmdLabel,
 	"ask":     cmdAsk,
 }
 
@@ -192,19 +196,20 @@ func errorLine(msg string) string {
 
 // card is one entry of list's output.
 type card struct {
-	Number   int     `json:"number"`
-	Title    string  `json:"title"`
-	Prompt   string  `json:"prompt,omitempty"`
-	Column   string  `json:"column"`
-	ColumnID string  `json:"columnId"`
-	Issue    string  `json:"issue,omitempty"`
-	PR       *cardPR `json:"pr,omitempty"`
-	Branch   string  `json:"branch,omitempty"`
-	Worktree string  `json:"worktree,omitempty"`
-	Agent    string  `json:"agent,omitempty"`
-	Session  string  `json:"session,omitempty"`
-	Model    string  `json:"model,omitempty"`
-	Harness  string  `json:"harness"`
+	Number   int      `json:"number"`
+	Title    string   `json:"title"`
+	Prompt   string   `json:"prompt,omitempty"`
+	Column   string   `json:"column"`
+	ColumnID string   `json:"columnId"`
+	Issue    string   `json:"issue,omitempty"`
+	PR       *cardPR  `json:"pr,omitempty"`
+	Branch   string   `json:"branch,omitempty"`
+	Worktree string   `json:"worktree,omitempty"`
+	Agent    string   `json:"agent,omitempty"`
+	Session  string   `json:"session,omitempty"`
+	Model    string   `json:"model,omitempty"`
+	Labels   []string `json:"labels,omitempty"`
+	Harness  string   `json:"harness"`
 	order    int
 }
 
@@ -246,7 +251,7 @@ func cmdList(root string, args []string) error {
 		if c.Harness != board.AgentName() && agent != "" {
 			agent += " (" + c.Harness + ")"
 		}
-		fmt.Fprintf(w, "#%d\t%s\t%s\t%s\t%s\t%s\n", c.Number, c.Column, agent, title, c.Session, c.ref())
+		fmt.Fprintf(w, "#%d\t%s\t%s\t%s\t%s\t%s\t%s\n", c.Number, c.Column, agent, title, c.Session, c.ref(), labelList(c.Labels))
 	}
 	return w.Flush()
 }
@@ -265,7 +270,7 @@ func buildCards(board *config.Board, tasks []*store.Task) []card {
 			col, idx = config.Column{ID: t.ColumnID, Name: t.ColumnID}, len(board.Columns)
 		}
 		owner := store.Owner(tasks, t)
-		c := card{Number: t.Number, Title: t.Title, Prompt: t.Prompt, Column: col.Name, ColumnID: col.ID, Branch: owner.Branch, Worktree: owner.WorktreePath, Agent: agentState(owner, col), Model: owner.Model, Harness: cmp.Or(owner.Agent, board.AgentName()), order: idx}
+		c := card{Number: t.Number, Title: t.Title, Prompt: t.Prompt, Column: col.Name, ColumnID: col.ID, Branch: owner.Branch, Worktree: owner.WorktreePath, Agent: agentState(owner, col), Model: owner.Model, Labels: t.Labels, Harness: cmp.Or(owner.Agent, board.AgentName()), order: idx}
 		if s := owner.AgentSession(); s != nil {
 			c.Harness = harness.For(s.Agent).Name()
 			if s.Started {
@@ -321,7 +326,10 @@ func agentState(owner *store.Task, col config.Column) string {
 func cmdAdd(root string, args []string) error {
 	fs := flag.NewFlagSet("add", flag.ContinueOnError)
 	var prompt, column, issue, model, agent string
+	var labels labelFlag
 	review := fs.Bool("review", false, "")
+	fs.Var(&labels, "l", "")
+	fs.Var(&labels, "label", "")
 	fs.StringVar(&prompt, "p", "", "")
 	fs.StringVar(&prompt, "prompt", "", "")
 	fs.StringVar(&column, "c", "", "")
@@ -353,12 +361,12 @@ func cmdAdd(root string, args []string) error {
 		}
 		column = entry.ID
 	}
-	req := inbox.Request{Op: inbox.OpAdd, Column: column, Linear: issue, Agent: agent}
+	req := inbox.Request{Op: inbox.OpAdd, Column: column, Linear: issue, Agent: agent, Labels: labels}
 	switch {
 	case issue != "" && (len(rest) > 0 || prompt != ""):
 		return errors.New("--linear takes the title and prompt from the issue")
 	case issue == "" && (len(rest) != 1 || strings.TrimSpace(rest[0]) == ""):
-		return errors.New("usage: drover add <title> [-p prompt] [-c column | --review] [--model m] [--agent a]")
+		return errors.New("usage: drover add <title> [-p prompt] [-c column | --review] [--model m] [--agent a] [-l label]...")
 	}
 	if len(rest) == 1 {
 		req.Title = &rest[0]
@@ -372,9 +380,108 @@ func cmdAdd(root string, args []string) error {
 	if prompt != "" {
 		req.Prompt = &prompt
 	}
-	return send(root, req, func(r inbox.Result) string {
+	var stale error
+	err = send(root, req, func(r inbox.Result) string {
+		if len(labels) > 0 && len(r.Labels) == 0 {
+			stale = fmt.Errorf("added #%d, but the open board is too old to label it; restart drover and run drover label %d %s", r.Number, r.Number, labelArgs(labels))
+		}
 		return fmt.Sprintf("Added #%d %s (%s)", r.Number, r.Title, r.Column)
 	})
+	return cmp.Or(err, stale)
+}
+
+// labelFlag collects the labels of a repeated -l.
+type labelFlag []string
+
+func (l *labelFlag) String() string { return strings.Join(*l, ",") }
+
+func (l *labelFlag) Set(s string) error {
+	if len(store.NormalizeLabels([]string{s})) == 0 {
+		return errors.New("-l needs a label")
+	}
+	*l = append(*l, s)
+	return nil
+}
+
+// labelArgs are the drover label arguments that add labels, quoted for a shell.
+func labelArgs(labels []string) string {
+	labels = store.NormalizeLabels(labels)
+	args := make([]string, len(labels))
+	for i, l := range labels {
+		args[i] = "+" + l
+		if strings.IndexFunc(l, func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("+-._/:@=%^", r)
+		}) >= 0 {
+			args[i] = "'" + strings.ReplaceAll(args[i], "'", `'\''`) + "'"
+		}
+	}
+	return strings.Join(args, " ")
+}
+
+// labelList shows labels in list's table, like "[bug, ui]".
+func labelList(labels []string) string {
+	if len(labels) == 0 {
+		return ""
+	}
+	return "[" + strings.Join(labels, ", ") + "]"
+}
+
+// cmdLabel parses its own arguments, since -label is not a flag.
+func cmdLabel(root string, args []string) error {
+	const usage = "usage: drover label <number> [+label | -label]..."
+	if len(args) == 0 {
+		return errors.New(usage)
+	}
+	n, err := parseNumber(args[0])
+	if err != nil {
+		return err
+	}
+	req := inbox.Request{Op: inbox.OpLabel, Number: n}
+	for _, a := range args[1:] {
+		if strings.HasPrefix(a, "--") {
+			return fmt.Errorf("unknown flag %s; %s", a, usage)
+		}
+		name, remove := strings.CutPrefix(a, "-")
+		if !remove {
+			name = strings.TrimPrefix(a, "+")
+		}
+		if len(store.NormalizeLabels([]string{name})) == 0 {
+			return errors.New(usage)
+		}
+		if remove {
+			req.Unlabels = append(req.Unlabels, name)
+		} else {
+			req.Labels = append(req.Labels, name)
+		}
+	}
+	if len(req.Labels) == 0 && len(req.Unlabels) == 0 {
+		return printLabels(root, n)
+	}
+	err = send(root, req, func(r inbox.Result) string {
+		if len(r.Labels) == 0 {
+			return fmt.Sprintf("#%d has no labels", r.Number)
+		}
+		return fmt.Sprintf("#%d labels: %s", r.Number, strings.Join(r.Labels, ", "))
+	})
+	if err != nil && err.Error() == fmt.Sprintf("unknown request %q", inbox.OpLabel) {
+		return errors.New("the open board is too old for labels; restart drover and run the command again")
+	}
+	return err
+}
+
+func printLabels(root string, n int) error {
+	state, err := store.Load(root)
+	if err != nil {
+		return err
+	}
+	t := state.ByNumber(n)
+	if t == nil {
+		return fmt.Errorf("no card #%d", n)
+	}
+	for _, l := range t.Labels {
+		fmt.Println(l)
+	}
+	return nil
 }
 
 // modelArg rejects a --model that was given but is blank.
