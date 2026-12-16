@@ -185,7 +185,6 @@ func Interrupted(path string, after time.Time) bool {
 	if _, err := f.ReadAt(data, start); err != nil && err != io.EOF {
 		return false
 	}
-	// A line still being written is unsettled; the next poll sees it whole.
 	if !bytes.Contains(data, []byte("turn_aborted")) || !bytes.HasSuffix(data, []byte("\n")) {
 		return false
 	}

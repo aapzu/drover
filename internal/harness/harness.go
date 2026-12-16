@@ -105,8 +105,6 @@ func (claudeHarness) MovesTranscript() bool        { return true }
 
 func (claudeHarness) Transcript(reported, id, dir string) string {
 	if reported != "" {
-		// Claude Code moves the transcript when the agent enters a worktree,
-		// keeping its name.
 		return filepath.Join(filepath.Dir(reported), id+".jsonl")
 	}
 	return claude.TranscriptPath(id, dir)

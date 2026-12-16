@@ -91,7 +91,6 @@ func TestSystemPromptSurvivesQuoting(t *testing.T) {
 }
 
 func TestHookArgsStaySameAcrossSessions(t *testing.T) {
-	// Codex asks you to trust a hook again whenever its command changes.
 	a, b := HookArgs("/bin/drover"), HookArgs("/bin/drover")
 	if !slices.Equal(a, b) {
 		t.Fatal("hook args differ between launches")

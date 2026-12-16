@@ -146,8 +146,6 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 		if ev.PermissionMode != "" {
 			s.PermissionMode = ev.PermissionMode
 		}
-		// A harness that names its own sessions may have missed reporting the
-		// start, as before you trusted its hooks.
 		if s.AgentSessionID == "" && ev.SessionID != "" {
 			s.AgentSessionID = ev.SessionID
 		}
