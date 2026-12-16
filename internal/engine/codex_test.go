@@ -258,6 +258,10 @@ func TestCodexSessionResumesOnCodexAfterARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	e.with(func() {
+		task := e.state.Tasks[0]
+		task.Sessions[store.MainSession].Tmux = e.tmuxName(task)
+	})
 	runEngine(t, e)
 	if err := e.Start("a1b2c3d4-0000-0000-0000-000000000000"); err != nil {
 		t.Fatal(err)
