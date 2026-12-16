@@ -556,10 +556,14 @@ func (m Model) renderCard(t *store.Task, width int, active, dragged bool, folded
 		}
 	}
 	metaLine := ansi.Truncate(strings.Join(meta, " "), content, "…")
-	if u := contextLabel(m.sessionFor(t)); u != "" && lipgloss.Width(metaLine)+lipgloss.Width(u)+1 <= content {
+	s := m.sessionFor(t)
+	u := contextLabel(s)
+	if m.prefs.ShowCost {
+		u = strings.TrimSpace(costLabel(taskCost(store.Owner(m.snap.Tasks, t))) + " " + u)
+	}
+	if u != "" && lipgloss.Width(metaLine)+lipgloss.Width(u)+1 <= content {
 		metaLine += strings.Repeat(" ", content-lipgloss.Width(metaLine)-lipgloss.Width(u)) + dim.Render(u)
 	}
-	s := m.sessionFor(t)
 	lines := []string{line1, line2, metaLine, summaryLine(s, content)}
 	if m.prefs.Density == densityTall {
 		lines = append(lines, replyLines(s, content, 2)...)
@@ -990,6 +994,7 @@ var helpKeys = [][2]string{
 	{"M", "toggle mouse (off lets the terminal select text)"},
 	{"i", "task details and automation log"},
 	{"$", "usage and cost"},
+	{"d", "show or hide each card's estimated cost"},
 	{"T", "timeline of the runs agents have scheduled (/loop, ScheduleWakeup, CronCreate)"},
 	{"I", "import running Claude Code agents, past sessions, Linear or GitHub issues or PRs to review"},
 	{"b", "hide or unhide a card in any column (its worktree and agent are untouched); acts on all selected cards"},

@@ -25,17 +25,23 @@ func costLabel(cost float64) string {
 	return fmt.Sprintf("$%.2f", cost)
 }
 
+// taskCost is what all of t's sessions have cost.
+func taskCost(t *store.Task) float64 {
+	var cost float64
+	for _, s := range t.Sessions {
+		cost += s.Usage.Cost
+	}
+	return cost
+}
+
 func (m Model) usageRows() ([]usageRow, float64) {
 	var rows []usageRow
 	var total float64
 	for _, t := range m.snap.Tasks {
-		var cost float64
-		for _, s := range t.Sessions {
-			cost += s.Usage.Cost
-		}
 		if store.Owner(m.snap.Tasks, t) != t {
 			continue
 		}
+		cost := taskCost(t)
 		s := t.AgentSession()
 		if costLabel(cost) == "" && contextLabel(s) == "" {
 			continue

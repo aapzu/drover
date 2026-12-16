@@ -34,6 +34,21 @@ func TestUsageViewListsCostsAndTotal(t *testing.T) {
 	}
 }
 
+func TestCardShowsCostWhenToggled(t *testing.T) {
+	m := realModel(t, "a")
+	m.snap.Tasks[0].Sessions = map[string]*store.Session{
+		store.MainSession: {Usage: claude.Usage{Model: "claude-opus-5-5", Context: 420_000, Cost: 1.2}},
+	}
+	card := func() string { return ansi.Strip(m.renderCard(m.snap.Tasks[0], 60, false, false, 0)) }
+	if got := card(); strings.Contains(got, "$1.20") || !strings.Contains(got, "42%") {
+		t.Errorf("card by default:\n%s", got)
+	}
+	m.prefs.ShowCost = true
+	if got := card(); !strings.Contains(got, "$1.20 42%") {
+		t.Errorf("card with cost shown:\n%s", got)
+	}
+}
+
 func TestUsageViewWithoutUsage(t *testing.T) {
 	m := realModel(t, "a")
 	if got := ansi.Strip(m.renderUsage()); !strings.Contains(got, "No usage recorded yet") {
