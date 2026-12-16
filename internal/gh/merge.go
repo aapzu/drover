@@ -57,9 +57,9 @@ func (a MergeAction) Done(number int) string {
 func (p PR) AutoMergeEnabled() bool { return p.AutoMergeRequest != nil }
 
 // MergeAction is what merging the pull request would do, or why nothing can be
-// done. autoAllowed is whether the repository allows auto-merge, and queued
-// whether the base branch merges through a merge queue.
-func (p PR) MergeAction(autoAllowed, queued bool) (MergeAction, string) {
+// done. autoAllowed is whether the repository allows auto-merge, and
+// queueEnabled whether the base branch merges through a merge queue.
+func (p PR) MergeAction(autoAllowed, queueEnabled bool) (MergeAction, string) {
 	switch {
 	case p.State != "OPEN":
 		return MergeNone, "it is " + strings.ToLower(p.State)
@@ -70,7 +70,7 @@ func (p PR) MergeAction(autoAllowed, queued bool) (MergeAction, string) {
 	}
 	switch p.MergeStateStatus {
 	case "CLEAN", "HAS_HOOKS", "UNSTABLE":
-		if queued {
+		if queueEnabled {
 			return MergeEnqueue, ""
 		}
 		return MergeNow, ""
