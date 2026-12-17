@@ -528,7 +528,8 @@ more in that column), so a pile of merged PRs doesn't fill Done.
   Drover refreshes the card at once rather than at the next refresh.
   On a review card, `Y approve` approves the PR's head commit instead, after
   asking; it's hidden once you've approved that commit. It refuses when commits
-  were pushed since your review or since the board last showed the PR.
+  were pushed since the board last showed the PR, and warns when they were
+  pushed since your last review.
   With several cards selected, `Y` checks each card's PR, asks once (naming the
   PRs it can't merge or approve and why), then merges or approves the rest.
   Selected cards hidden by a filter, fold or hidden lane are left out.

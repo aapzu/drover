@@ -1488,7 +1488,7 @@ func mergeCard(eng merger, busy map[string]op, id string) tea.Cmd {
 			return actionDoneMsg{err: err}
 		}
 		return actionDoneMsg{
-			confirmText: plan.Action.Prompt(plan.Number, plan.Settings.MethodName()),
+			confirmText: mergePrompt(plan),
 			confirm:     func() tea.Cmd { return runMerge(eng, busy, id, 0, plan, nil) },
 			// Y starts the merge, so a repeated Y mustn't also confirm it.
 			confirmExact: true,

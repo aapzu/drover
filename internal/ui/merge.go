@@ -78,6 +78,9 @@ func (m *Model) confirmMerges(msg mergePlansMsg) {
 			continue
 		}
 		plans = append(plans, p)
+		if p.plan.Note != "" {
+			notes = append(notes, p.plan.Note)
+		}
 	}
 	if msg.skipped > 0 {
 		notes = append(notes, fmt.Sprintf("%d busy, skipped", msg.skipped))
@@ -106,6 +109,16 @@ func (m *Model) confirmMerges(msg mergePlansMsg) {
 		}
 		return m.runJobs(mergeVerb(plans), "", jobs)
 	})
+}
+
+// mergePrompt asks before carrying out plan on one card, with its note.
+func mergePrompt(plan engine.MergePlan) string {
+	text := plan.Action.Prompt(plan.Number, plan.Settings.MethodName())
+	if plan.Note == "" {
+		return text
+	}
+	question, _ := strings.CutSuffix(text, " (y/N)")
+	return question + " " + plan.Note + ". (y/N)"
 }
 
 // mergeQuestion asks whether to carry out plans, grouped by action, such as

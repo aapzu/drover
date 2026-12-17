@@ -508,3 +508,20 @@ func TestAKeyJustBeforeTheBatchMergePromptOpensDoesNotAnswerIt(t *testing.T) {
 		t.Error("y after the grace period did not answer the batch prompt")
 	}
 }
+
+func TestAPlansNoteIsShownBeforeAsking(t *testing.T) {
+	note := "PR #11 has new commits since your last review"
+	m := testModel(120, 40, 1, 1)
+	eng := &fakeMerger{plan: engine.MergePlan{Number: 11, Action: gh.MergeApprove, Note: note}}
+	m, _ = archived(t, m, mergeCard(eng, m.busy, "c0-t0"))
+	if want := "Approve PR #11? " + note + ". (y/N)"; m.confirmText != want {
+		t.Errorf("prompt %q, want %q", m.confirmText, want)
+	}
+
+	m, cards := prCards(2)
+	eng.plans = map[string]engine.MergePlan{cards[1].ID: {Number: 12, Action: gh.MergeApprove}}
+	m = planned(t, m, eng, cards)
+	if want := "Approve PRs #11, #12? " + note + ". (y/N)"; m.confirmText != want {
+		t.Errorf("batch prompt %q, want %q", m.confirmText, want)
+	}
+}

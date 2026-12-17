@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/aapzu/drover/internal/gh"
 	"github.com/aapzu/drover/internal/store"
@@ -423,8 +424,20 @@ func TestPlanMergeWontApproveCommitsYouHaveNotSeen(t *testing.T) {
 	e := boardEngine(t, prFlowBoard)
 	card := reviewPRCard(e)
 	card.PR.ReviewedSHA, card.PR.HeadSHA = "abc", "abc"
-	if plan, err := e.PlanMerge(card.ID); err != nil || plan.HeadSHA != "abc" {
+	if plan, err := e.PlanMerge(card.ID); err != nil || plan.HeadSHA != "abc" || plan.Note != "" {
 		t.Errorf("plan %+v, %v; want approving the reviewed head", plan, err)
+	}
+}
+
+func TestPlanMergeApprovesAPushAfterYourReviewWithANote(t *testing.T) {
+	approveGh(t, prView("OPEN", "CLEAN", ""))
+	e := boardEngine(t, prFlowBoard)
+	card := reviewPRCard(e)
+	card.PR.ReviewedSHA, card.PR.HeadSHA = "old", "abc"
+	card.PR.MyReview, card.PR.MyReviewAt = "CHANGES_REQUESTED", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	plan, err := e.PlanMerge(card.ID)
+	if err != nil || plan.Action != gh.MergeApprove || plan.HeadSHA != "abc" || plan.Note != "PR #7 has new commits since your last review" {
+		t.Errorf("plan %+v, %v; want approving abc with a note", plan, err)
 	}
 }
 
