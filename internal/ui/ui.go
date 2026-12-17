@@ -217,6 +217,10 @@ type Model struct {
 	confirmText   string
 	confirmAction func(m *Model) tea.Cmd
 	confirmExact  bool
+	// confirmShown is when a prompt that opened on its own, from a command's
+	// result, appeared. Keys within confirmGrace of it are ignored, so a key
+	// meant for the board, like y, can't answer it.
+	confirmShown time.Time
 
 	level reviewLevelState
 
@@ -936,6 +940,9 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case copiedMsg:
 		m.setFlash(msg.flash())
 		return m, nil
+	case prsOpenedMsg:
+		m.setFlash(msg.flash())
+		return m, nil
 	case sessionsLoadedMsg, issuesLoadedMsg, reviewsLoadedMsg:
 		return m.updateImportLoaded(msg), nil
 	case assistantStartedMsg:
@@ -981,6 +988,7 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			confirm := msg.confirm
 			m.confirmAction = func(*Model) tea.Cmd { return confirm() }
 			m.confirmExact = msg.confirmExact
+			m.confirmShown = time.Now()
 			return m, nil
 		}
 		var ext *engine.ExternalError
@@ -1370,6 +1378,7 @@ func (m *Model) attach(id string) (tea.Cmd, bool) {
 func (m *Model) confirmTakeOver(id string, number, pid int) {
 	m.mode = modeConfirm
 	m.confirmText = fmt.Sprintf("#%d runs in another terminal (pid %d). Stop it there and resume it here? (y/N)", number, pid)
+	m.confirmShown = time.Now()
 	eng := m.eng
 	m.confirmAction = func(*Model) tea.Cmd {
 		return func() tea.Msg {
@@ -1750,6 +1759,8 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			})
 		})
 		return m, cmd
+	case openPRKey:
+		return m, openPRs(m.actOn(t))
 	case mergeKey:
 		if t != nil {
 			return m, mergeCard(m.eng, m.busy, t.ID)
@@ -2186,7 +2197,12 @@ func (m Model) SuspendAllRequested() bool { return m.suspendAll }
 // asking main to start the new binary in its place.
 func (m Model) RestartRequested() bool { return m.restart }
 
+var confirmGrace = 300 * time.Millisecond
+
 func (m Model) updateConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if time.Since(m.confirmShown) < confirmGrace {
+		return m, nil
+	}
 	k := msg.String()
 	if k == "Y" && m.confirmExact {
 		m.setFlash("Press a lowercase y to confirm")

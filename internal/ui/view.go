@@ -1018,6 +1018,7 @@ var helpKeys = [][2]string{
 	{"/", "filter cards by number, title, branch, label, issue, PR link, author or state (esc clears)"},
 	{"u", "update the worktree from its base branch; acts on all selected cards"},
 	{mergeKey, "merge the card's PR, turn auto merge on or off, or approve a PR you review (asks first; the footer says which)"},
+	{openPRKey, "open the card's PR in the browser; acts on all selected cards"},
 	{"p", "toggle live preview"},
 	{"+ / -", "taller / shorter preview"},
 	{"< / >", "narrower / wider column"},
