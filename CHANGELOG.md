@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.45.2](https://github.com/aapzu/drover/compare/v0.45.1...v0.45.2) - 2026-12-17
+
+- drover's background GitHub checks wait up to a minute before they time out, instead of 20 seconds.
+
 ## [0.45.1](https://github.com/aapzu/drover/compare/v0.45.0...v0.45.1) - 2026-12-17
 
 - Messages drover sends to an agent, such as the plan-approved message, no longer sometimes stay unsent in its prompt with a newline instead of being submitted.
