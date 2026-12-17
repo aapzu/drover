@@ -403,3 +403,26 @@ func TestCodexMovedBackWhileStartingTypesWhatIsQueued(t *testing.T) {
 		return strings.Contains(readFile(log), "typed:queued while starting")
 	})
 }
+
+func TestPromptedCodexStartedAgainAfterExitingEarlyTypesItsPromptOnce(t *testing.T) {
+	e, log, gate := gatedCodex(t)
+	task := e.CreateTask("Look around", "look around")
+	if err := e.Start(task.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitForAll(t, e, "Codex to launch", func([]*store.Task) bool { return len(launches(log)) == 1 })
+	tmux.Kill(e.Snapshot().Tasks[0].Sessions[store.MainSession].Tmux)
+	waitFor(t, e, "the agent to exit", func(t *store.Task) bool { return t.Sessions[store.MainSession].Status == store.StatusExited })
+	if err := e.Start(task.ID); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(gate, nil, 0o644)
+	waitFor(t, e, "the first turn to end", func(t *store.Task) bool {
+		s := t.Sessions[store.MainSession]
+		return strings.Contains(readFile(log), "typed:look around") && s.Activity == store.ActivityIdle && len(s.Pending) == 0
+	})
+	time.Sleep(500 * time.Millisecond)
+	if n := strings.Count(readFile(log), "typed:look around"); n != 1 {
+		t.Errorf("the prompt was typed %d times:\n%s", n, readFile(log))
+	}
+}

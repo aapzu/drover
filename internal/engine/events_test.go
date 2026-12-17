@@ -863,7 +863,7 @@ func TestRestartingAnAgentRescansItsTranscript(t *testing.T) {
 			task := &store.Task{ID: "a", Sessions: map[string]*store.Session{store.MainSession: s}}
 			e.state.Tasks = []*store.Task{task}
 
-			if err := e.startTmux(task, store.MainSession, filepath.Dir(transcript), harness.Launch{SessionID: "sid", Resume: resume}); err != nil {
+			if err := e.startTmux(task, store.MainSession, filepath.Dir(transcript), harness.Launch{Dir: t.TempDir(), SessionID: "sid", Resume: resume}); err != nil {
 				t.Fatal(err)
 			}
 			e.scheduleScans()[0]()

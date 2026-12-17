@@ -260,6 +260,9 @@ type Pending struct {
 	Text string `json:"text"`
 	// Row names the turn-end row that sent the message.
 	Row string `json:"row,omitempty"`
+	// Initial marks the prompt of a fresh start, which a later fresh start
+	// replaces.
+	Initial bool `json:"initial,omitempty"`
 }
 
 type LogEntry struct {

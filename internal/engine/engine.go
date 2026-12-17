@@ -2097,6 +2097,9 @@ func (e *Engine) spawn(t *store.Task, col config.Column, key, worktree string, f
 			t.Sessions[key] = s
 		}
 		if fresh {
+			// An earlier start that never got to its first turn left its
+			// prompt queued; this start brings its own.
+			s.Pending = slices.DeleteFunc(s.Pending, func(p store.Pending) bool { return p.Initial })
 			s.Agent = agent
 			s.AgentSessionID = ""
 			if h.PresetID() {
@@ -2128,7 +2131,7 @@ func (e *Engine) spawn(t *store.Task, col config.Column, key, worktree string, f
 			// then can it be relaunched for the new column. Type the first
 			// turn in once it reports, so that turn runs with the column's
 			// settings.
-			s.Pending = append([]store.Pending{{Text: prompt}}, s.Pending...)
+			s.Pending = append([]store.Pending{{Text: prompt, Initial: true}}, s.Pending...)
 			prompt = ""
 		}
 		launch.Prompt = prompt
@@ -2142,7 +2145,7 @@ func (e *Engine) spawn(t *store.Task, col config.Column, key, worktree string, f
 			if prompt != "" {
 				// The prompt waits with the queued session and is typed in
 				// once a slot frees up and the agent is ready.
-				s.Pending = append([]store.Pending{{Text: prompt}}, s.Pending...)
+				s.Pending = append([]store.Pending{{Text: prompt, Initial: true}}, s.Pending...)
 			}
 			t.AddLog("Agent queued: concurrency limit reached")
 			e.notifyQueued(t)
