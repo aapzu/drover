@@ -1738,7 +1738,7 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		})
 		return m, cmd
 	case openPRKey:
-		return m, m.openPRs(m.actOn(t))
+		return m, openPRs(m.actOn(t))
 	case mergeKey:
 		if t != nil {
 			return m, mergeCard(m.eng, m.busy, t.ID)

@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"runtime"
 	"slices"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -33,59 +34,59 @@ var openURL = func(url string) error {
 type prsOpenedMsg struct {
 	numbers []int
 	noPR    int
-	failed  int
 	err     error
 }
 
 // openPRs opens the PR of each card in the browser, once per PR.
-func (m *Model) openPRs(cards []*store.Task) tea.Cmd {
-	var urls []string
+func openPRs(cards []*store.Task) tea.Cmd {
+	if len(cards) == 0 {
+		return nil
+	}
+	var prs []*store.PR
 	msg := prsOpenedMsg{}
 	for _, t := range cards {
 		switch {
 		case t.PR == nil || t.PR.URL == "":
 			msg.noPR++
-		case !slices.Contains(urls, t.PR.URL):
-			urls = append(urls, t.PR.URL)
-			msg.numbers = append(msg.numbers, t.PR.Number)
+		case !slices.ContainsFunc(prs, func(p *store.PR) bool { return p.URL == t.PR.URL }):
+			prs = append(prs, t.PR)
 		}
-	}
-	if len(urls) == 0 {
-		if len(cards) > 0 {
-			m.setFlash(msg.flash())
-		}
-		return nil
 	}
 	return func() tea.Msg {
-		for i, url := range urls {
-			if err := openURL(url); err != nil {
-				msg.failed, msg.err = msg.numbers[i], err
+		for _, pr := range prs {
+			if err := openURL(pr.URL); err != nil {
+				msg.err = fmt.Errorf("couldn't open PR #%d: %w", pr.Number, err)
 				break
 			}
+			msg.numbers = append(msg.numbers, pr.Number)
 		}
 		return msg
 	}
 }
 
 func (msg prsOpenedMsg) flash() string {
-	var s string
-	switch n := len(msg.numbers); {
-	case msg.err != nil:
-		return fmt.Sprintf("Couldn't open PR #%d: %s", msg.failed, msg.err)
-	case n == 0 && msg.noPR == 1:
-		return "The card has no PR"
-	case n == 0:
+	if len(msg.numbers) == 0 && msg.err == nil {
+		if msg.noPR == 1 {
+			return "The card has no PR"
+		}
 		return fmt.Sprintf("None of the %s has a PR", countCards(msg.noPR))
+	}
+	var parts []string
+	switch n := len(msg.numbers); {
 	case n == 1:
-		s = fmt.Sprintf("Opened PR #%d", msg.numbers[0])
-	default:
-		s = fmt.Sprintf("Opened %d PRs", n)
+		parts = append(parts, fmt.Sprintf("opened PR #%d", msg.numbers[0]))
+	case n > 1:
+		parts = append(parts, fmt.Sprintf("opened %d PRs", n))
 	}
-	switch msg.noPR {
-	case 0:
-		return s
-	case 1:
-		return s + "; 1 card has no PR"
+	if msg.err != nil {
+		parts = append(parts, msg.err.Error())
 	}
-	return fmt.Sprintf("%s; %d cards have no PR", s, msg.noPR)
+	switch {
+	case msg.noPR == 1:
+		parts = append(parts, "1 card has no PR")
+	case msg.noPR > 1:
+		parts = append(parts, fmt.Sprintf("%d cards have no PR", msg.noPR))
+	}
+	s := strings.Join(parts, "; ")
+	return strings.ToUpper(s[:1]) + s[1:]
 }
