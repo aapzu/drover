@@ -538,7 +538,7 @@ func (m Model) renderCard(t *store.Task, width int, active, dragged bool, folded
 		group = strings.TrimSpace(muted.Render("⚑") + " " + group)
 	}
 	if m.prefs.Density == densityCompact {
-		status := strings.TrimSpace(group + " " + m.status(t))
+		status := joinNonEmpty(group, m.status(t), m.labelDots(t.Labels))
 		line := ansi.Truncate(title, max(1, content-lipgloss.Width(status)-1), "…")
 		if active {
 			line = renderAroundLinks(activeText, line)
@@ -557,13 +557,7 @@ func (m Model) renderCard(t *store.Task, width int, active, dragged bool, folded
 	if active {
 		line1, line2 = renderAroundLinks(activeText, line1), renderAroundLinks(activeText, line2)
 	}
-	var meta []string
-	for _, part := range []string{group, m.status(t), m.cardRef(t), m.labelChips(t.Labels)} {
-		if part != "" {
-			meta = append(meta, part)
-		}
-	}
-	metaLine := ansi.Truncate(strings.Join(meta, " "), content, "…")
+	metaLine := ansi.Truncate(joinNonEmpty(group, m.status(t), m.cardRef(t)), content, "…")
 	owner := store.Owner(m.snap.Tasks, t)
 	s := owner.AgentSession()
 	ctx := contextLabel(s)
@@ -577,12 +571,27 @@ func (m Model) renderCard(t *store.Task, width int, active, dragged bool, folded
 			break
 		}
 	}
-	lines := []string{line1, line2, metaLine, summaryLine(s, content)}
+	lines := []string{line1, line2, metaLine}
+	if len(t.Labels) > 0 {
+		chips := ansi.Truncate(m.labelChips(t.Labels), content, "…")
+		if line2 == "" {
+			lines[1] = chips
+		} else {
+			lines = append(lines, chips)
+		}
+	}
+	lines = append(lines, summaryLine(s, content))
 	if m.prefs.Density == densityTall {
 		lines = append(lines, replyLines(s, content, 2)...)
 	}
+	lines = lines[:m.prefs.Density.cardHeight()-2]
 	// Width excludes the border, which adds one cell on each side.
 	return style.Width(width - 2).Render(strings.Join(lines, "\n"))
+}
+
+// joinNonEmpty joins the parts that aren't empty with spaces.
+func joinNonEmpty(parts ...string) string {
+	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), " ")
 }
 
 // contextLabel is how full the session's context is, like "42%".

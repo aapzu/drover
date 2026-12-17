@@ -141,6 +141,39 @@ func TestCardHeightMatchesDensity(t *testing.T) {
 	}
 }
 
+func TestCardLabelsGetTheirOwnRow(t *testing.T) {
+	m := testModel(120, 40, 1, 1)
+	task := m.snap.Tasks[0]
+	task.Labels = []string{"urgent", "bug"}
+	task.PR = &store.PR{Number: 1234, State: "OPEN", Branch: "aapeli/a-very-long-branch-name-that-fills-the-meta-line"}
+	rows := func() []string {
+		return strings.Split(ansi.Strip(m.renderCard(task, 40, false, false, 0)), "\n")
+	}
+	for _, tc := range []struct {
+		density density
+		title   string
+		row     int
+	}{
+		{densityNormal, "short", 2},
+		{densityNormal, strings.Repeat("long title ", 10), 4},
+		{densityTall, "short", 2},
+		{densityTall, strings.Repeat("long title ", 10), 4},
+	} {
+		m.prefs.Density, task.Title = tc.density, tc.title
+		got := rows()
+		if len(got) != tc.density.cardHeight() {
+			t.Fatalf("density %d title %q: %d rows, want %d", tc.density, tc.title, len(got), tc.density.cardHeight())
+		}
+		if !strings.Contains(got[tc.row], " urgent ") || !strings.Contains(got[tc.row], " bug ") {
+			t.Fatalf("density %d title %q: labels not on row %d:\n%s", tc.density, tc.title, tc.row, strings.Join(got, "\n"))
+		}
+	}
+	m.prefs.Density, task.Title = densityCompact, "short"
+	if got := rows(); len(got) != 3 || strings.Count(got[1], "●") != 2 {
+		t.Fatalf("compact card should show a dot per label:\n%s", strings.Join(got, "\n"))
+	}
+}
+
 func TestOverlay(t *testing.T) {
 	got := overlay("aaaaaa\nbbbbbb\ncccccc", "XY\nZW", 2, 1)
 	want := "aaaaaa\nbbXYbb\nccZWcc"
