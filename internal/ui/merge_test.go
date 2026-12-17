@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -269,7 +270,7 @@ func prCards(n int) (Model, []*store.Task) {
 // planned plans the cards' merges on eng and hands the plans to the board.
 func planned(t *testing.T, m Model, eng merger, cards []*store.Task) Model {
 	t.Helper()
-	msg, ok := planMerges(eng, m.busy, cards)().(mergePlansMsg)
+	msg, ok := planMerges(eng, m.busy, cards, 0)().(mergePlansMsg)
 	if !ok {
 		t.Fatal("planMerges returned no plans")
 	}
@@ -374,15 +375,70 @@ func TestABatchMergeReportsEachFailure(t *testing.T) {
 }
 
 func TestAPromptAlreadyOpenFlashesWhyCardsCannotBeMerged(t *testing.T) {
-	m, cards := prCards(2)
-	m.mode, m.confirmText = modeConfirm, "Delete? (y/N)"
-	eng := &fakeMerger{
-		plan:     engine.MergePlan{Number: 11, Action: gh.MergeNow},
-		planErrs: map[string]error{cards[1].ID: errors.New("it is a draft")},
+	for name, tc := range map[string]struct {
+		errs map[string]error
+		want string
+	}{
+		"every plan worked": {nil, "Answer the open question first, then try again"},
+		"one plan failed":   {map[string]error{"c0-t1": errors.New("it is a draft")}, "Answer the open question first, then try again; card #2: it is a draft"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, cards := prCards(2)
+			m.mode, m.confirmText = modeConfirm, "Delete? (y/N)"
+			eng := &fakeMerger{plan: engine.MergePlan{Number: 11, Action: gh.MergeNow}, planErrs: tc.errs}
+			m = planned(t, m, eng, cards)
+			if m.confirmText != "Delete? (y/N)" || m.flash != tc.want || len(m.busy) != 0 {
+				t.Errorf("prompt %q, flash %q, busy %v; want flash %q", m.confirmText, m.flash, m.busy, tc.want)
+			}
+		})
 	}
+}
+
+func TestMarkedCardsAFilterHidesAreLeftOutOfAMerge(t *testing.T) {
+	m, cards := prCards(3)
+	cards[2].Title = "other"
+	for _, c := range cards {
+		m.setMarked(c.ID, true)
+	}
+	m.filter = "task"
+	m, cmd := update(m, key(mergeKey))
+	if cmd == nil {
+		t.Fatal("no command")
+	}
+	if _, busy := m.busy[cards[2].ID]; busy || len(m.busy) != 2 {
+		t.Fatalf("busy %v, want only the two shown cards checked", m.busy)
+	}
+	m.busy = map[string]op{}
+	eng := &fakeMerger{plan: engine.MergePlan{Number: 11, Action: gh.MergeApprove}}
+	m, _ = update(m, planMerges(eng, m.busy, cards[:1], 2)())
+	if want := "Approve PR #11? 2 cards hidden, left out. (y/N)"; m.confirmText != want {
+		t.Errorf("prompt %q, want %q", m.confirmText, want)
+	}
+}
+
+func TestLatePlansLeaveANewerOpsBusyMarkAlone(t *testing.T) {
+	m, cards := prCards(2)
+	eng := &fakeMerger{plan: engine.MergePlan{Number: 11, Action: gh.MergeNow}}
+	msg := planMerges(eng, m.busy, cards, 0)().(mergePlansMsg)
+	m.busy[cards[0].ID] = op{label: "committing", at: msg.at.Add(time.Second)}
+	m, _ = update(m, msg)
+	if m.busy[cards[0].ID].label != "committing" {
+		t.Errorf("busy %v, want the newer op kept", m.busy)
+	}
+	if _, busy := m.busy[cards[1].ID]; busy {
+		t.Error("the planned card is still busy")
+	}
+}
+
+func TestABatchAcrossReposNamesEachPRsRepo(t *testing.T) {
+	m, cards := prCards(2)
+	eng := &fakeMerger{plans: map[string]engine.MergePlan{
+		cards[0].ID: {Number: 11, URL: "https://github.com/o/a/pull/11", Action: gh.MergeApprove},
+		cards[1].ID: {Number: 11, URL: "https://github.com/o/b/pull/11", Action: gh.MergeApprove},
+	}}
 	m = planned(t, m, eng, cards)
-	if m.confirmText != "Delete? (y/N)" || m.flash != "Not merged or approved: card #2: it is a draft" {
-		t.Errorf("prompt %q, flash %q", m.confirmText, m.flash)
+	if want := "Approve PRs o/a#11, o/b#11? (y/N)"; m.confirmText != want {
+		t.Errorf("prompt %q, want %q", m.confirmText, want)
 	}
 }
 

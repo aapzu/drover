@@ -404,6 +404,30 @@ func TestPlanMergeSaysWhyAReviewPRCannotBeApproved(t *testing.T) {
 	}
 }
 
+func TestPlanMergeWontApproveCommitsYouHaveNotSeen(t *testing.T) {
+	for name, tc := range map[string]struct{ reviewed, shown, want string }{
+		"pushed since your review":      {"old", "", "PR #7 has new commits since you reviewed it"},
+		"pushed since the board's view": {"", "old", "PR #7 has new commits since the board last showed it"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			approveGh(t, prView("OPEN", "CLEAN", ""))
+			e := boardEngine(t, prFlowBoard)
+			card := reviewPRCard(e)
+			card.PR.ReviewedSHA, card.PR.HeadSHA = tc.reviewed, tc.shown
+			if _, err := e.PlanMerge(card.ID); err == nil || err.Error() != tc.want {
+				t.Errorf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+	approveGh(t, prView("OPEN", "CLEAN", ""))
+	e := boardEngine(t, prFlowBoard)
+	card := reviewPRCard(e)
+	card.PR.ReviewedSHA, card.PR.HeadSHA = "abc", "abc"
+	if plan, err := e.PlanMerge(card.ID); err != nil || plan.HeadSHA != "abc" {
+		t.Errorf("plan %+v, %v; want approving the reviewed head", plan, err)
+	}
+}
+
 func TestMergePRApprovesAReviewPRsHeadLogsAndRefreshes(t *testing.T) {
 	approvals := approveGh(t, prView("OPEN", "CLEAN", approvedByMe))
 	e := boardEngine(t, prFlowBoard)

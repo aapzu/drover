@@ -55,7 +55,8 @@ type MergePlan struct {
 
 // PlanMerge looks at the card's PR as GitHub has it now, with the repository's
 // merge settings as last read, and says what merging it would do, or why
-// nothing can be done. For a PR you review, the plan is to approve it.
+// nothing can be done. For a PR you review, the plan is to approve it, but only
+// at the commit you reviewed and the board shows.
 func (e *Engine) PlanMerge(id string) (MergePlan, error) {
 	e.mu.Lock()
 	t := e.find(id)
@@ -68,6 +69,7 @@ func (e *Engine) PlanMerge(id string) (MergePlan, error) {
 		return MergePlan{}, errors.New("this card has no pull request")
 	}
 	url, number, queued, review := t.PR.URL, t.PR.Number, t.PR.InMergeQueue, t.PR.Review
+	shown, reviewed := t.PR.HeadSHA, t.PR.ReviewedSHA
 	e.mu.Unlock()
 	if queued {
 		return MergePlan{}, fmt.Errorf("PR #%d is already in the merge queue", number)
@@ -90,8 +92,13 @@ func (e *Engine) PlanMerge(id string) (MergePlan, error) {
 			return MergePlan{}, err
 		}
 		action, reason := info.ApproveAction(me)
-		if action == gh.MergeNone {
+		switch {
+		case action == gh.MergeNone:
 			return MergePlan{}, fmt.Errorf("PR #%d can't be approved: %s", number, reason)
+		case reviewed != "" && info.HeadSHA != reviewed:
+			return MergePlan{}, fmt.Errorf("PR #%d has new commits since you reviewed it", number)
+		case shown != "" && info.HeadSHA != shown:
+			return MergePlan{}, fmt.Errorf("PR #%d has new commits since the board last showed it", number)
 		}
 		return MergePlan{Number: number, URL: url, HeadSHA: info.HeadSHA, Action: action}, nil
 	}

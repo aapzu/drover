@@ -22,28 +22,29 @@ type cardPlan struct {
 }
 
 // mergePlansMsg carries the plans for several cards' PRs, checked together.
-// skipped counts the cards that were busy and so not checked; run carries a
-// plan out.
+// skipped counts the cards that were busy and so not checked, hidden those
+// left out because they are hidden; run carries a plan out.
 type mergePlansMsg struct {
 	run     func(p cardPlan, b *batch) tea.Cmd
 	at      time.Time
 	plans   []cardPlan
 	skipped int
+	hidden  int
 	snap    engine.Snapshot
 }
 
 // mergeCards checks the cards' PRs and asks once before merging or approving
-// them all.
-func (m *Model) mergeCards(cards []*store.Task) tea.Cmd {
-	if len(cards) == 1 {
+// them all. hidden counts the marked cards left out because they are hidden.
+func (m *Model) mergeCards(cards []*store.Task, hidden int) tea.Cmd {
+	if len(cards) == 1 && hidden == 0 {
 		return mergeCard(m.eng, m.busy, cards[0].ID)
 	}
-	return planMerges(m.eng, m.busy, cards)
+	return planMerges(m.eng, m.busy, cards, hidden)
 }
 
 // planMerges marks the cards busy and plans each card's merge at once.
-func planMerges(eng merger, busy map[string]op, cards []*store.Task) tea.Cmd {
-	msg := mergePlansMsg{at: time.Now(), run: func(p cardPlan, b *batch) tea.Cmd {
+func planMerges(eng merger, busy map[string]op, cards []*store.Task, hidden int) tea.Cmd {
+	msg := mergePlansMsg{at: time.Now(), hidden: hidden, run: func(p cardPlan, b *batch) tea.Cmd {
 		return runMerge(eng, busy, p.id, p.number, p.plan, b)
 	}}
 	for _, t := range cards {
@@ -81,14 +82,15 @@ func (m *Model) confirmMerges(msg mergePlansMsg) {
 	if msg.skipped > 0 {
 		notes = append(notes, fmt.Sprintf("%d busy, skipped", msg.skipped))
 	}
+	if msg.hidden > 0 {
+		notes = append(notes, fmt.Sprintf("%s hidden, left out", countCards(msg.hidden)))
+	}
 	if len(plans) == 0 {
 		m.setFlash("Nothing to merge or approve; " + strings.Join(notes, "; "))
 		return
 	}
 	if m.mode == modeReviewLevel || m.mode == modeConfirm {
-		if len(notes) > 0 {
-			m.setFlash("Not merged or approved: " + strings.Join(notes, "; "))
-		}
+		m.setFlash(strings.Join(append([]string{"Answer the open question first, then try again"}, notes...), "; "))
 		return
 	}
 	text := mergeQuestion(plans)
@@ -112,6 +114,11 @@ func (m *Model) confirmMerges(msg mergePlansMsg) {
 // mergeQuestion asks whether to carry out plans, grouped by action, such as
 // "Merge PRs #1, #2 (squash) and approve PR #3?".
 func mergeQuestion(plans []cardPlan) string {
+	repos := map[string]bool{}
+	for _, p := range plans {
+		repo, _ := gh.RepoOf(p.plan.URL)
+		repos[repo] = true
+	}
 	var phrases []string
 	for _, a := range gh.MergeActions {
 		var prs []string
@@ -125,7 +132,11 @@ func mergeQuestion(plans []cardPlan) string {
 			} else if m != method {
 				method = ""
 			}
-			prs = append(prs, fmt.Sprintf("#%d", p.plan.Number))
+			name := fmt.Sprintf("#%d", p.plan.Number)
+			if repo, ok := gh.RepoOf(p.plan.URL); ok && len(repos) > 1 {
+				name = repo[strings.Index(repo, "/")+1:] + name
+			}
+			prs = append(prs, name)
 		}
 		if len(prs) == 0 {
 			continue

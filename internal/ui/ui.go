@@ -1761,8 +1761,8 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		})
 		return m, cmd
 	case mergeKey:
-		if cards := m.actOn(t); len(cards) > 0 {
-			return m, m.mergeCards(cards)
+		if cards, hidden := m.shownTargets(t); len(cards) > 0 {
+			return m, m.mergeCards(cards, hidden)
 		}
 	case "S":
 		cards := m.byAgent(m.actOn(t))
