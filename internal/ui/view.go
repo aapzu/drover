@@ -537,7 +537,7 @@ func (m Model) renderCard(t *store.Task, width int, active, dragged bool, folded
 		group = strings.TrimSpace(muted.Render("⚑") + " " + group)
 	}
 	if m.prefs.Density == densityCompact {
-		status := joinNonEmpty(group, m.labelDots(t.Labels), m.status(t))
+		status := joinNonEmpty(group, m.status(t), m.labelDots(t.Labels))
 		line := ansi.Truncate(title, max(1, content-lipgloss.Width(status)-1), "…")
 		if active {
 			line = renderAroundLinks(activeText, line)

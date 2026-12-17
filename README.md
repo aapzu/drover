@@ -313,8 +313,8 @@ When an Executing agent finishes a turn and its reply asks you for something it 
 ## Labels
 
 Labels sort cards into kinds, such as `bug` or `frontend`. They show as
-colored chips on a card (except in compact size), and `/` and `ctrl+k` find
-cards by them.
+colored chips on a row of their own, or as colored dots on compact cards, and
+`/` and `ctrl+k` find cards by them.
 
 - `#` opens the label picker for the card, or for every selected card. Type to
   filter, enter adds or removes the label under the cursor, and enter on a name
