@@ -2163,7 +2163,9 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch harness.L
 	h := harness.For(s.Agent)
 	s.Cwd = worktree
 	s.ClearSchedules()
+	s.ScheduleScan, s.ScheduleScanPath = 0, ""
 	s.SpawnedAt = time.Now()
+	s.Resumed = launch.Resume
 	spawned, offset := s.SpawnedAt, s.EventsOffset
 	e.touch()
 	env := map[string]string{

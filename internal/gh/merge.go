@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -18,6 +19,7 @@ const (
 	MergeAuto       MergeAction = "auto"
 	MergeCancelAuto MergeAction = "disable-auto"
 	MergeApprove    MergeAction = "approve"
+	MergeEnqueue    MergeAction = "queue"
 )
 
 var mergeText = map[MergeAction]struct{ label, busy, prompt, done string }{
@@ -25,6 +27,7 @@ var mergeText = map[MergeAction]struct{ label, busy, prompt, done string }{
 	MergeAuto:       {"auto merge", "enabling auto merge", "Auto merge PR #%[1]d (%[2]s) once its requirements are met? (y/N)", "PR #%[1]d merges once its requirements are met"},
 	MergeCancelAuto: {"cancel auto merge", "cancelling auto merge", "Cancel auto merge on PR #%[1]d? (y/N)", "Cancelled auto merge on PR #%[1]d"},
 	MergeApprove:    {"approve", "approving", "Approve PR #%[1]d? (y/N)", "Approved PR #%[1]d"},
+	MergeEnqueue:    {"add to merge queue", "queueing", "Add PR #%[1]d to the merge queue? (y/N)", "Added PR #%[1]d to the merge queue"},
 }
 
 // Label is how the action reads in the footer.
@@ -55,8 +58,9 @@ func (a MergeAction) Done(number int) string {
 func (p PR) AutoMergeEnabled() bool { return p.AutoMergeRequest != nil }
 
 // MergeAction is what merging the pull request would do, or why nothing can be
-// done. autoAllowed is whether the repository allows auto-merge.
-func (p PR) MergeAction(autoAllowed bool) (MergeAction, string) {
+// done. autoAllowed is whether the repository allows auto-merge, and
+// queueEnabled whether the base branch merges through a merge queue.
+func (p PR) MergeAction(autoAllowed, queueEnabled bool) (MergeAction, string) {
 	switch {
 	case p.State != "OPEN":
 		return MergeNone, "it is " + strings.ToLower(p.State)
@@ -67,6 +71,9 @@ func (p PR) MergeAction(autoAllowed bool) (MergeAction, string) {
 	}
 	switch p.MergeStateStatus {
 	case "CLEAN", "HAS_HOOKS", "UNSTABLE":
+		if queueEnabled {
+			return MergeEnqueue, ""
+		}
 		return MergeNow, ""
 	case "BLOCKED":
 		if autoAllowed {
@@ -138,7 +145,7 @@ func RepoMergeSettings(dir, url string) (RepoSettings, error) {
 // settings' default method.
 func Merge(dir, url string, action MergeAction, s RepoSettings, headSHA string) error {
 	args := []string{"pr", "merge", url}
-	if (action == MergeNow || action == MergeAuto) && headSHA == "" {
+	if (action == MergeNow || action == MergeAuto || action == MergeEnqueue) && headSHA == "" {
 		return errors.New("gh pr merge: no head commit to guard the merge with")
 	}
 	switch action {
@@ -146,6 +153,8 @@ func Merge(dir, url string, action MergeAction, s RepoSettings, headSHA string) 
 		return approve(dir, url, headSHA)
 	case MergeNow:
 		args = append(args, s.Flag(), "--match-head-commit", headSHA)
+	case MergeEnqueue:
+		return enqueue(dir, url, headSHA)
 	case MergeAuto:
 		args = append(args, "--auto", s.Flag(), "--match-head-commit", headSHA)
 	case MergeCancelAuto:
@@ -155,6 +164,36 @@ func Merge(dir, url string, action MergeAction, s RepoSettings, headSHA string) 
 	}
 	_, err := run(dir, "gh pr merge", args...)
 	return err
+}
+
+const (
+	prIDQuery    = `query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){id}}}`
+	enqueueQuery = `mutation($id:ID!,$sha:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$sha}){mergeQueueEntry{id}}}`
+)
+
+// enqueue adds the pull request at url to its base branch's merge queue as of
+// headSHA. gh pr merge can't be used for this: on a merge queue branch it asks
+// for auto-merge, which does nothing in a repository that has auto-merge off,
+// and still reports success.
+func enqueue(dir, url, headSHA string) error {
+	id, err := repoGraphQL(dir, url, prIDQuery, ".data.repository.pullRequest.id", "-F", "n="+strconv.Itoa(Number(url)))
+	if err != nil {
+		return err
+	}
+	prID := strings.TrimSpace(string(id))
+	if prID == "" || prID == "null" {
+		return errors.New("gh api graphql: GitHub found no such pull request")
+	}
+	host := prURL.FindStringSubmatch(url)[1]
+	out, err := run(dir, "gh api graphql", "api", "graphql", "--hostname", host, "-f", "query="+enqueueQuery,
+		"-f", "id="+prID, "-f", "sha="+headSHA, "--jq", ".data.enqueuePullRequest.mergeQueueEntry.id")
+	if err != nil {
+		return err
+	}
+	if s := strings.TrimSpace(string(out)); s == "" || s == "null" {
+		return errors.New("gh api graphql: GitHub didn't add the pull request to the merge queue")
+	}
+	return nil
 }
 
 // approve approves the pull request at url as of headSHA, so a commit pushed

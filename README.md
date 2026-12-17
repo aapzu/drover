@@ -409,6 +409,8 @@ the agent, and shows the wait instead of plain idle:
 - An agent with runs scheduled is not suspended by `idleTimeoutMinutes` or to
   free a slot, because Claude Code loses its runs when the agent stops. They are
   dropped from the board when the agent stops running.
+- A conversation you resume, with `r` or `/resume`, gets back the crons Claude
+  Code restores for it, so the board shows them too.
 
 ## Codex
 

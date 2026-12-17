@@ -161,6 +161,7 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 			}
 			s.Forked = ev.Source == "fork"
 			if ev.Source == "startup" || ev.Source == "resume" {
+				s.Resumed = ev.Source == "resume"
 				s.Background = nil
 			}
 			// /clear, /compact and forks continue under a new id; resume that one.
