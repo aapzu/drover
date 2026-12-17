@@ -38,7 +38,7 @@ var paletteCommands = []paletteCommand{
 	{"Suspend the agent", "S"},
 	{"Open a shell in the card's worktree", "c"},
 	{"Update the worktree from its base branch", "u"},
-	{"Merge the card's PR, turn auto merge on or off, or approve a PR you review", mergeKey},
+	{"Merge the selected cards' PRs, turn auto merge on or off, or approve PRs you review", mergeKey},
 	{"Edit title and prompt", "e"},
 	{"Rename card, suggesting a title", "E"},
 	{"Delete task", "x"},

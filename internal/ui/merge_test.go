@@ -17,11 +17,21 @@ type fakeMerger struct {
 	fakeEngine
 	plan     engine.MergePlan
 	planErr  error
+	plans    map[string]engine.MergePlan
+	planErrs map[string]error
 	mergeErr error
 	merged   []engine.MergePlan
 }
 
-func (f *fakeMerger) PlanMerge(id string) (engine.MergePlan, error) { return f.plan, f.planErr }
+func (f *fakeMerger) PlanMerge(id string) (engine.MergePlan, error) {
+	if err := f.planErrs[id]; err != nil {
+		return engine.MergePlan{}, err
+	}
+	if p, ok := f.plans[id]; ok {
+		return p, nil
+	}
+	return f.plan, f.planErr
+}
 
 func (f *fakeMerger) MergePR(id string, plan engine.MergePlan) error {
 	f.merged = append(f.merged, plan)
@@ -77,7 +87,7 @@ func TestMergeFlashesWhyItCannotMerge(t *testing.T) {
 func TestMergeFlashesAFailedMerge(t *testing.T) {
 	m := testModel(120, 40, 1, 1)
 	eng := &fakeMerger{plan: engine.MergePlan{Number: 7, Action: gh.MergeNow}, mergeErr: errors.New("gh pr merge: head changed")}
-	cmd := runMerge(eng, m.busy, "c0-t0", eng.plan)
+	cmd := runMerge(eng, m.busy, "c0-t0", 0, eng.plan, nil)
 	m, done := archived(t, m, cmd)
 	if done.err == nil || m.flash != "Error: gh pr merge: head changed" {
 		t.Errorf("err %v, flash %q", done.err, m.flash)
@@ -222,5 +232,185 @@ func TestAnotherPromptStillTakesACapitalY(t *testing.T) {
 	m.confirmAction = func(*Model) tea.Cmd { return func() tea.Msg { return nil } }
 	if _, cmd := update(m, key("Y")); cmd == nil {
 		t.Error("a capital Y no longer answers other prompts")
+	}
+}
+
+// prCards is a board of n cards in one column, each with a PR.
+func prCards(n int) (Model, []*store.Task) {
+	m := testModel(120, 40, 1, n)
+	for _, c := range m.snap.Tasks {
+		c.PR = &store.PR{Number: 100 + c.Number, State: "OPEN"}
+	}
+	return m, m.snap.Tasks
+}
+
+// planned plans the cards' merges on eng and hands the plans to the board.
+func planned(t *testing.T, m Model, eng merger, cards []*store.Task) Model {
+	t.Helper()
+	msg, ok := planMerges(eng, m.busy, cards)().(mergePlansMsg)
+	if !ok {
+		t.Fatal("planMerges returned no plans")
+	}
+	m, _ = update(m, msg)
+	return m
+}
+
+// runAll runs cmd and every command it batches, handing each result to m.
+func runAll(m Model, cmd tea.Cmd) Model {
+	if cmd == nil {
+		return m
+	}
+	msg := cmd()
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		for _, c := range batch {
+			m = runAll(m, c)
+		}
+		return m
+	}
+	m, _ = update(m, msg)
+	return m
+}
+
+func TestTheMergeKeyChecksEveryMarkedCardsPR(t *testing.T) {
+	m, cards := prCards(3)
+	m.setMarked(cards[0].ID, true)
+	m.setMarked(cards[1].ID, true)
+	m, cmd := update(m, key(mergeKey))
+	if cmd == nil || m.busy[cards[0].ID].label != "checking the PR" || m.busy[cards[1].ID].label != "checking the PR" {
+		t.Fatalf("busy %v, cmd nil %v", m.busy, cmd == nil)
+	}
+	if _, busy := m.busy[cards[2].ID]; busy {
+		t.Error("the unmarked card was checked")
+	}
+}
+
+func TestMergingSeveralCardsAsksOnceThenDoesEach(t *testing.T) {
+	squash := gh.RepoSettings{Method: "SQUASH"}
+	for _, k := range []string{"y", "n"} {
+		m, cards := prCards(4)
+		eng := &fakeMerger{plans: map[string]engine.MergePlan{
+			cards[0].ID: {Number: 11, Action: gh.MergeNow, Settings: squash},
+			cards[1].ID: {Number: 12, Action: gh.MergeNow, Settings: squash},
+			cards[2].ID: {Number: 13, Action: gh.MergeApprove},
+			cards[3].ID: {Number: 14, Action: gh.MergeAuto, Settings: squash},
+		}}
+		m = planned(t, m, eng, cards)
+		want := "Merge PRs #11, #12 (squash), auto merge PR #14 (squash) and approve PR #13? (y/N)"
+		if m.mode != modeConfirm || m.confirmText != want || len(m.busy) != 0 {
+			t.Fatalf("mode %v, prompt %q, busy %v; want %q", m.mode, m.confirmText, m.busy, want)
+		}
+		m, cmd := update(m, key(k))
+		if k == "n" {
+			if cmd != nil || len(eng.merged) != 0 {
+				t.Errorf("n merged %v", eng.merged)
+			}
+			continue
+		}
+		m = runAll(m, cmd)
+		if len(eng.merged) != 4 || m.flash != "Handled the PRs of 4 cards" {
+			t.Errorf("merged %v, flash %q", eng.merged, m.flash)
+		}
+	}
+}
+
+func TestMergingSeveralCardsNamesThoseThatCannotBeMerged(t *testing.T) {
+	m, cards := prCards(3)
+	m.busy[cards[2].ID] = op{label: "committing"}
+	eng := &fakeMerger{
+		plan:     engine.MergePlan{Number: 11, Action: gh.MergeApprove},
+		planErrs: map[string]error{cards[1].ID: errors.New("PR #12 can't be merged: it is a draft")},
+	}
+	m = planned(t, m, eng, cards)
+	want := "Approve PR #11? card #2: PR #12 can't be merged: it is a draft; 1 busy, skipped. (y/N)"
+	if m.confirmText != want {
+		t.Fatalf("prompt %q, want %q", m.confirmText, want)
+	}
+	m = runAll(m, m.confirmAction(&m))
+	if len(eng.merged) != 1 || m.flash != "Approved PR #11" {
+		t.Errorf("merged %v, flash %q", eng.merged, m.flash)
+	}
+}
+
+func TestMergingSeveralCardsThatAllFailSaysWhyWithoutAsking(t *testing.T) {
+	m, cards := prCards(2)
+	eng := &fakeMerger{planErr: errors.New("it has merge conflicts")}
+	m = planned(t, m, eng, cards)
+	want := "Nothing to merge or approve; card #1: it has merge conflicts; card #2: it has merge conflicts"
+	if m.mode == modeConfirm || m.flash != want {
+		t.Errorf("mode %v, flash %q; want %q", m.mode, m.flash, want)
+	}
+}
+
+func TestABatchMergeReportsEachFailure(t *testing.T) {
+	m, cards := prCards(2)
+	eng := &fakeMerger{plan: engine.MergePlan{Number: 11, Action: gh.MergeNow}, mergeErr: errors.New("head changed")}
+	m = planned(t, m, eng, cards)
+	m = runAll(m, m.confirmAction(&m))
+	if want := "Merging the PRs of 0 cards; 2 failed: #1: head changed (also #2)"; m.flash != want {
+		t.Errorf("flash %q, want %q", m.flash, want)
+	}
+}
+
+func TestAPromptAlreadyOpenFlashesWhyCardsCannotBeMerged(t *testing.T) {
+	m, cards := prCards(2)
+	m.mode, m.confirmText = modeConfirm, "Delete? (y/N)"
+	eng := &fakeMerger{
+		plan:     engine.MergePlan{Number: 11, Action: gh.MergeNow},
+		planErrs: map[string]error{cards[1].ID: errors.New("it is a draft")},
+	}
+	m = planned(t, m, eng, cards)
+	if m.confirmText != "Delete? (y/N)" || m.flash != "Not merged or approved: card #2: it is a draft" {
+		t.Errorf("prompt %q, flash %q", m.confirmText, m.flash)
+	}
+}
+
+func TestACardGoneBeforeTheAnswerIsStillTriedSoItsErrorShows(t *testing.T) {
+	m, cards := prCards(3)
+	eng := &fakeMerger{plan: engine.MergePlan{Number: 11, Action: gh.MergeApprove}}
+	m = planned(t, m, eng, cards)
+	m.snap.Tasks = m.snap.Tasks[:2]
+	m = runAll(m, m.confirmAction(&m))
+	if len(eng.merged) != 3 {
+		t.Errorf("merged %d plans, want all 3 tried", len(eng.merged))
+	}
+}
+
+func TestAHeldYCannotAnswerTheBatchMergePrompt(t *testing.T) {
+	m, cards := prCards(2)
+	eng := &fakeMerger{plan: engine.MergePlan{Number: 11, Action: gh.MergeNow}}
+	m = planned(t, m, eng, cards)
+	if _, cmd := update(m, key("Y")); cmd != nil || len(eng.merged) != 0 {
+		t.Errorf("Y answered the batch merge prompt: merged %v", eng.merged)
+	}
+}
+
+func TestTheMergeKeyActsOnALoneMarkedCardNotTheCursor(t *testing.T) {
+	m, cards := prCards(2)
+	m.setMarked(cards[1].ID, true)
+	m, _ = update(m, key(mergeKey))
+	if _, ok := m.busy[cards[1].ID]; !ok || len(m.busy) != 1 {
+		t.Errorf("busy %v, want only the marked card", m.busy)
+	}
+}
+
+func TestABatchMergeNamesTheMethodOnlyWhenItsPRsShareOne(t *testing.T) {
+	m, cards := prCards(2)
+	eng := &fakeMerger{plans: map[string]engine.MergePlan{
+		cards[0].ID: {Number: 11, Action: gh.MergeNow, Settings: gh.RepoSettings{Method: "SQUASH"}},
+		cards[1].ID: {Number: 12, Action: gh.MergeNow, Settings: gh.RepoSettings{Method: "REBASE"}},
+	}}
+	m = planned(t, m, eng, cards)
+	if want := "Merge PRs #11, #12? (y/N)"; m.confirmText != want {
+		t.Errorf("prompt %q, want %q", m.confirmText, want)
+	}
+}
+
+func TestABatchOfOneActionReportsItByName(t *testing.T) {
+	m, cards := prCards(2)
+	eng := &fakeMerger{plan: engine.MergePlan{Number: 11, Action: gh.MergeApprove}}
+	m = planned(t, m, eng, cards)
+	m = runAll(m, m.confirmAction(&m))
+	if want := "Approved the PRs of 2 cards"; m.flash != want {
+		t.Errorf("flash %q, want %q", m.flash, want)
 	}
 }

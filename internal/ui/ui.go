@@ -987,6 +987,15 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, nil
+	case mergePlansMsg:
+		for _, p := range msg.plans {
+			if m.busy[p.id].at.Equal(msg.at) {
+				delete(m.busy, p.id)
+			}
+		}
+		m.applySnap(msg.snap)
+		m.confirmMerges(msg)
+		return m, nil
 	case takeOverDoneMsg:
 		m.applySnap(msg.snap)
 		if msg.err != nil {
@@ -1449,15 +1458,16 @@ func mergeCard(eng merger, busy map[string]op, id string) tea.Cmd {
 		}
 		return actionDoneMsg{
 			confirmText: plan.Action.Prompt(plan.Number, plan.Settings.MethodName()),
-			confirm:     func() tea.Cmd { return runMerge(eng, busy, id, plan) },
+			confirm:     func() tea.Cmd { return runMerge(eng, busy, id, 0, plan, nil) },
 			// Y starts the merge, so a repeated Y mustn't also confirm it.
 			confirmExact: true,
 		}
 	})
 }
 
-func runMerge(eng merger, busy map[string]op, id string, plan engine.MergePlan) tea.Cmd {
-	return runOp(eng, busy, id, op{label: plan.Action.Busy()}, func() actionDoneMsg {
+// runMerge carries out plan on card id, which may be card number of batch b.
+func runMerge(eng merger, busy map[string]op, id string, number int, plan engine.MergePlan, b *batch) tea.Cmd {
+	return runOp(eng, busy, id, op{label: plan.Action.Busy(), number: number, batch: b}, func() actionDoneMsg {
 		if err := eng.MergePR(id, plan); err != nil {
 			return actionDoneMsg{err: err}
 		}
@@ -1735,8 +1745,8 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		})
 		return m, cmd
 	case mergeKey:
-		if t != nil {
-			return m, mergeCard(m.eng, m.busy, t.ID)
+		if cards := m.actOn(t); len(cards) > 0 {
+			return m, m.mergeCards(cards)
 		}
 	case "S":
 		cards := m.byAgent(m.actOn(t))
