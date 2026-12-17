@@ -32,6 +32,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	tmux.Socket = fmt.Sprintf("kt-ui-test-%d", os.Getpid())
+	confirmGrace = 0
 	code := m.Run()
 	exec.Command("tmux", "-L", tmux.Socket, "kill-server").Run()
 	os.RemoveAll(state)

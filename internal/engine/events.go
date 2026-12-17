@@ -21,6 +21,9 @@ import (
 
 const hookLoopStops = 3
 
+// eventPoll is how often the engine reads the agents' hook events.
+const eventPoll = 400 * time.Millisecond
+
 // Run polls hook events and tmux, and applies the CLI's requests, until ctx is
 // done, then waits for the work it started. Automations only run while the
 // TUI is open; agents keep working in tmux when it is closed.
@@ -38,7 +41,7 @@ func (e *Engine) Run(ctx context.Context) {
 	} else {
 		e.notify("Another drover is open for this project and applies the CLI's changes")
 	}
-	ticker := time.NewTicker(400 * time.Millisecond)
+	ticker := time.NewTicker(eventPoll)
 	defer ticker.Stop()
 	for {
 		select {
@@ -187,6 +190,7 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 			}
 		case "UserPromptSubmit":
 			s.HookStops = 0
+			s.Submits++
 			s.RunSchedules(ev.Prompt, time.Now())
 			s.Forked = false
 			s.Activity = store.ActivityThinking

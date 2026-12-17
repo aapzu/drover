@@ -143,6 +143,7 @@ func (m Model) updateFinished(msg updateDoneMsg) Model {
 		m.mode = modeConfirm
 		m.confirmText = fmt.Sprintf("Updated drover to %s. Restart the board now? (y/N)", msg.tag)
 		m.confirmAction = func(*Model) tea.Cmd { return func() tea.Msg { return restartMsg{} } }
+		m.confirmShown = time.Now()
 	}
 	return m
 }
