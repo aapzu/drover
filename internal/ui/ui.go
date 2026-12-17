@@ -927,6 +927,9 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case copiedMsg:
 		m.setFlash(msg.flash())
 		return m, nil
+	case prsOpenedMsg:
+		m.setFlash(msg.flash())
+		return m, nil
 	case sessionsLoadedMsg, issuesLoadedMsg, reviewsLoadedMsg:
 		return m.updateImportLoaded(msg), nil
 	case assistantStartedMsg:
@@ -1734,6 +1737,8 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			})
 		})
 		return m, cmd
+	case openPRKey:
+		return m, m.openPRs(m.actOn(t))
 	case mergeKey:
 		if t != nil {
 			return m, mergeCard(m.eng, m.busy, t.ID)

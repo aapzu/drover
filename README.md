@@ -499,6 +499,8 @@ more in that column), so a pile of merged PRs doesn't fill Done.
   Drover refreshes the card at once rather than at the next refresh.
   On a review card, `Y approve` approves the PR's head commit instead, after
   asking; it's hidden once you've approved that commit.
+- `y` opens the selected card's PR in the browser, or the PR of every selected
+  card when several are selected.
 
 ### Following a PR to release
 
