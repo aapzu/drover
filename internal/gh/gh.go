@@ -85,17 +85,19 @@ func (p PR) MergeOID() string {
 	return p.MergeCommit.OID
 }
 
-// run executes gh with args in dir, giving up after 20s. Errors say what
+const timeout = time.Minute
+
+// run executes gh with args in dir, giving up after timeout. Errors say what
 // was being run and carry gh's stderr.
 func run(dir, what string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "gh", args...)
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, fmt.Errorf("%s: timed out after 20s", what)
+			return nil, fmt.Errorf("%s: timed out after %s", what, timeout)
 		}
 		if exit, ok := err.(*exec.ExitError); ok && len(exit.Stderr) > 0 {
 			return nil, fmt.Errorf("%s: %s", what, strings.TrimSpace(string(exit.Stderr)))
