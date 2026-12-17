@@ -91,10 +91,10 @@ func (p PR) MergeOID() string {
 // you to allow it, has time to be answered.
 const ActionTimeout = 2 * time.Minute
 
-// run executes gh with args in dir, giving up after 20s. Errors say what
+// run executes gh with args in dir, giving up after a minute. Errors say what
 // was being run and carry gh's stderr.
 func run(dir, what string, args ...string) ([]byte, error) {
-	return runFor(20*time.Second, dir, what, args...)
+	return runFor(time.Minute, dir, what, args...)
 }
 
 // runFor is run giving up after timeout.
@@ -118,7 +118,7 @@ func runFor(timeout time.Duration, dir, what string, args ...string) ([]byte, er
 
 // View fetches a pull request's title, branches, state, reviews and what merging it would do.
 func View(dir, url string) (PR, error) {
-	return view(20*time.Second, dir, url)
+	return view(time.Minute, dir, url)
 }
 
 // ViewForAction is View for an action you start, giving gh ActionTimeout.
