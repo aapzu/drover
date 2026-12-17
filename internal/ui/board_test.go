@@ -149,6 +149,7 @@ func TestBoardKeysTogglePrefsAndSaveThem(t *testing.T) {
 		{"p", func(p prefs) any { return p.HidePreview }, true},
 		{"B", func(p prefs) any { return p.ShowHidden }, true},
 		{"v", func(p prefs) any { return p.ShowArchived }, true},
+		{"d", func(p prefs) any { return p.ShowCost }, true},
 		{"f", func(p prefs) any { return len(p.CollapsedColumns) }, 1},
 		{"t", func(p prefs) any { return p.ShowSettings }, true},
 		{"z", func(p prefs) any { return p.Density }, densityCompact},

@@ -12,10 +12,14 @@ func TestMergeActionPicksWhatMergingWouldDo(t *testing.T) {
 	for name, tc := range map[string]struct {
 		pr          PR
 		autoAllowed bool
+		queue       bool
 		want        MergeAction
 		reason      string
 	}{
 		"a clean PR merges now":                                           {pr: PR{State: "OPEN", MergeStateStatus: "CLEAN"}, want: MergeNow},
+		"a clean PR joins the merge queue":                                {pr: PR{State: "OPEN", MergeStateStatus: "CLEAN"}, queue: true, want: MergeEnqueue},
+		"failing optional checks join the merge queue":                    {pr: PR{State: "OPEN", MergeStateStatus: "UNSTABLE"}, queue: true, want: MergeEnqueue},
+		"a blocked PR auto merges even with a merge queue":                {pr: PR{State: "OPEN", MergeStateStatus: "BLOCKED"}, autoAllowed: true, queue: true, want: MergeAuto},
 		"a PR with hooks merges now":                                      {pr: PR{State: "OPEN", MergeStateStatus: "HAS_HOOKS"}, want: MergeNow},
 		"failing optional checks still merge":                             {pr: PR{State: "OPEN", MergeStateStatus: "UNSTABLE"}, want: MergeNow},
 		"a blocked PR auto merges":                                        {pr: PR{State: "OPEN", MergeStateStatus: "BLOCKED"}, autoAllowed: true, want: MergeAuto},
@@ -31,7 +35,7 @@ func TestMergeActionPicksWhatMergingWouldDo(t *testing.T) {
 		"a PR gh gave no status for":          {pr: PR{State: "OPEN"}, reason: "hasn't worked out"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, reason := tc.pr.MergeAction(tc.autoAllowed)
+			got, reason := tc.pr.MergeAction(tc.autoAllowed, tc.queue)
 			if got != tc.want || !strings.Contains(reason, tc.reason) {
 				t.Errorf("MergeAction = %q, %q; want %q, a reason containing %q", got, reason, tc.want, tc.reason)
 			}
@@ -53,6 +57,7 @@ func TestEachActionReadsAsAHintPromptAndReport(t *testing.T) {
 		MergeNow:        {"merge", "merging", "Merge PR #7 (squash)? (y/N)", "Merging PR #7"},
 		MergeAuto:       {"auto merge", "enabling auto merge", "Auto merge PR #7 (squash) once its requirements are met? (y/N)", "PR #7 merges once its requirements are met"},
 		MergeCancelAuto: {"cancel auto merge", "cancelling auto merge", "Cancel auto merge on PR #7? (y/N)", "Cancelled auto merge on PR #7"},
+		MergeEnqueue:    {"add to merge queue", "queueing", "Add PR #7 to the merge queue? (y/N)", "Added PR #7 to the merge queue"},
 	} {
 		got := [4]string{a.Label(), a.Busy(), a.Prompt(7, "squash"), a.Done(7)}
 		if got != want {
@@ -114,6 +119,34 @@ func TestMergeRunsGhPrMergeWithTheRightFlags(t *testing.T) {
 	}
 }
 
+func TestMergeEnqueuesThroughGraphQL(t *testing.T) {
+	dir := t.TempDir()
+	args := filepath.Join(dir, "args")
+	fakeGh(t, `echo "$@" >> "$FAKE_ARGS"
+case "$*" in
+*enqueuePullRequest*) echo "$FAKE_ENTRY";;
+*) echo PR_kw42;;
+esac`)
+	t.Setenv("FAKE_ARGS", args)
+	t.Setenv("FAKE_ENTRY", "MQE_1")
+	if err := Merge(dir, "https://ghe.example.com/acme/widgets/pull/42", MergeEnqueue, RepoSettings{}, "abc"); err != nil {
+		t.Fatal(err)
+	}
+	argv, _ := os.ReadFile(args)
+	for _, want := range []string{"n=42", "enqueuePullRequest", "--hostname ghe.example.com", "id=PR_kw42", "sha=abc"} {
+		if !strings.Contains(string(argv), want) {
+			t.Errorf("gh was run with %q, which lacks %q", argv, want)
+		}
+	}
+	if strings.Contains(string(argv), "pr merge") {
+		t.Errorf("gh pr merge was run: %q", argv)
+	}
+	t.Setenv("FAKE_ENTRY", "null")
+	if err := Merge(dir, "https://github.com/acme/widgets/pull/42", MergeEnqueue, RepoSettings{}, "abc"); err == nil || !strings.Contains(err.Error(), "merge queue") {
+		t.Errorf("no queue entry should be an error, got %v", err)
+	}
+}
+
 func TestMergeReportsGhsError(t *testing.T) {
 	fakeGh(t, "echo 'Pull request is not mergeable' >&2\nexit 1")
 	err := Merge(t.TempDir(), "https://github.com/acme/widgets/pull/42", MergeNow, RepoSettings{}, "abc")
@@ -127,7 +160,7 @@ func TestMergeReportsGhsError(t *testing.T) {
 
 func TestMergeRefusesToMergeWithoutAHeadCommitToGuardIt(t *testing.T) {
 	fakeGh(t, "exit 0")
-	for _, a := range []MergeAction{MergeNow, MergeAuto} {
+	for _, a := range []MergeAction{MergeNow, MergeAuto, MergeEnqueue} {
 		err := Merge(t.TempDir(), "https://github.com/acme/widgets/pull/42", a, RepoSettings{}, "")
 		if err == nil || !strings.Contains(err.Error(), "no head commit") {
 			t.Errorf("%q without a head: err = %v", a, err)

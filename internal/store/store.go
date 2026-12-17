@@ -100,9 +100,10 @@ type Task struct {
 	CreatedAt     time.Time           `json:"createdAt"`
 	UpdatedAt     time.Time           `json:"updatedAt"`
 	// Archived cards stay in Done but are hidden from the board.
-	Archived bool `json:"archived,omitempty"`
-	Hidden   bool `json:"hidden,omitempty"`
-	Pinned   bool `json:"pinned,omitempty"`
+	Archived bool     `json:"archived,omitempty"`
+	Hidden   bool     `json:"hidden,omitempty"`
+	Pinned   bool     `json:"pinned,omitempty"`
+	Labels   []string `json:"labels,omitempty"`
 }
 
 type Session struct {
@@ -162,6 +163,9 @@ type Session struct {
 	// SpawnedAt is when drover last started the agent's process, which ends the
 	// session crons of the one before.
 	SpawnedAt time.Time `json:"spawnedAt,omitzero"`
+	// Resumed marks a process that took up an existing conversation, whose
+	// session crons Claude Code restored.
+	Resumed bool `json:"resumed,omitempty"`
 }
 
 // HasBackground reports whether the session's background tasks are still running.
@@ -227,7 +231,8 @@ type PR struct {
 	HeadSHA    string    `json:"headSha,omitempty"`
 	MyReview   string    `json:"myReview,omitempty"`
 	MyReviewAt time.Time `json:"myReviewAt,omitzero"`
-	// ReviewedSHA is the commit your latest review was on.
+	// ReviewedSHA is the commit your latest review was on, or, for a card
+	// in reviewFlow.reviewed without one, the head it waits on.
 	ReviewedSHA string `json:"reviewedSha,omitempty"`
 	// Mergeable is the last MERGEABLE or CONFLICTING gh reported; empty until seen.
 	Mergeable string `json:"mergeable,omitempty"`
@@ -291,6 +296,7 @@ func (t *Task) Clone() *Task {
 	}
 	c.Log = append([]LogEntry(nil), t.Log...)
 	c.SeenPRs = slices.Clone(t.SeenPRs)
+	c.Labels = slices.Clone(t.Labels)
 	if t.Issue != nil {
 		issue := *t.Issue
 		c.Issue = &issue

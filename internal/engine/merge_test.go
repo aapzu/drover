@@ -19,9 +19,11 @@ func mergeGh(t *testing.T, view, settings string) string {
 	merges := filepath.Join(t.TempDir(), "merges")
 	pathGh(t, `case "$*" in
 *"pr merge"*) echo "$@" >> "`+merges+`";;
+*enqueuePullRequest*) echo "$@" >> "`+merges+`"; echo MQE_1;;
+*"{id}}}"*) echo PR_kw7;;
 *"pr view"*) echo '`+view+`';;
 *autoMergeAllowed*) echo '`+settings+`';;
-*isInMergeQueue*) echo "${FAKE_QUEUE:-false}";;
+*isInMergeQueue*) echo '{"isInMergeQueue":'"${FAKE_QUEUE:-false}"',"isMergeQueueEnabled":'"${FAKE_QUEUE_ON:-false}"'}';;
 esac`)
 	return merges
 }
@@ -59,6 +61,17 @@ func TestRefreshPRRecordsWhatTheMergeKeyWouldDo(t *testing.T) {
 	}
 }
 
+func TestRefreshPROffersTheMergeQueueOnABranchThatHasOne(t *testing.T) {
+	mergeGh(t, prView("OPEN", "UNSTABLE", ""), squashOnly)
+	t.Setenv("FAKE_QUEUE_ON", "true")
+	e := boardEngine(t, prFlowBoard)
+	card := prCard(e)
+	e.refreshPR(card.ID)
+	if card.PR.MergeAction != gh.MergeEnqueue || card.PR.InMergeQueue {
+		t.Errorf("MergeAction %q, queued %v; want an offer to queue it", card.PR.MergeAction, card.PR.InMergeQueue)
+	}
+}
+
 func TestRefreshPRClearsTheMergeActionOnceMerged(t *testing.T) {
 	mergeGh(t, prView("MERGED", "CLEAN", ""), squashOnly)
 	e := boardEngine(t, prFlowBoard)
@@ -85,7 +98,7 @@ func TestRefreshPRKeepsTheLastActionOfABlockedPRWhenTheSettingsCannotBeRead(t *t
 	pathGh(t, `case "$*" in
 *"pr view"*) echo '`+prView("OPEN", "BLOCKED", "")+`';;
 *autoMergeAllowed*) echo 'no access' >&2; exit 1;;
-*isInMergeQueue*) echo false;;
+*isInMergeQueue*) echo '{"isInMergeQueue":false,"isMergeQueueEnabled":false}';;
 esac`)
 	e := boardEngine(t, prFlowBoard)
 	card := prCard(e)
@@ -193,6 +206,39 @@ func TestMergePRMergesLogsAndMovesTheCardOn(t *testing.T) {
 	}
 	if card.PR.State != "MERGED" || card.ColumnID != "done" {
 		t.Errorf("state %q in %q, want the card refreshed and moved to done", card.PR.State, card.ColumnID)
+	}
+}
+
+func TestMergePRAddsToTheMergeQueueInsteadOfRunningGhPrMerge(t *testing.T) {
+	merges := mergeGh(t, prView("OPEN", "CLEAN", ""), squashOnly)
+	t.Setenv("FAKE_QUEUE_ON", "true")
+	e := boardEngine(t, prFlowBoard)
+	card := prCard(e)
+	plan, err := e.PlanMerge(card.ID)
+	if err != nil || plan.Action != gh.MergeEnqueue {
+		t.Fatalf("plan %+v, %v; want to queue it", plan, err)
+	}
+	if err := e.MergePR(card.ID, plan); err != nil {
+		t.Fatal(err)
+	}
+	argv, _ := os.ReadFile(merges)
+	if got := strings.TrimSpace(string(argv)); !strings.Contains(got, "enqueuePullRequest") || !strings.Contains(got, "sha=abc") || strings.Contains(got, "pr merge") {
+		t.Errorf("gh ran %q", got)
+	}
+	if !hasLog(card, "Added PR #7 to the merge queue") {
+		t.Errorf("log = %v", card.Log)
+	}
+}
+
+func TestPlanMergeStillMergesWhenTheMergeQueueCannotBeRead(t *testing.T) {
+	pathGh(t, `case "$*" in
+*"pr view"*) echo '`+prView("OPEN", "CLEAN", "")+`';;
+*autoMergeAllowed*) echo '`+squashOnly+`';;
+*isInMergeQueue*) echo "Field 'isMergeQueueEnabled' doesn't exist" >&2; exit 1;;
+esac`)
+	e := boardEngine(t, prFlowBoard)
+	if plan, err := e.PlanMerge(prCard(e).ID); err != nil || plan.Action != gh.MergeNow {
+		t.Errorf("plan %+v, %v; want a plain merge", plan, err)
 	}
 }
 
@@ -385,5 +431,8 @@ esac`)
 	err := e.MergePR(card.ID, MergePlan{Number: 7, URL: card.PR.URL, HeadSHA: "abc", Action: gh.MergeApprove})
 	if err == nil || !strings.Contains(err.Error(), "Can not approve") || hasLog(card, "Approved") || card.PR.HeadSHA != "abc" {
 		t.Errorf("err %v, log %v, head %q; want the error and the card refreshed", err, card.Log, card.PR.HeadSHA)
+	}
+	if !hasLog(card, "Couldn't approve PR #7: gh api: Can not approve your own pull request") {
+		t.Errorf("log = %v, want the failure logged", card.Log)
 	}
 }
