@@ -338,3 +338,68 @@ func TestStartTmuxRefusesAnUnknownAgent(t *testing.T) {
 		t.Errorf("status %s, pane up %t; want no agent and an exited session", s.Status, tmux.Has(s.Tmux))
 	}
 }
+
+// gatedCodex is a Codex board whose agent holds SessionStart until the gate
+// file returned exists.
+func gatedCodex(t *testing.T) (*Engine, string, string) {
+	t.Helper()
+	root, log := setupProject(t)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(log), "bin", "codex"), []byte(fakeCodex), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gate := filepath.Join(filepath.Dir(log), "codex-gate")
+	os.WriteFile(gate+".on", nil, 0o644)
+	writeBoard(root, []byte(`{"defaultAgent":"codex","columns":[
+	  {"id":"c0","name":"C0","autoSpawn":true,"permissionMode":"acceptEdits"},
+	  {"id":"c1","name":"C1","autoSpawn":true,"permissionMode":"plan"},
+	  {"id":"done","name":"Done","role":"done"}]}`))
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runEngine(t, e)
+	return e, log, gate
+}
+
+func TestPromptedCodexMovedWhileStartingRunsItsFirstTurnInTheNewColumn(t *testing.T) {
+	e, log, gate := gatedCodex(t)
+	task := e.CreateTask("Look around", "look around")
+	if err := e.Start(task.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitForAll(t, e, "Codex to launch", func([]*store.Task) bool { return len(launches(log)) == 1 })
+	if err := e.Move(task.ID, "c1", MoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(gate, nil, 0o644)
+	waitForAll(t, e, "the prompt to be typed", func([]*store.Task) bool { return strings.Contains(readFile(log), "typed:look around") })
+	got := readFile(log)
+	if strings.Contains(got, "--\nlook around\n") {
+		t.Errorf("the prompt went into argv, so the first turn ran before the switch:\n%s", got)
+	}
+	runs := launches(log)
+	if len(runs) != 2 || !strings.Contains(runs[1], "-s\nread-only\n") || strings.Index(got, "typed:look around") < strings.Index(got, runs[1]) {
+		t.Errorf("want the first turn typed into the read-only relaunch:\n%s", got)
+	}
+}
+
+func TestCodexMovedBackWhileStartingTypesWhatIsQueued(t *testing.T) {
+	e, log, gate := gatedCodex(t)
+	task, err := e.NewSessionWith(NewOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForAll(t, e, "Codex to launch", func([]*store.Task) bool { return len(launches(log)) == 1 })
+	for _, col := range []string{"c1", "c0"} {
+		if err := e.Move(task.ID, col, MoveOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.Send(task.ID, "queued while starting"); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(gate, nil, 0o644)
+	waitForAll(t, e, "the queued message to be typed", func([]*store.Task) bool {
+		return strings.Contains(readFile(log), "typed:queued while starting")
+	})
+}

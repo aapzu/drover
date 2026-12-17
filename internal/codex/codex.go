@@ -116,7 +116,8 @@ func tomlString(s string) string {
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	enc.Encode(s)
-	return strings.TrimSuffix(buf.String(), "\n")
+	// TOML, unlike JSON, doesn't allow a raw DEL in a string.
+	return strings.ReplaceAll(strings.TrimSuffix(buf.String(), "\n"), "\x7f", `\u007F`)
 }
 
 // RecordEnvHook is the body of `drover hook-env`: RecordHook into the file

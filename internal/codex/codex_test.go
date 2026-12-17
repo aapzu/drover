@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"github.com/BurntSushi/toml"
 	"os"
 	"path/filepath"
 	"slices"
@@ -234,6 +235,15 @@ func TestArgvTurnsOffTheWorkspace(t *testing.T) {
 		argv := strings.Join(l.Argv(), " ")
 		if !strings.Contains(argv+" ", " --disable tui_workspace ") {
 			t.Errorf("resume %t leaves the workspace on: %s", l.Resume, argv)
+		}
+	}
+}
+
+func TestTomlStringParsesBack(t *testing.T) {
+	for _, s := range []string{"plain", "quote \" and \\ back", "line\nbreak\ttab", "del\x7f", "<html> & ünïcode"} {
+		var got struct{ V string }
+		if _, err := toml.Decode("v = "+tomlString(s), &got); err != nil || got.V != s {
+			t.Errorf("tomlString(%q) = %s: decoded %q, %v", s, tomlString(s), got.V, err)
 		}
 	}
 }

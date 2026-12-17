@@ -2123,6 +2123,14 @@ func (e *Engine) spawn(t *store.Task, col config.Column, key, worktree string, f
 		launch.Resume = !fresh && s.AgentSessionID != ""
 		launch.PermissionMode = launchMode
 		launch.Model, launch.Effort = s.Model, s.Effort
+		if !h.PresetID() && prompt != "" {
+			// The card may move before the agent reports its id, and only
+			// then can it be relaunched for the new column. Type the first
+			// turn in once it reports, so that turn runs with the column's
+			// settings.
+			s.Pending = append([]store.Pending{{Text: prompt}}, s.Pending...)
+			prompt = ""
+		}
 		launch.Prompt = prompt
 		if evict && e.runningCountExcept(s) >= e.limit() {
 			stop = e.freeSlot(t)

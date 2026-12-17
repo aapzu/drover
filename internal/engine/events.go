@@ -175,13 +175,15 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 				s.ClearAsksYou()
 				s.TurnInVisit = false
 				s.TurnEndRow = ""
-				if s.RespawnPending {
-					// The card moved while the agent started; switch it before
-					// its first turn. The new process flushes what is queued.
-					out = append(out, func() { e.turnEnded(taskID, key) })
-				} else {
-					out = append(out, func() { e.flushPending(e.taskByID(taskID), key) })
-				}
+				// A card moved while the agent started switches before its
+				// first turn; flushPending waits until it is running and idle.
+				respawn := s.RespawnPending
+				out = append(out, func() {
+					if respawn {
+						e.turnEnded(taskID, key)
+					}
+					e.flushPending(e.taskByID(taskID), key)
+				})
 			}
 		case "UserPromptSubmit":
 			s.HookStops = 0
