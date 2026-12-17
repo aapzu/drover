@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/aapzu/drover/internal/store"
 )
@@ -108,5 +111,24 @@ func TestOpenPRReportsAFailure(t *testing.T) {
 		if len(*opened) != tt.failAt || m.flash != tt.want {
 			t.Errorf("fail at %d: opened %v, flash %q, want %q", tt.failAt, *opened, m.flash, tt.want)
 		}
+	}
+}
+
+func TestAKeyJustBeforeAPromptOpensDoesNotAnswerIt(t *testing.T) {
+	confirmGrace = time.Hour
+	t.Cleanup(func() { confirmGrace = 0 })
+	m := realModel(t, "a")
+	merged := false
+	m, _ = update(m, actionDoneMsg{id: m.current().ID, confirmText: "Merge PR #1? (y/N)", confirmExact: true,
+		confirm: func() tea.Cmd { merged = true; return nil }})
+	m, _ = update(m, key(openPRKey))
+	if merged || m.mode != modeConfirm {
+		t.Fatalf("y right after the merge prompt opened: merged %v, mode %v", merged, m.mode)
+	}
+
+	m.confirmShown = time.Now().Add(-2 * time.Hour)
+	update(m, key("y"))
+	if !merged {
+		t.Error("y after the grace period did not merge")
 	}
 }

@@ -1,1 +1,1 @@
-`y` opens the card's PR in the browser, or the PRs of every selected card.
+`y` opens the card's PR in the browser, or the PRs of every selected card. Prompts that open on their own, like the merge prompt after `Y`, ignore keys for a moment so a key meant for the board can't answer them.
