@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.45.1](https://github.com/aapzu/drover/compare/v0.45.0...v0.45.1) - 2026-12-17
+
+- Messages drover sends to an agent, such as the plan-approved message, no longer sometimes stay unsent in its prompt with a newline instead of being submitted.
+
 ## [0.45.0](https://github.com/aapzu/drover/compare/v0.44.5...v0.45.0) - 2026-12-17
 
 - `y` opens the card's PR in the browser, or the PRs of every selected card. Prompts that open on their own, like the merge prompt after `Y`, ignore keys for a moment so a key meant for the board can't answer them.
