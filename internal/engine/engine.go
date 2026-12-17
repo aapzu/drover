@@ -2169,11 +2169,14 @@ func (e *Engine) sendPending(t *store.Task, key string, p store.Pending) {
 	e.touch()
 	e.mu.Unlock()
 
-	defer e.lockTyping(name)()
+	unlock := e.lockTyping(name)
 	err := tmux.SendText(name, p.Text)
-	if err == nil && !e.waitSubmit(s, name, submits) {
+	unlock()
+	if err == nil && hooksSubmit(p.Text) && !e.waitSubmit(s, name, submits) {
 		e.logf(t, "The message wasn't submitted, pressed Enter again")
+		unlock = e.lockTyping(name)
 		err = tmux.SendKey(name, "Enter")
+		unlock()
 	}
 	e.with(func() {
 		s.UpdatedAt = time.Now()
@@ -2190,23 +2193,34 @@ func (e *Engine) sendPending(t *store.Task, key string, p store.Pending) {
 // message it typed before pressing Enter again.
 var submitWait = 5 * time.Second
 
+// hooksSubmit reports whether submitting text fires UserPromptSubmit; Claude
+// Code's built-in commands and shell escapes don't.
+func hooksSubmit(text string) bool {
+	return !strings.HasPrefix(text, "/") && !strings.HasPrefix(text, "!")
+}
+
 // waitSubmit reports whether s took in a prompt after it had taken submits,
-// within submitWait. It also reports true once s is no longer the running agent
-// in tmux session name, as Enter would go to no one or to someone else.
+// within submitWait. Once Enter could reach anything but the prompt, such as an
+// interrupted or restarting agent, it reports true.
 func (e *Engine) waitSubmit(s *store.Session, name string, submits int) bool {
-	deadline := time.Now().Add(submitWait)
+	deadline := time.After(submitWait)
+	tick := time.NewTicker(eventPoll)
+	defer tick.Stop()
 	for {
 		var done bool
 		e.with(func() {
-			done = s.Submits != submits || s.Status != store.StatusRunning || s.Tmux != name
+			done = s.Submits != submits || s.Activity != store.ActivityThinking || s.Status != store.StatusRunning || s.Tmux != name
 		})
 		if done {
 			return true
 		}
-		if time.Now().After(deadline) {
+		select {
+		case <-e.stopping.Done():
+			return true
+		case <-deadline:
 			return false
+		case <-tick.C:
 		}
-		time.Sleep(100 * time.Millisecond)
 	}
 }
 

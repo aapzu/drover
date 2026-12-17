@@ -439,11 +439,10 @@ func SendText(name, text string) error {
 		}
 	} else if err := SendLiteral(name, text); err != nil {
 		return err
-	}
-	if err := WaitStable(name, stableTimeout); err != nil {
+	} else if err := waitEcho(name, text, stableTimeout); err != nil {
 		return err
 	}
-	if err := waitEcho(name, text, stableTimeout); err != nil {
+	if err := WaitStable(name, stableTimeout); err != nil {
 		return err
 	}
 	waitRaw(name)
@@ -483,9 +482,8 @@ func WaitStable(name string, timeout time.Duration) error {
 // echoTail is how many characters of typed text waitEcho looks for.
 const echoTail = 20
 
-// waitEcho returns once the end of text shows on screen, or after timeout. An
-// Enter the agent reads together with the text it has not drawn yet counts as
-// part of a paste, which inserts a newline instead of submitting.
+// waitEcho returns once the end of text shows on screen, or after timeout.
+// Enter read together with text not yet drawn arrives as part of a paste.
 func waitEcho(name, text string, timeout time.Duration) error {
 	tail := []rune(withoutSpace(text))
 	tail = tail[max(0, len(tail)-echoTail):]

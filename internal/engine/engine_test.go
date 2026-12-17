@@ -2426,7 +2426,7 @@ func TestSendPressesEnterAgainWhenTheMessageIsNotSubmitted(t *testing.T) {
 	root, log := setupProject(t)
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	wait := submitWait
-	submitWait = time.Second
+	submitWait = 2 * time.Second
 	t.Cleanup(func() { submitWait = wait })
 	e, err := New(root)
 	if err != nil {
@@ -3855,6 +3855,14 @@ func TestOwnsWorktreeKeepsProfilesApartInAConfiguredDir(t *testing.T) {
 	} {
 		if got := e.madeByABoard(path); got != want {
 			t.Errorf("madeByABoard(%s) = %v, want %v", path, got, want)
+		}
+	}
+}
+
+func TestHooksSubmit(t *testing.T) {
+	for text, want := range map[string]bool{"fix it": true, "/clear": false, "!ls": false, "see /tmp": true} {
+		if got := hooksSubmit(text); got != want {
+			t.Errorf("hooksSubmit(%q) = %v, want %v", text, got, want)
 		}
 	}
 }
