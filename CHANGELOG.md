@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.44.3](https://github.com/aapzu/drover/compare/v0.44.2...v0.44.3) - 2026-12-17
+
+- Show the timers of a conversation you resume, in quick tasks and on cards.
+
 ## [0.44.2](https://github.com/aapzu/drover/compare/v0.44.1...v0.44.2) - 2026-12-16
 
 - On a branch with a merge queue, the merge key now adds the PR to the queue. It used to report success without queueing it.
