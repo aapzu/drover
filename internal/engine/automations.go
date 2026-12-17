@@ -13,6 +13,7 @@ import (
 
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/config"
+	"github.com/aapzu/drover/internal/harness"
 	"github.com/aapzu/drover/internal/store"
 )
 
@@ -193,7 +194,7 @@ func (e *Engine) shouldRun(t *store.Task, row config.Automation, gc groupContext
 		if dir == "" {
 			dir = e.Root
 		}
-		ok, answer, err := claude.EvalCondition(e.stopping, dir, row.Condition, gc.reply)
+		ok, answer, err := claude.EvalCondition(e.stopping, e.ask, dir, row.Condition, gc.reply)
 		if err != nil {
 			e.skipErrored(t, row, "condition", err)
 			return false
@@ -398,7 +399,7 @@ func (e *Engine) summarize(taskID, key, reply string, turn int) {
 	if strings.TrimSpace(reply) == "" {
 		return
 	}
-	summary, asksYou, err := claude.Summarize(e.stopping, e.Root, truncateReply(reply))
+	summary, asksYou, err := claude.Summarize(e.stopping, e.ask, e.Root, truncateReply(reply))
 	if err == nil && summary == "" {
 		err = errors.New("empty answer")
 	}
@@ -421,10 +422,16 @@ func (e *Engine) summarize(taskID, key, reply string, turn int) {
 	})
 }
 
-// SuggestTitle asks Haiku for a short title for a task with the given prompt,
+// ask runs prompt through the board's helper harness and model.
+func (e *Engine) ask(ctx context.Context, dir, prompt string) (string, error) {
+	h := config.HelperOf(e.board.Helper, e.board.AgentName(), "haiku")
+	return harness.For(h.Agent).Ask(ctx, dir, h.Model, prompt)
+}
+
+// SuggestTitle asks the helper for a short title for a task with the given prompt,
 // or returns "" if it can't.
 func (e *Engine) SuggestTitle(prompt string) string {
-	answer, err := claude.AskHaiku(e.stopping, e.Root,
+	answer, err := e.ask(e.stopping, e.Root,
 		"Write a title of at most six words for this coding task. Reply with the title only.\n\n<task>\n"+truncatePrompt(prompt)+"\n</task>")
 	if err != nil {
 		return ""

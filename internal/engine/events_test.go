@@ -13,6 +13,7 @@ import (
 
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/config"
+	"github.com/aapzu/drover/internal/harness"
 	"github.com/aapzu/drover/internal/store"
 	"github.com/aapzu/drover/internal/tmux"
 )
@@ -862,7 +863,7 @@ func TestRestartingAnAgentRescansItsTranscript(t *testing.T) {
 			task := &store.Task{ID: "a", Sessions: map[string]*store.Session{store.MainSession: s}}
 			e.state.Tasks = []*store.Task{task}
 
-			if err := e.startTmux(task, store.MainSession, filepath.Dir(transcript), claude.Launch{SessionID: "sid", Resume: resume}); err != nil {
+			if err := e.startTmux(task, store.MainSession, filepath.Dir(transcript), harness.Launch{Dir: t.TempDir(), SessionID: "sid", Resume: resume}); err != nil {
 				t.Fatal(err)
 			}
 			e.scheduleScans()[0]()

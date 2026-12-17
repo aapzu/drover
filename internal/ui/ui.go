@@ -182,9 +182,7 @@ type Model struct {
 
 	sendInput   textinput.Model
 	renameInput textinput.Model
-	modelInput  textinput.Model
-	newLabels   textinput.Model
-	labelsFocus bool
+	newCard     newCard
 	labelInput  textinput.Model
 	labelCur    string
 	filter      string
@@ -266,8 +264,7 @@ func New(eng *engine.Engine) Model {
 		promptInput: ta,
 		sendInput:   si,
 		renameInput: ri,
-		modelInput:  newModelInput(),
-		newLabels:   newLabelsInput(),
+		newCard:     newNewCard(),
 		labelInput:  newLabelInput(),
 		filterInput: fi,
 		detail:      viewport.New(80, 20),
@@ -826,8 +823,8 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.titleInput.Width = min(100, m.width-8)
 		m.sendInput.Width = max(20, m.width-14)
 		m.renameInput.Width = max(20, m.width-14)
-		m.modelInput.Width = max(12, (m.width-34)/2)
-		m.newLabels.Width = m.modelInput.Width
+		m.newCard.model.Width = 36
+		m.newCard.labelInput.Width = 24
 		m.labelInput.Width = 40
 		m.filterInput.Width = max(20, m.width-14)
 		m.configFilterInput.Width = max(20, m.width-14)
@@ -1047,6 +1044,8 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case updateDoneMsg:
 		return m.updateFinished(msg), nil
+	case agentModelsMsg:
+		return m.agentModelsLoaded(msg), nil
 	case sessionStartedMsg:
 		if msg.review {
 			m.startingReview = false

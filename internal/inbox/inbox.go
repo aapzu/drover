@@ -46,6 +46,7 @@ type Request struct {
 	Column   string   `json:"column,omitempty"`
 	Linear   string   `json:"linear,omitempty"`
 	Model    *string  `json:"model,omitempty"`
+	Agent    string   `json:"agent,omitempty"`
 	Force    bool     `json:"force,omitempty"`
 	Labels   []string `json:"labels,omitempty"`
 	Unlabels []string `json:"unlabels,omitempty"`

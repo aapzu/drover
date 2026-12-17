@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/aapzu/drover/internal/config"
+	"github.com/aapzu/drover/internal/harness"
 )
 
 type optKind int
@@ -74,6 +75,18 @@ var configOptions = []configOption{
 		get: func(b *config.Board) any { return b.DefaultPermissionMode }},
 	{name: "Default model", path: []string{"defaultModel"}, kind: optText,
 		get: func(b *config.Board) any { return b.DefaultModel }},
+	{name: "Default agent", path: []string{"defaultAgent"}, kind: optChoice, choices: harness.Names,
+		get: func(b *config.Board) any { return b.AgentName() }},
+	{name: "Codex default model", path: []string{"agents", harness.Codex, "model"}, kind: optText,
+		get: func(b *config.Board) any { return b.Agents[harness.Codex].Model }},
+	{name: "Codex default effort", path: []string{"agents", harness.Codex, "effort"}, kind: optText,
+		get: func(b *config.Board) any { return b.Agents[harness.Codex].Effort }},
+	{name: "Helper agent (summaries, conditions, titles)", path: []string{"helper", "agent"}, kind: optChoice, choices: harness.Names,
+		get: func(b *config.Board) any { return config.HelperOf(b.Helper, b.AgentName(), "").Agent }},
+	{name: "Helper model", path: []string{"helper", "model"}, kind: optText,
+		get: func(b *config.Board) any { return config.HelperOf(b.Helper, b.AgentName(), "").Model }},
+	{name: "Assistant model", path: []string{"assistant", "model"}, kind: optText,
+		get: func(b *config.Board) any { return config.HelperOf(b.Assistant, harness.Claude, "").Model }},
 	{name: "Archive Done after", path: []string{"archiveDoneAfter"}, kind: optText,
 		get: func(b *config.Board) any { return b.ArchiveDoneAfter }},
 	{name: "Init script", path: []string{"initScript"}, kind: optText, project: true,

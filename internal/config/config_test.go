@@ -776,6 +776,13 @@ func TestLoadRejectsAnInvalidBoard(t *testing.T) {
 		{"assistantTools outside mcp__", `{"assistantTools":["Edit"],"columns":[{"id":"a","name":"A"}]}`, `assistantTools entry "Edit"`},
 		{"reviewRepos without an owner", `{"reviewRepos":["widgets"],"columns":[{"id":"a","name":"A"}]}`, `reviewRepos entry "widgets"`},
 		{"reviewRepos as a URL", `{"reviewRepos":["https://github.com/o/r"],"columns":[{"id":"a","name":"A"}]}`, `reviewRepos entry "https://github.com/o/r"`},
+		{"unknown defaultAgent", `{"defaultAgent":"gemini","columns":[{"id":"a","name":"A"}]}`, `defaultAgent "gemini"`},
+		{"claude under agents", `{"agents":{"claude":{"model":"opus"}},"columns":[{"id":"a","name":"A"}]}`, `agents key "claude"`},
+		{"bad codex effort", `{"agents":{"codex":{"effort":"hgih"}},"columns":[{"id":"a","name":"A"}]}`, `agents.codex.effort "hgih"`},
+		{"bad column codex effort", `{"columns":[{"id":"a","name":"A","agentOverrides":{"codex":{"effort":"hgih"}}}]}`, `agentOverrides.codex.effort "hgih"`},
+		{"unknown helper agent", `{"helper":{"agent":"gemini"},"columns":[{"id":"a","name":"A"}]}`, `helper.agent "gemini"`},
+		{"assistant on codex", `{"assistant":{"agent":"codex"},"columns":[{"id":"a","name":"A"}]}`, `assistant.agent "codex" is not supported yet`},
+		{"unknown column agentOverrides", `{"columns":[{"id":"a","name":"A","agentOverrides":{"gemini":{}}}]}`, `agentOverrides key "gemini"`},
 		{"bare mcp__ assistant tool", `{"assistantTools":["mcp__"],"columns":[{"id":"a","name":"A"}]}`, `assistantTools entry "mcp__"`},
 		{"empty assistant plugin id", `{"assistantPlugins":[" "],"columns":[{"id":"a","name":"A"}]}`, "assistantPlugins"},
 		{"unknown lane", `{"columns":[{"id":"a","name":"A"},{"id":"b","name":"B","lane":"side"}]}`, `unknown lane "side"`},
@@ -901,6 +908,61 @@ func TestReReviewOnlyAfterAReview(t *testing.T) {
 	row := c.Automations.OnEnter[0]
 	if row.ConditionScript != `test -n "$DROVER_PRREVIEWEDSHA"` || row.Message != reReviewMessage {
 		t.Errorf("Reviewing's entry row: %+v", row)
+	}
+}
+
+func TestAgentSettings(t *testing.T) {
+	b, err := loadJSON(t, "", `{"defaultAgent":"codex","agents":{"codex":{"model":"gpt-5.6-sol","effort":"high"}},"columns":[
+	  {"id":"a","name":"A","modelOverride":"opus","effortOverride":"max","agentOverrides":{"codex":{"effort":"low"}}},
+	  {"id":"b","name":"B"}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.AgentName() != "codex" {
+		t.Errorf("AgentName = %q", b.AgentName())
+	}
+	for _, tc := range []struct {
+		col, agent string
+		want       AgentSettings
+	}{
+		{"a", "claude", AgentSettings{Model: "opus", Effort: "max"}},
+		{"a", "", AgentSettings{Model: "opus", Effort: "max"}},
+		{"a", "codex", AgentSettings{Model: "gpt-5.6-sol", Effort: "low"}},
+		{"b", "codex", AgentSettings{Model: "gpt-5.6-sol", Effort: "high"}},
+		{"b", "claude", AgentSettings{Model: DefaultAgentModel}},
+	} {
+		col, _, _ := b.Column(tc.col)
+		if got := b.AgentSettings(col, tc.agent); got != tc.want {
+			t.Errorf("%s on %q: got %+v, want %+v", tc.col, tc.agent, got, tc.want)
+		}
+	}
+}
+
+func TestHelperOf(t *testing.T) {
+	for _, tc := range []struct {
+		in    *HelperAgent
+		agent string
+		want  HelperAgent
+	}{
+		{nil, "", HelperAgent{Agent: "claude", Model: "haiku"}},
+		{nil, "codex", HelperAgent{Agent: "codex"}},
+		{&HelperAgent{Model: "sonnet"}, "claude", HelperAgent{Agent: "claude", Model: "sonnet"}},
+		{&HelperAgent{Agent: "codex"}, "claude", HelperAgent{Agent: "codex"}},
+		{&HelperAgent{Agent: "claude"}, "codex", HelperAgent{Agent: "claude", Model: "haiku"}},
+	} {
+		if got := HelperOf(tc.in, tc.agent, "haiku"); got != tc.want {
+			t.Errorf("HelperOf(%+v, %q) = %+v, want %+v", tc.in, tc.agent, got, tc.want)
+		}
+	}
+}
+
+func TestAgentsMergeAcrossLayers(t *testing.T) {
+	b, err := loadJSON(t, `{"agents":{"codex":{"model":"gpt-5.6-sol"}}}`, `{"agents":{"codex":{"effort":"high"}},"columns":[{"id":"a","name":"A"}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := b.Agents["codex"], (AgentSettings{Model: "gpt-5.6-sol", Effort: "high"}); got != want {
+		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
 

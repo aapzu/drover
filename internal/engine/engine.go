@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,6 +31,7 @@ import (
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/gitx"
+	"github.com/aapzu/drover/internal/harness"
 	"github.com/aapzu/drover/internal/linear"
 	"github.com/aapzu/drover/internal/store"
 	"github.com/aapzu/drover/internal/tmux"
@@ -628,6 +630,7 @@ func (e *Engine) addTask(t *store.Task) *store.Task {
 			t.ColumnID = e.board.FirstColumn().ID
 		}
 		t.ID = uuid.NewString()
+		t.Agent = cmp.Or(t.Agent, e.board.AgentName())
 		t.Number = e.state.NextNumber
 		t.CreatedAt, t.UpdatedAt = now, now
 		e.state.NextNumber++
@@ -645,12 +648,17 @@ func (e *Engine) NewSession() (*store.Task, error) { return e.NewSessionWith(New
 
 // NewOptions are the settings of a card that NewSessionWith starts.
 type NewOptions struct {
+	// Agent is the card's harness; "" is the board's default.
+	Agent  string
 	Model  string
 	Labels []string
 }
 
 // NewSessionWith is NewSession for a card with opts.
 func (e *Engine) NewSessionWith(opts NewOptions) (*store.Task, error) {
+	if !harness.Valid(opts.Agent) {
+		return nil, fmt.Errorf("unknown agent %q", opts.Agent)
+	}
 	col := e.firstColumn()
 	if !col.IsAgent() {
 		return nil, fmt.Errorf("%s, the first column, runs no agent; make it an agent column in your config to start sessions with n", col.Name)
@@ -685,7 +693,7 @@ func (e *Engine) NewQuick() (*store.Task, error) {
 // startSession adds a card in col and starts its agent, on opts.Model when it
 // is set and on col's model otherwise.
 func (e *Engine) startSession(col config.Column, opts NewOptions) (*store.Task, error) {
-	t := &store.Task{ColumnID: col.ID, Model: opts.Model, Labels: store.NormalizeLabels(opts.Labels)}
+	t := &store.Task{ColumnID: col.ID, Model: opts.Model, Agent: opts.Agent, Labels: store.NormalizeLabels(opts.Labels)}
 	return e.startCard(e.addTask(t), col, true, "session")
 }
 
@@ -1281,6 +1289,7 @@ type Handoff struct {
 	Title     string
 	Dir       string
 	SessionID string
+	Agent     string
 }
 
 // SuspendAll suspends every running or queued agent at once and returns the
@@ -1303,10 +1312,12 @@ func (e *Engine) SuspendAll() []Handoff {
 			if dir == "" {
 				dir = e.dirOf(t)
 			}
-			h := Handoff{Number: t.Number, Title: t.Title, Dir: dir}
+			h := Handoff{Number: t.Number, Title: t.Title, Dir: dir, Agent: s.Agent}
 			if s.Started {
 				h.SessionID = s.AgentSessionID
-				s.HandedOff = true
+				// Without a list of running sessions drover can't tell when you
+				// resume it elsewhere, so it can't guard the handoff.
+				s.HandedOff = harness.For(s.Agent).ListsRunning()
 				e.touch()
 			}
 			out = append(out, h)
@@ -1437,8 +1448,15 @@ func (e *Engine) moveConversation(t *store.Task, path, worktree string) {
 // removed, next to worktree so `claude --resume` finds it there.
 func (e *Engine) carryTranscript(t *store.Task, key, worktree string) {
 	e.mu.Lock()
-	id := t.Sessions[key].AgentSessionID
+	s := t.Sessions[key]
+	id, agent := "", ""
+	if s != nil {
+		id, agent = s.AgentSessionID, s.Agent
+	}
 	e.mu.Unlock()
+	if id == "" || !harness.For(agent).MovesTranscript() {
+		return
+	}
 	if _, err := os.Stat(claude.TranscriptPath(id, worktree)); err == nil {
 		return
 	}
@@ -1447,7 +1465,7 @@ func (e *Engine) carryTranscript(t *store.Task, key, worktree string) {
 
 // settingsDiffer reports whether owner's session s runs with other settings
 // than col wants, or in another directory than worktree.
-func settingsDiffer(s *store.Session, owner *store.Task, col config.Column, mode, worktree string) bool {
+func settingsDiffer(s *store.Session, want config.AgentSettings, mode, worktree string) bool {
 	if s.MovedFrom(worktree) {
 		return true
 	}
@@ -1455,15 +1473,21 @@ func settingsDiffer(s *store.Session, owner *store.Task, col config.Column, mode
 	if mode == "" {
 		modeDiffers = !s.ModeInherited
 	}
-	return modeDiffers || s.Model != agentModel(owner, col) || s.Effort != col.EffortOverride
+	return modeDiffers || s.Model != want.Model || s.Effort != want.Effort
 }
 
 // restarts reports whether switching s to col's settings needs a new process,
 // which kills its background tasks, rather than a retune: a move, a mode left
 // to Claude Code, or a model or effort change, since /model and /effort save
 // your pick as the default for every new session.
-func restarts(s *store.Session, owner *store.Task, col config.Column, mode, worktree string) bool {
-	return s.MovedFrom(worktree) || s.Model != agentModel(owner, col) || s.Effort != col.EffortOverride || mode == ""
+func restarts(s *store.Session, want config.AgentSettings, mode, worktree string) bool {
+	return s.MovedFrom(worktree) || s.Model != want.Model || s.Effort != want.Effort || mode == ""
+}
+
+// restarts is restarts for owner's session s in col, which a harness that
+// can't switch modes in place always needs.
+func (e *Engine) restarts(s *store.Session, owner *store.Task, col config.Column, mode, worktree string) bool {
+	return !harness.For(s.Agent).SwitchesMode() || restarts(s, e.agentSettings(owner, col, s.Agent), mode, worktree)
 }
 
 // dropBackground forgets s's background tasks, which stopping it kills, and
@@ -1496,7 +1520,15 @@ func (e *Engine) switchSettings(t *store.Task, key string, col config.Column, wo
 	e.mu.Lock()
 	s := t.Sessions[key]
 	name, lost := s.Tmux, s.HasBackground()
-	restart := restarts(s, t, col, e.board.PermissionMode(col), worktree)
+	restart := e.restarts(s, t, col, e.board.PermissionMode(col), worktree)
+	if h := harness.For(s.Agent); !h.PresetID() && s.AgentSessionID == "" {
+		// Without an id to resume, a new process would replace the
+		// conversation with a blank one.
+		t.AddLog(fmt.Sprintf("Can't switch the agent to this column's settings: %s never reported its session. Trust its hooks, or resume it yourself with `%s`", h.Name(), h.ResumeCommand("<id>")))
+		e.alert(t, alertNeedsYou, "needs you: the agent never reported its session")
+		e.mu.Unlock()
+		return nil
+	}
 	e.mu.Unlock()
 	if !restart && e.retune(t, key, col) {
 		return nil
@@ -1792,10 +1824,13 @@ func (e *Engine) activate(card *store.Task, col, from config.Column, message str
 	if live && sess.MovedFrom(worktree) && !e.talkedTo(t, key) {
 		stale, live = sess.Tmux, false
 	}
-	changed := live && settingsDiffer(sess, t, col, mode, worktree)
-	busy := changed && sess.Activity != store.ActivityIdle && sess.Activity != store.ActivityStarting
-	interrupt := busy && mode == "plan" && sess.PermissionMode != "plan" && !sess.RespawnPending
-	waits := changed && !busy && !later && restarts(sess, t, col, mode, worktree) && waitsForBackground(sess, mode)
+	changed := live && settingsDiffer(sess, e.agentSettings(t, col, sess.Agent), mode, worktree)
+	// An agent that names its own session and hasn't yet may be waiting for
+	// you to trust its hooks; it can't be resumed until it reports.
+	unreported := changed && !harness.For(sess.Agent).PresetID() && sess.AgentSessionID == ""
+	busy := changed && sess.Activity != store.ActivityIdle && (sess.Activity != store.ActivityStarting || unreported)
+	interrupt := busy && !unreported && mode == "plan" && sess.PermissionMode != "plan" && !sess.RespawnPending
+	waits := changed && !busy && !later && e.restarts(sess, t, col, mode, worktree) && waitsForBackground(sess, mode)
 	name := ""
 	if waits || busy {
 		sess.RespawnPending = true
@@ -1913,7 +1948,7 @@ func (e *Engine) moveIntoWorktree(cardID string) {
 	key := store.MainSession
 	var idle bool
 	e.mu.Lock()
-	if s := owner.Sessions[key]; s != nil && s.Status == store.StatusRunning && settingsDiffer(s, owner, cur, e.board.PermissionMode(cur), e.dirOf(owner)) {
+	if s := owner.Sessions[key]; s != nil && s.Status == store.StatusRunning && settingsDiffer(s, e.agentSettings(owner, cur, s.Agent), e.board.PermissionMode(cur), e.dirOf(owner)) {
 		s.RespawnPending = true
 		e.touch()
 		idle = s.Activity == store.ActivityIdle || s.Activity == store.ActivityStarting
@@ -2040,16 +2075,16 @@ func (e *Engine) notifyQueued(t *store.Task) {
 func (e *Engine) spawn(t *store.Task, col config.Column, key, worktree string, fresh bool, prompt string, evict bool) error {
 	dir := e.sessionDir(t, key)
 	events := filepath.Join(dir, "events.jsonl")
-	settings := filepath.Join(dir, "settings.json")
-	if err := claude.WriteSettings(settings, e.exe, events); err != nil {
-		return err
-	}
+	e.mu.Lock()
+	agent := sessionAgent(t, t.Sessions[key], fresh)
+	e.mu.Unlock()
+	h := harness.For(agent)
+	launch := harness.Launch{Exe: e.exe, Dir: dir, Events: events}
 
 	if !fresh && worktree != e.Root {
 		e.carryTranscript(t, key, worktree)
 	}
 
-	var launch claude.Launch
 	queue := false
 	stop := ""
 	e.with(func() {
@@ -2062,7 +2097,14 @@ func (e *Engine) spawn(t *store.Task, col config.Column, key, worktree string, f
 			t.Sessions[key] = s
 		}
 		if fresh {
-			s.AgentSessionID = uuid.NewString()
+			// An earlier start that never got to its first turn left its
+			// prompt queued; this start brings its own.
+			s.Pending = slices.DeleteFunc(s.Pending, func(p store.Pending) bool { return p.Initial })
+			s.Agent = agent
+			s.AgentSessionID = ""
+			if h.PresetID() {
+				s.AgentSessionID = uuid.NewString()
+			}
 			s.Started = false
 			s.LastReply = ""
 			s.Summary = ""
@@ -2072,22 +2114,27 @@ func (e *Engine) spawn(t *store.Task, col config.Column, key, worktree string, f
 			// Skip events the previous process wrote while shutting down.
 			s.EventsOffset = info.Size()
 		}
-		s.Model, s.Effort = agentModel(t, col), col.EffortOverride
+		settings := e.agentSettings(t, col, s.Agent)
+		s.Model, s.Effort = settings.Model, settings.Effort
 		want := e.board.PermissionMode(col)
 		// Read before SetMode overwrites the observed mode.
-		launchMode := resumeMode(want, s.PermissionMode, fresh)
+		launchMode := resumeMode(want, s.PermissionMode, fresh || !h.ReportsMode())
 		s.SetMode(want)
 		s.RespawnPending = false
 		s.UpdatedAt = time.Now()
-		launch = claude.Launch{
-			SettingsPath:   settings,
-			SessionID:      s.AgentSessionID,
-			Resume:         !fresh,
-			PermissionMode: launchMode,
-			Model:          s.Model,
-			Effort:         col.EffortOverride,
-			Prompt:         prompt,
+		launch.SessionID = s.AgentSessionID
+		launch.Resume = !fresh && s.AgentSessionID != ""
+		launch.PermissionMode = launchMode
+		launch.Model, launch.Effort = s.Model, s.Effort
+		if !h.PresetID() && prompt != "" {
+			// The card may move before the agent reports its id, and only
+			// then can it be relaunched for the new column. Type the first
+			// turn in once it reports, so that turn runs with the column's
+			// settings.
+			s.Pending = append([]store.Pending{{Text: prompt, Initial: true}}, s.Pending...)
+			prompt = ""
 		}
+		launch.Prompt = prompt
 		if evict && e.runningCountExcept(s) >= e.limit() {
 			stop = e.freeSlot(t)
 		}
@@ -2098,7 +2145,7 @@ func (e *Engine) spawn(t *store.Task, col config.Column, key, worktree string, f
 			if prompt != "" {
 				// The prompt waits with the queued session and is typed in
 				// once a slot frees up and the agent is ready.
-				s.Pending = append([]store.Pending{{Text: prompt}}, s.Pending...)
+				s.Pending = append([]store.Pending{{Text: prompt, Initial: true}}, s.Pending...)
 			}
 			t.AddLog("Agent queued: concurrency limit reached")
 			e.notifyQueued(t)
@@ -2120,15 +2167,17 @@ func (e *Engine) spawn(t *store.Task, col config.Column, key, worktree string, f
 	return e.startTmux(t, key, worktree, launch)
 }
 
-func (e *Engine) startTmux(t *store.Task, key, worktree string, launch claude.Launch) error {
+func (e *Engine) startTmux(t *store.Task, key, worktree string, launch harness.Launch) error {
 	e.mu.Lock()
 	s := t.Sessions[key]
 	name := s.Tmux
+	h := harness.For(s.Agent)
 	s.Cwd = worktree
 	s.ClearSchedules()
 	s.ScheduleScan, s.ScheduleScanPath = 0, ""
 	s.SpawnedAt = time.Now()
 	s.Resumed = launch.Resume
+	spawned, offset := s.SpawnedAt, s.EventsOffset
 	e.touch()
 	env := map[string]string{
 		"DROVER_TASK_ID":     t.ID,
@@ -2142,8 +2191,13 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch claude.La
 	if t.Quick {
 		launch.SystemPrompt = claude.QuickPrompt
 	}
+	maps.Copy(env, h.Env(launch))
 	tmux.Kill(name)
-	if err := newAgentSession(name, worktree, launch.Argv(), env); err != nil {
+	err := h.Prepare(launch)
+	if err == nil {
+		err = newAgentSession(name, worktree, h.Argv(launch), env)
+	}
+	if err != nil {
 		e.with(func() {
 			s.Status = store.StatusExited
 			s.Activity = store.ActivityIdle
@@ -2156,13 +2210,49 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch claude.La
 	if launch.Resume {
 		verb = "Resumed"
 	}
-	e.logf(t, "%s agent (%s)", verb, describeLaunch(launch))
+	e.logf(t, "%s agent (%s)", verb, describeLaunch(h.Name(), launch))
+	if !h.PresetID() {
+		e.work.Go(func() { e.awaitSessionStart(t, s, spawned, offset) })
+	}
 	e.syncIssueStarted(t)
 	return nil
 }
 
-func describeLaunch(l claude.Launch) string {
-	parts := []string{"claude"}
+// sessionAgent is the harness a spawn of owner's session s runs: the one its
+// conversation started on unless fresh starts a new one on the card's. ""
+// is Claude Code, from before cards had a harness.
+func sessionAgent(owner *store.Task, s *store.Session, fresh bool) string {
+	if s != nil && !fresh {
+		return s.Agent
+	}
+	return owner.Agent
+}
+
+// sessionStartWait is how long a harness that names its own sessions may take
+// to report one before drover asks you to look.
+var sessionStartWait = 20 * time.Second
+
+// awaitSessionStart tells you when the agent spawned at spawned has reported
+// nothing past offset after sessionStartWait. Codex holds its hooks until you
+// trust them, and asks before it works in a directory it doesn't know.
+func (e *Engine) awaitSessionStart(t *store.Task, s *store.Session, spawned time.Time, offset int64) {
+	select {
+	case <-e.stopping.Done():
+		return
+	case <-time.After(sessionStartWait):
+	}
+	e.with(func() {
+		if s.Status != store.StatusRunning || !s.SpawnedAt.Equal(spawned) || s.EventsOffset != offset {
+			return
+		}
+		t.AddLog("The agent hasn't reported anything. It may be asking you to trust this directory or drover's hooks: attach and trust them. " +
+			"If it still reports nothing, check that its hooks can run `drover hook-env` (the board's binary, or drover on PATH)")
+		e.alert(t, alertNeedsYou, "needs you: the agent waits for you to trust its directory or hooks")
+	})
+}
+
+func describeLaunch(agent string, l harness.Launch) string {
+	parts := []string{agent}
 	for _, p := range []string{l.PermissionMode, l.Model, l.Effort} {
 		if p != "" {
 			parts = append(parts, p)

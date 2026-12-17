@@ -5,6 +5,7 @@ package claude
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -112,9 +113,9 @@ func PlanGatePath(eventsPath string) string {
 // eventsPath through `<exe> hook`, and hold the agent after ExitPlanMode while
 // the plan gate exists. Claude merges it with the user's settings.
 func WriteSettings(settingsPath, exe, eventsPath string) error {
-	command := hookCommand(exe, "hook", eventsPath)
+	command := HookCommand(exe, "hook "+ShellQuote(eventsPath))
 	hook := []map[string]any{{"type": "command", "command": command, "timeout": 10}}
-	gate := hookCommand(exe, "hook-gate", PlanGatePath(eventsPath))
+	gate := HookCommand(exe, "hook-gate "+ShellQuote(PlanGatePath(eventsPath)))
 	hooks := map[string]any{}
 	for _, name := range hookEvents {
 		entry := map[string]any{"hooks": hook}
@@ -145,10 +146,10 @@ func WriteSettings(settingsPath, exe, eventsPath string) error {
 	return os.WriteFile(settingsPath, data, 0o644)
 }
 
-// hookCommand runs exe with args, or the drover on PATH once exe is gone, so a
-// running agent keeps reporting after the binary is moved.
-func hookCommand(exe, sub, file string) string {
-	args := sub + " " + ShellQuote(file)
+// HookCommand runs exe with args, already shell-quoted, or the drover on PATH
+// once exe is gone, so a running agent keeps reporting after the binary is
+// moved.
+func HookCommand(exe, args string) string {
 	return fmt.Sprintf("if [ -x %[1]s ]; then exec %[1]s %[2]s; else exec drover %[2]s; fi", ShellQuote(exe), args)
 }
 
@@ -532,15 +533,6 @@ func readLines(path string, offset int64, fn func([]byte)) (int64, error) {
 	}
 }
 
-// Reply returns the agent's final message for a Stop event, falling back to
-// the transcript on Claude versions that do not include it in the payload.
-func (e Event) Reply() string {
-	if e.LastAssistantMessage != "" {
-		return e.LastAssistantMessage
-	}
-	return LastAssistantText(e.TranscriptPath)
-}
-
 func LastAssistantText(transcriptPath string) string {
 	if transcriptPath == "" {
 		return ""
@@ -580,12 +572,12 @@ func LastAssistantText(transcriptPath string) string {
 	return ""
 }
 
-// AskHaiku runs prompt through a small read-only Claude call in dir and
-// returns its trimmed answer.
-func AskHaiku(ctx context.Context, dir, prompt string) (string, error) {
+// Ask runs prompt through a one-shot, read-only Claude call on model in dir
+// and returns its trimmed answer.
+func Ask(ctx context.Context, dir, model, prompt string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "claude", "-p", "--no-session-persistence", "--model", "haiku", "--permission-mode", "plan", prompt)
+	cmd := exec.CommandContext(ctx, "claude", "-p", "--no-session-persistence", "--model", cmp.Or(model, "haiku"), "--permission-mode", "plan", prompt)
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {
@@ -594,23 +586,26 @@ func AskHaiku(ctx context.Context, dir, prompt string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// EvalCondition asks AskHaiku whether condition holds for the agent's reply and
+// Asker answers a one-shot prompt in dir, like Ask.
+type Asker func(ctx context.Context, dir, prompt string) (string, error)
+
+// EvalCondition asks ask whether condition holds for the agent's reply and
 // returns the answer it got.
-func EvalCondition(ctx context.Context, dir, condition, reply string) (bool, string, error) {
+func EvalCondition(ctx context.Context, ask Asker, dir, condition, reply string) (bool, string, error) {
 	prompt := fmt.Sprintf("You judge automation conditions. Answer with exactly YES or NO.\n\nCondition: %s\n\nAgent's final message:\n<message>\n%s\n</message>", condition, reply)
-	answer, err := AskHaiku(ctx, dir, prompt)
+	answer, err := ask(ctx, dir, prompt)
 	if err != nil {
 		return false, "", fmt.Errorf("condition check failed: %w", err)
 	}
 	return strings.HasPrefix(strings.ToUpper(answer), "YES"), answer, nil
 }
 
-// Summarize asks AskHaiku for a short summary of the agent's reply and whether
+// Summarize asks ask for a short summary of the agent's reply and whether
 // the agent is blocked on you: it ends by asking a question, asking you to
 // choose, or asking you to approve something before it carries on. The verdict
-// comes after the summary so Haiku reads the reply before judging it.
-func Summarize(ctx context.Context, dir, reply string) (string, bool, error) {
-	answer, err := AskHaiku(ctx, dir, "Answer on two lines about this coding agent's final reply to its user.\n"+
+// comes after the summary so the model reads the reply before judging it.
+func Summarize(ctx context.Context, ask Asker, dir, reply string) (string, bool, error) {
+	answer, err := ask(ctx, dir, "Answer on two lines about this coding agent's final reply to its user.\n"+
 		"Line 1: the reply summarized in at most 15 words: what it did, or what it asks the user.\n"+
 		"Line 2: YES or NO. YES only if the agent is blocked on the user: the reply ends by asking the user a question, "+
 		"asking them to choose between options, or asking them to approve or confirm something before the agent does it. "+

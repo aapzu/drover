@@ -30,9 +30,12 @@ func (e *Engine) sessionColumn(owner *store.Task) config.Column {
 	return col
 }
 
-// agentModel is the model owner's agent runs on: the card's own, or col's.
-func agentModel(owner *store.Task, col config.Column) string {
-	return cmp.Or(owner.Model, col.ModelOverride)
+// agentSettings are the model and effort owner's agent on harness agent runs
+// with in col: the card's own model, or col's settings for that harness.
+func (e *Engine) agentSettings(owner *store.Task, col config.Column, agent string) config.AgentSettings {
+	want := e.board.AgentSettings(col, agent)
+	want.Model = cmp.Or(owner.Model, want.Model)
+	return want
 }
 
 // live reports whether s is a running agent that has finished starting. A
@@ -140,6 +143,7 @@ func (e *Engine) addPRs(owner *store.Task, urls []string, review bool) {
 			ColumnID:  column,
 			PR:        &store.PR{URL: url, Number: n, Review: review},
 			GroupID:   owner.ID,
+			Agent:     owner.Agent,
 			CreatedAt: now,
 			UpdatedAt: now,
 		}
@@ -175,7 +179,7 @@ func (e *Engine) handOver(old, heir *store.Task) {
 	}
 	heir.Sessions, old.Sessions = old.Sessions, nil
 	heir.WorktreePath, heir.Branch, heir.BaseBranch = old.WorktreePath, old.Branch, old.BaseBranch
-	heir.Visit, heir.SeenPRs, heir.Model = old.Visit, old.SeenPRs, old.Model
+	heir.Visit, heir.SeenPRs, heir.Model, heir.Agent = old.Visit, old.SeenPRs, old.Model, old.Agent
 	heir.ActiveCard = old.ActiveCard
 	if heir.ActiveCard == old.ID {
 		heir.ActiveCard = heir.ID

@@ -1261,3 +1261,14 @@ func requireAllowed(t *testing.T, allow, deny []string, commands ...string) {
 		}
 	}
 }
+
+func TestArgvUsesTheAssistantModel(t *testing.T) {
+	root := newRoot(t)
+	if got := flagValue(argv("/bin/drover", root, "id", false, "", &config.Board{}), "--model"); got != model {
+		t.Errorf("default model %q, want %q", got, model)
+	}
+	board := &config.Board{Assistant: &config.HelperAgent{Model: "opus"}}
+	if got := flagValue(argv("/bin/drover", root, "id", false, "", board), "--model"); got != "opus" {
+		t.Errorf("model %q, want opus", got)
+	}
+}

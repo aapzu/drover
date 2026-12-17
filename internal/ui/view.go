@@ -15,6 +15,7 @@ import (
 
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/config"
+	"github.com/aapzu/drover/internal/harness"
 	"github.com/aapzu/drover/internal/store"
 )
 
@@ -78,6 +79,8 @@ func (m Model) View() string {
 			body = m.place(bodyHeight, m.renderMovePicker())
 		case modeLabels:
 			body = m.place(bodyHeight, m.renderLabelPicker())
+		case modeNewModel:
+			body = m.place(bodyHeight, m.renderNewCard())
 		case modePalette:
 			body = m.place(bodyHeight, m.renderPalette(bodyHeight))
 		case modeConfig:
@@ -178,13 +181,6 @@ func (m Model) renderFooter() string {
 	if m.mode == modeRename {
 		return " " + bold.Render("Rename ›") + " " + m.renameInput.View()
 	}
-	if m.mode == modeNewModel {
-		model, labels := bold.Render("model"), muted.Render("labels")
-		if m.labelsFocus {
-			model, labels = muted.Render("model"), bold.Render("labels")
-		}
-		return " " + bold.Render("New card ›") + " " + model + " " + m.modelInput.View() + "  " + labels + " " + m.newLabels.View()
-	}
 	if m.mode == modeFilter {
 		return " " + bold.Render("Filter ›") + " " + m.filterInput.View()
 	}
@@ -218,6 +214,7 @@ func (m Model) renderFooter() string {
 		hints[modeConfig] = "enter save  tab global / project  esc cancel"
 	}
 	hints[modeColumns] = m.columnsHint()
+	hints[modeNewModel] = m.newCardHint()
 	if m.assist.full {
 		hints[modeAssistant] = "ASSISTANT: ctrl+q exit fullscreen  ctrl+k commands"
 	}
@@ -240,7 +237,11 @@ func (m Model) boardFooter() string {
 			if s.ModeInherited {
 				perm = ""
 			}
-			for _, p := range []string{s.Model, s.Effort, perm} {
+			agent := harness.For(s.Agent).Name()
+			if agent == m.snap.Board.AgentName() {
+				agent = ""
+			}
+			for _, p := range []string{agent, s.Model, s.Effort, perm} {
 				if p != "" {
 					parts = append(parts, muted.Render(p))
 				}
@@ -1000,7 +1001,7 @@ var helpKeys = [][2]string{
 	{"ctrl+a", "select every card in the column, or unselect them if all are"},
 	{"esc", "clear the selection, or the filter"},
 	{"n", "new card with an agent in the first column"},
-	{newModelKey, "new card with options: a model it keeps in every column, and labels (tab switches field)"},
+	{newModelKey, "new card with options: its agent, a model it keeps in every column, and labels (tab switches field)"},
 	{newReviewKey, "new card with an agent in the review lane"},
 	{"e", "edit title and prompt"},
 	{"E", "rename card; suggests a title unless you type"},

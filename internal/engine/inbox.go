@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aapzu/drover/internal/config"
+	"github.com/aapzu/drover/internal/harness"
 	"github.com/aapzu/drover/internal/inbox"
 	"github.com/aapzu/drover/internal/store"
 )
@@ -115,6 +116,9 @@ func (e *Engine) findColumn(ref string) (config.Column, error) {
 }
 
 func (e *Engine) inboxAdd(r inbox.Request) (inbox.Result, error) {
+	if !harness.Valid(r.Agent) {
+		return inbox.Result{}, fmt.Errorf("unknown agent %q", r.Agent)
+	}
 	first := e.firstColumn()
 	col := first
 	if r.Column != "" {
@@ -124,13 +128,13 @@ func (e *Engine) inboxAdd(r inbox.Request) (inbox.Result, error) {
 		}
 	}
 	if r.Linear != "" {
-		return e.inboxImport(r.Linear, deref(r.Model), r.Labels, first, col)
+		return e.inboxImport(r.Linear, deref(r.Model), r.Agent, r.Labels, first, col)
 	}
 	title := strings.TrimSpace(deref(r.Title))
 	if title == "" {
 		return inbox.Result{}, errors.New("a card needs a title")
 	}
-	task := e.addTask(&store.Task{Title: title, Prompt: deref(r.Prompt), ColumnID: col.ID, Model: deref(r.Model), Labels: store.NormalizeLabels(r.Labels)})
+	task := e.addTask(&store.Task{Title: title, Prompt: deref(r.Prompt), ColumnID: col.ID, Model: deref(r.Model), Agent: r.Agent, Labels: store.NormalizeLabels(r.Labels)})
 	res := inbox.Result{Number: task.Number, Title: task.Title, Column: col.Name, Labels: task.Labels}
 	switch {
 	case col.ID == first.ID:
@@ -152,7 +156,7 @@ func (e *Engine) inboxAdd(r inbox.Request) (inbox.Result, error) {
 // inboxImport imports the Linear issue into the first column and moves it to
 // col. The card stays in the first column when the move fails, because a card
 // that holds an issue is never discarded.
-func (e *Engine) inboxImport(ref, model string, labels []string, first, col config.Column) (inbox.Result, error) {
+func (e *Engine) inboxImport(ref, model, agent string, labels []string, first, col config.Column) (inbox.Result, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	issue, err := e.LinearIssue(ctx, ref)
@@ -165,12 +169,13 @@ func (e *Engine) inboxImport(ref, model string, labels []string, first, col conf
 		return inbox.Result{}, fmt.Errorf("%s is already on the board", issue.Key)
 	}
 	task := added[0]
-	if model != "" {
-		e.with(func() {
+	e.with(func() {
+		task.Agent = agent
+		if model != "" {
 			task.Model = model
 			logModel(task)
-		})
-	}
+		}
+	})
 	res := inbox.Result{Number: task.Number, Title: task.Title, Column: first.Name, Labels: task.Labels}
 	if col.ID == first.ID {
 		return res, nil

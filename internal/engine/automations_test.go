@@ -340,7 +340,7 @@ func TestSummarizeSetsWaitingForYou(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := &store.Session{Activity: store.ActivityIdle, LastReply: tc.reply}
-			e := &Engine{stopping: context.Background(), Root: t.TempDir()}
+			e := &Engine{stopping: context.Background(), Root: t.TempDir(), board: &config.Board{}}
 			e.state = &store.State{Tasks: []*store.Task{{ID: "t1", Sessions: map[string]*store.Session{store.MainSession: s}}}}
 			turn := s.ReplyTurn
 			if tc.meanwhile != nil {

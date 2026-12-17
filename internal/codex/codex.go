@@ -1,0 +1,302 @@
+// Package codex launches OpenAI's Codex CLI and reads what its sessions
+// record. Codex's hooks send the same payload as Claude Code's, so their
+// events go through the claude package's reader.
+package codex
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/BurntSushi/toml"
+
+	"github.com/aapzu/drover/internal/claude"
+)
+
+// EventsVar names the file a session's hooks append to. The hook command
+// reads it from the environment so it stays the same for every session, and
+// Codex asks you to trust it only once.
+const EventsVar = "DROVER_EVENTS"
+
+var hookEvents = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop"}
+
+type Launch struct {
+	Exe            string
+	SessionID      string
+	Resume         bool
+	PermissionMode string
+	Model          string
+	Effort         string
+	SystemPrompt   string
+	Prompt         string
+}
+
+func (l Launch) Argv() []string {
+	argv := []string{"codex"}
+	if l.Resume {
+		argv = append(argv, "resume")
+	}
+	argv = append(argv, HookArgs(l.Exe)...)
+	argv = append(argv, "--disable", "tui_workspace")
+	argv = append(argv, modeArgs(l.PermissionMode)...)
+	if l.Model != "" {
+		argv = append(argv, "-m", l.Model)
+	}
+	if l.Effort != "" {
+		argv = append(argv, "-c", "model_reasoning_effort="+tomlString(l.Effort))
+	}
+	if l.SystemPrompt != "" {
+		argv = append(argv, "-c", "developer_instructions="+tomlString(l.SystemPrompt))
+	}
+	if l.Resume {
+		return append(argv, l.SessionID)
+	}
+	if l.Prompt != "" {
+		argv = append(argv, "--", l.Prompt)
+	}
+	return argv
+}
+
+// HookArgs are the -c overrides that send every hook event to `<exe>
+// hook-env`, which appends it to the file in $DROVER_EVENTS.
+func HookArgs(exe string) []string {
+	command := tomlString(claude.HookCommand(exe, "hook-env"))
+	var args []string
+	for _, name := range hookEvents {
+		matcher := ""
+		if name == "PreToolUse" || name == "PostToolUse" || name == "PermissionRequest" {
+			matcher = `matcher="*",`
+		}
+		args = append(args, "-c", fmt.Sprintf(`hooks.%s=[{%shooks=[{type="command",command=%s,timeout=10}]}]`, name, matcher, command))
+	}
+	return args
+}
+
+// modeArgs maps drover's permission modes, which are Claude Code's, onto
+// Codex's sandbox and approval policy. Codex has no plan launch mode, so plan
+// runs read-only.
+func modeArgs(mode string) []string {
+	switch mode {
+	case "plan":
+		return []string{"-s", "read-only", "-a", "on-request"}
+	case "default":
+		return []string{"-s", "workspace-write", "-a", "untrusted"}
+	case "acceptEdits":
+		return []string{"-s", "workspace-write", "-a", "on-request"}
+	case "auto":
+		return []string{"-s", "workspace-write", "-a", "on-request", "-c", `approvals_reviewer="auto_review"`}
+	case "dontAsk":
+		return []string{"-s", "workspace-write", "-a", "never"}
+	case "bypassPermissions":
+		return []string{"--dangerously-bypass-approvals-and-sandbox"}
+	case "":
+		return nil
+	}
+	// A mode this mapping doesn't know gets the strictest sandbox rather than
+	// whatever your config.toml allows.
+	return []string{"-s", "read-only", "-a", "untrusted"}
+}
+
+// Efforts are the values model_reasoning_effort takes; not every model takes
+// all of them.
+var Efforts = []string{"low", "medium", "high", "xhigh", "max", "ultra"}
+
+// tomlString quotes s as a TOML basic string. JSON's escapes are a subset of
+// TOML's once HTML escaping is off.
+func tomlString(s string) string {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.Encode(s)
+	// TOML, unlike JSON, doesn't allow a raw DEL in a string.
+	return strings.ReplaceAll(strings.TrimSuffix(buf.String(), "\n"), "\x7f", `\u007F`)
+}
+
+// RecordEnvHook is the body of `drover hook-env`: RecordHook into the file
+// $DROVER_EVENTS names, or nothing when it is unset.
+func RecordEnvHook(stdin io.Reader) {
+	if path := os.Getenv(EventsVar); path != "" {
+		claude.RecordHook(path, stdin)
+	}
+}
+
+// rolloutLine is one line of a Codex session's rollout file.
+type rolloutLine struct {
+	Timestamp string `json:"timestamp"`
+	Type      string `json:"type"`
+	Payload   struct {
+		Type    string `json:"type"`
+		Role    string `json:"role"`
+		Message string `json:"message"`
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	} `json:"payload"`
+}
+
+// LastAssistantText returns the agent's last message in the rollout at path.
+func LastAssistantText(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	lines := bytes.Split(data, []byte("\n"))
+	for i := len(lines) - 1; i >= 0; i-- {
+		var l rolloutLine
+		if json.Unmarshal(lines[i], &l) != nil {
+			continue
+		}
+		if l.Type == "event_msg" && l.Payload.Type == "agent_message" && strings.TrimSpace(l.Payload.Message) != "" {
+			return l.Payload.Message
+		}
+		if l.Type != "response_item" || l.Payload.Type != "message" || l.Payload.Role != "assistant" {
+			continue
+		}
+		var texts []string
+		for _, c := range l.Payload.Content {
+			if strings.TrimSpace(c.Text) != "" {
+				texts = append(texts, c.Text)
+			}
+		}
+		if len(texts) > 0 {
+			return strings.Join(texts, "\n")
+		}
+	}
+	return ""
+}
+
+// interruptTail is how much of the rollout's end Interrupted reads; the last
+// turn event is near it.
+const interruptTail = 64 << 10
+
+// Interrupted reports whether the rollout's last turn event is an abort
+// recorded after the given time. Codex fires no Stop hook for it.
+func Interrupted(path string, after time.Time) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	start := max(0, info.Size()-interruptTail)
+	data := make([]byte, info.Size()-start)
+	if _, err := f.ReadAt(data, start); err != nil && err != io.EOF {
+		return false
+	}
+	if !bytes.Contains(data, []byte("turn_aborted")) || !bytes.HasSuffix(data, []byte("\n")) {
+		return false
+	}
+	lines := bytes.Split(bytes.TrimSuffix(data, []byte("\n")), []byte("\n"))
+	for i := len(lines) - 1; i >= 0; i-- {
+		if !bytes.Contains(lines[i], []byte(`"event_msg"`)) {
+			continue
+		}
+		var l rolloutLine
+		if json.Unmarshal(lines[i], &l) != nil {
+			continue
+		}
+		switch l.Payload.Type {
+		case "turn_aborted":
+			at, err := time.Parse(time.RFC3339, l.Timestamp)
+			return err != nil || at.After(after)
+		case "task_started", "task_complete", "user_message", "agent_message":
+			return false
+		}
+	}
+	return false
+}
+
+func lastLine(s string) string { return s[strings.LastIndexByte(s, '\n')+1:] }
+
+// Ask runs prompt through a one-shot, read-only Codex call in dir and returns
+// its trimmed answer.
+func Ask(ctx context.Context, dir, model, prompt string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	out, err := os.CreateTemp("", "drover-codex-*.txt")
+	if err != nil {
+		return "", err
+	}
+	out.Close()
+	defer os.Remove(out.Name())
+	args := []string{"exec", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", "-o", out.Name()}
+	if model != "" {
+		args = append(args, "-m", model)
+	}
+	cmd := exec.CommandContext(ctx, "codex", append(args, "--", prompt)...)
+	cmd.Dir = dir
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return "", fmt.Errorf("%w: %s", err, claude.FirstLine(lastLine(msg)))
+		}
+		return "", err
+	}
+	answer, err := os.ReadFile(out.Name())
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(answer)), nil
+}
+
+// WithOwnInstructions is prompt after the developer_instructions in your
+// config.toml, which passing prompt with -c would otherwise replace.
+func WithOwnInstructions(prompt string) string {
+	home := os.Getenv("CODEX_HOME")
+	if home == "" {
+		dir, err := os.UserHomeDir()
+		if err != nil {
+			return prompt
+		}
+		home = filepath.Join(dir, ".codex")
+	}
+	var config struct {
+		DeveloperInstructions string `toml:"developer_instructions"`
+	}
+	// A config Codex can't read fails its own launch, which says why.
+	if _, err := toml.DecodeFile(filepath.Join(home, "config.toml"), &config); err != nil {
+		return prompt
+	}
+	own := strings.TrimSpace(config.DeveloperInstructions)
+	if own == "" || prompt == "" {
+		return cmp.Or(prompt, own)
+	}
+	return own + "\n\n" + prompt
+}
+
+// Models are the models Codex lists in its picker, as its catalog orders them.
+func Models(ctx context.Context) ([]string, error) {
+	out, err := exec.CommandContext(ctx, "codex", "debug", "models").Output()
+	if err != nil {
+		return nil, fmt.Errorf("codex debug models: %w", err)
+	}
+	var catalog struct {
+		Models []struct {
+			Slug       string `json:"slug"`
+			Visibility string `json:"visibility"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(out, &catalog); err != nil {
+		return nil, fmt.Errorf("codex debug models: %w", err)
+	}
+	var models []string
+	for _, m := range catalog.Models {
+		if m.Visibility == "list" && m.Slug != "" {
+			models = append(models, m.Slug)
+		}
+	}
+	return models, nil
+}

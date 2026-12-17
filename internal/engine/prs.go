@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/gh"
 	"github.com/aapzu/drover/internal/gitx"
+	"github.com/aapzu/drover/internal/harness"
 	"github.com/aapzu/drover/internal/store"
 )
 
@@ -279,14 +281,7 @@ func (e *Engine) transcriptOf(t *store.Task, s *store.Session) string {
 	if s.AgentSessionID == "" {
 		return ""
 	}
-	if s.TranscriptPath != "" {
-		return filepath.Join(filepath.Dir(s.TranscriptPath), s.AgentSessionID+".jsonl")
-	}
-	dir := t.WorktreePath
-	if dir == "" {
-		dir = e.Root
-	}
-	return claude.TranscriptPath(s.AgentSessionID, dir)
+	return harness.For(s.Agent).Transcript(s.TranscriptPath, s.AgentSessionID, cmp.Or(t.WorktreePath, e.Root))
 }
 
 // scanUsage adds what the session's latest turns used to its totals.

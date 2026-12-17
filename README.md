@@ -19,6 +19,8 @@ starts.
 
 - `tmux` and `git`
 - [Claude Code](https://claude.com/claude-code) (`claude`) on your `PATH`, signed in
+- Optionally [Codex](https://github.com/openai/codex) (`codex`), signed in, to run
+  cards on it; see [Codex](#codex)
 
 ## Install
 
@@ -66,8 +68,9 @@ Then bring in the Claude Code work you already have:
    switches to [Linear](#linear) or [GitHub](#github-issues) issues and
    [PRs to review](#importing-prs-to-review).
 2. Or press `n` to start a new card with an agent, or `ctrl+n` to start one
-   in the [review lane](#the-review-lane). `K` starts a card with options: a
-   model it keeps in every column, and [labels](#labels). For a throwaway session with no
+   in the [review lane](#the-review-lane). `K` starts a card with options: its
+   agent, Claude Code or [Codex](#codex), a model it keeps in every column, and
+   [labels](#labels). For a throwaway session with no
    card, column or PR, press `w` and then `n` to start a
    [quick task](#quick-tasks).
 
@@ -319,8 +322,8 @@ colored chips on a row of their own, or as colored dots on compact cards, and
 - `#` opens the label picker for the card, or for every selected card. Type to
   filter, enter adds or removes the label under the cursor, and enter on a name
   no card has yet creates it. `esc` closes it.
-- `K` starts a card with labels, comma-separated; `tab` completes the ones on the
-  board.
+- `K` starts a card with labels: type one and press `enter` or `,`; the board's
+  labels complete as you type, and `backspace` removes the last one.
 - `drover label 4 +bug -wip` adds and removes labels from a shell, and
   `drover add -l bug` adds a card with one. See [Command line](#command-line).
 - Importing a [Linear](#linear) or [GitHub](#github-issues) issue or a
@@ -408,6 +411,61 @@ the agent, and shows the wait instead of plain idle:
   dropped from the board when the agent stops running.
 - A conversation you resume, with `r` or `/resume`, gets back the crons Claude
   Code restores for it, so the board shows them too.
+
+## Codex
+
+Cards run on Claude Code unless you pick Codex. `defaultAgent` sets the harness
+of new cards, and a card keeps the one it started on in every column, because a
+conversation can't move between them. `K` picks the agent and model of
+one card from a list: Codex's are the ones `codex debug models` lists, and you can
+type any other. `drover add --agent codex` does the same from the shell.
+
+```json
+{
+  "defaultAgent": "claude",
+  "agents": { "codex": { "model": "gpt-5.6-sol", "effort": "high" } },
+  "columns": [
+    {"id": "exec", "name": "Executing", "autoSpawn": true, "agentOverrides": {"codex": {"effort": "xhigh"}}}
+  ],
+  "helper": { "agent": "claude", "model": "haiku" },
+  "assistant": { "model": "sonnet" }
+}
+```
+
+- **`agents.codex`** holds Codex's default `model` and `effort`. A column's
+  `modelOverride` and `effortOverride` are Claude Code's; `agentOverrides.codex`
+  sets them for Codex cards. Without either, Codex uses its own config.
+- **Permission modes** keep Claude Code's names and map onto Codex's sandbox and
+  approvals: `plan` runs read-only, `default` asks for untrusted commands,
+  `acceptEdits` lets it write the workspace and ask when it needs to, `auto`
+  hands approvals to Codex's auto-reviewer, `dontAsk` never asks and
+  `bypassPermissions` turns off sandbox and approvals. Codex can't switch modes
+  in place, so moving a card to a column with another mode resumes it in a new
+  process.
+- **Hooks**: drover passes its hooks to Codex with `-c` on every launch. The
+  first time, Codex asks you to review them; attach to the card and choose to
+  trust them. The command is the same for every card, so it asks once. Codex also
+  asks before it works in a directory it doesn't know, such as a new worktree.
+  When a Codex card reports nothing for 20 seconds, drover tells you that it
+  waits for you. In drover's sessions these hooks replace hooks for the same
+  events that you define inline in `config.toml`.
+- **Panes**: drover runs Codex without its workspace (`--disable
+  tui_workspace`), so the agents list and the side panes don't open in a card.
+- **Instructions**: drover gives Codex its board prompt as
+  `developer_instructions`, after the `developer_instructions` in your
+  `config.toml`.
+- **`helper`** picks the harness and model of drover's own calls: summaries,
+  automation conditions and card names. It defaults to `defaultAgent`: Claude
+  Code on `haiku`, or `codex exec` on Codex's default model. `helper.model` is
+  a model of that harness, so set `helper.agent` with it.
+- **`assistant.model`** is the model of the [assistant](#asking-the-board),
+  `sonnet` by default. The assistant runs on Claude Code.
+
+Not on Codex yet: importing Codex sessions, token usage, holding a plan until its
+worktree is ready, background tasks and scheduled runs. drover also can't tell
+when you resume a Codex session outside the board, so after `drover` hands one
+off, quit it before you start the card again, or two processes share the
+conversation.
 
 ## Automations
 

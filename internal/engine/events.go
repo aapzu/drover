@@ -13,6 +13,7 @@ import (
 
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/config"
+	"github.com/aapzu/drover/internal/harness"
 	"github.com/aapzu/drover/internal/inbox"
 	"github.com/aapzu/drover/internal/store"
 	"github.com/aapzu/drover/internal/tmux"
@@ -145,8 +146,11 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 	taskID, visit := t.ID, t.Visit
 	var out []func()
 	for _, ev := range events {
-		if ev.PermissionMode != "" {
+		if ev.PermissionMode != "" && harness.For(s.Agent).ReportsMode() {
 			s.PermissionMode = ev.PermissionMode
+		}
+		if s.AgentSessionID == "" && ev.SessionID != "" {
+			s.AgentSessionID = ev.SessionID
 		}
 		switch ev.Name {
 		case "SessionStart":
@@ -174,7 +178,15 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 				s.ClearAsksYou()
 				s.TurnInVisit = false
 				s.TurnEndRow = ""
-				out = append(out, func() { e.flushPending(e.taskByID(taskID), key) })
+				// A card moved while the agent started switches before its
+				// first turn; flushPending waits until it is running and idle.
+				respawn := s.RespawnPending
+				out = append(out, func() {
+					if respawn {
+						e.turnEnded(taskID, key)
+					}
+					e.flushPending(e.taskByID(taskID), key)
+				})
 			}
 		case "UserPromptSubmit":
 			s.HookStops = 0
@@ -278,7 +290,10 @@ func (e *Engine) stopTurn(t *store.Task, key string, s *store.Session, ev claude
 	if ids, ok := ev.RunningBackgrounds(); ok {
 		s.Background = ids
 	}
-	reply := ev.Reply()
+	reply := ev.LastAssistantMessage
+	if reply == "" {
+		reply = harness.For(s.Agent).LastAssistantText(ev.TranscriptPath)
+	}
 	s.LastReply = reply
 	s.Summary = ""
 	s.ClearAsksYou()
@@ -444,9 +459,9 @@ func (e *Engine) checkInterrupted() []func() {
 			if path == "" {
 				continue
 			}
-			taskID, name, offset, since := t.ID, s.Tmux, s.EventsOffset, s.UpdatedAt
+			taskID, name, offset, since, h := t.ID, s.Tmux, s.EventsOffset, s.UpdatedAt, harness.For(s.Agent)
 			out = append(out, func() {
-				if !claude.Interrupted(path, since) {
+				if !h.Interrupted(path, since) {
 					return
 				}
 				var task *store.Task
@@ -500,8 +515,10 @@ func (e *Engine) reconcileActivity(now time.Time) []func() {
 			if _, launching := e.launching.Load(s.Tmux); launching {
 				continue
 			}
-			if live == nil {
-				live = claude.Running()
+			if h := harness.For(s.Agent); !h.ListsRunning() {
+				continue
+			} else if live == nil {
+				live = h.Running()
 			}
 			l, ok := live[s.AgentSessionID]
 			if !ok || now.Sub(time.UnixMilli(l.StatusUpdatedAt)) < reconcileGrace {
@@ -535,9 +552,9 @@ func (e *Engine) reconciled(t *store.Task, s *store.Session, activity store.Acti
 // Code reports idle while drover still has it working, as its Stop event
 // would have, with the last reply in its transcript. Called with mu held.
 func (e *Engine) reconcileStop(t *store.Task, key string, s *store.Session) func() {
-	taskID, path, name, offset, activity := t.ID, e.transcriptOf(t, s), s.Tmux, s.EventsOffset, s.Activity
+	taskID, path, name, offset, activity, h := t.ID, e.transcriptOf(t, s), s.Tmux, s.EventsOffset, s.Activity, harness.For(s.Agent)
 	return func() {
-		reply := claude.LastAssistantText(path)
+		reply := h.LastAssistantText(path)
 		var next []func()
 		e.with(func() {
 			task := e.find(taskID)
@@ -958,7 +975,7 @@ func (e *Engine) respawnLocked(taskID, key string) {
 		worktree = e.dirOf(t)
 	}
 	due := s != nil && s.RespawnPending && s.Status == store.StatusRunning &&
-		key == store.MainSession && !col.KeepAgent && settingsDiffer(s, t, col, mode, worktree)
+		key == store.MainSession && !col.KeepAgent && settingsDiffer(s, e.agentSettings(t, col, s.Agent), mode, worktree)
 	if due && waitsForBackground(s, mode) {
 		e.mu.Unlock()
 		return
@@ -1040,13 +1057,16 @@ func (e *Engine) launchQueued(t *store.Task, key string) {
 	}
 	dir := e.sessionDir(t, key)
 	want := e.board.PermissionMode(col)
-	launch := claude.Launch{
-		SettingsPath:   filepath.Join(dir, "settings.json"),
+	settings := e.agentSettings(t, col, s.Agent)
+	launch := harness.Launch{
+		Exe:            e.exe,
+		Dir:            dir,
+		Events:         filepath.Join(dir, "events.jsonl"),
 		SessionID:      s.AgentSessionID,
-		Resume:         s.Started,
-		PermissionMode: resumeMode(want, s.PermissionMode, !s.Started),
-		Model:          agentModel(t, col),
-		Effort:         col.EffortOverride,
+		Resume:         s.Started && s.AgentSessionID != "",
+		PermissionMode: resumeMode(want, s.PermissionMode, !s.Started || !harness.For(s.Agent).ReportsMode()),
+		Model:          settings.Model,
+		Effort:         settings.Effort,
 	}
 	s.Model, s.Effort = launch.Model, launch.Effort
 	s.SetMode(want)

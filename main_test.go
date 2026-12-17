@@ -111,7 +111,7 @@ func runMain(t *testing.T, args string) (stdout, stderr string, exit int) {
 	return runMainIn(t, t.TempDir(), args, "")
 }
 
-func runMainIn(t *testing.T, dir, args, stdin string) (stdout, stderr string, exit int) {
+func runMainIn(t *testing.T, dir, args, stdin string, env ...string) (stdout, stderr string, exit int) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -119,6 +119,7 @@ func runMainIn(t *testing.T, dir, args, stdin string) (stdout, stderr string, ex
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(stdin)
 	cmd.Env = []string{"DROVER_TEST_ARGS=" + args, "XDG_STATE_HOME=" + t.TempDir(), "XDG_CONFIG_HOME=" + t.TempDir(), "PATH=" + t.TempDir()}
+	cmd.Env = append(cmd.Env, env...)
 	var out, errOut strings.Builder
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	err := cmd.Run()
@@ -182,6 +183,23 @@ func TestHookRecordsTheEventFromStdin(t *testing.T) {
 	want := `{"hook_event_name":"Stop","session_id":"s1"}` + "\n" + `{"hook_event_name":"UserPromptSubmit"}` + "\n"
 	if string(data) != want {
 		t.Errorf("events file = %q, want one compact line per event: %q", data, want)
+	}
+}
+
+func TestHookEnvRecordsTheEventFromStdin(t *testing.T) {
+	dir := t.TempDir()
+	events := filepath.Join(dir, "events.jsonl")
+	runMainIn(t, dir, "hook-env", "{\n  \"hook_event_name\": \"Stop\"\n}\n", "DROVER_EVENTS="+events)
+	if data, _ := os.ReadFile(events); string(data) != `{"hook_event_name":"Stop"}`+"\n" {
+		t.Errorf("events file = %q, want the event from stdin", data)
+	}
+
+	other := t.TempDir()
+	if out, errOut, exit := runMainIn(t, other, "hook-env", `{"hook_event_name":"Stop"}`); exit != 0 || errOut != "" {
+		t.Errorf("without DROVER_EVENTS: exit = %d, stdout = %q, stderr = %q, want a silent success", exit, out, errOut)
+	}
+	if entries, _ := os.ReadDir(other); len(entries) != 0 {
+		t.Errorf("hook-env outside a drover agent left %d files behind", len(entries))
 	}
 }
 
