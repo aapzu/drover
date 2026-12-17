@@ -2165,11 +2165,16 @@ func (e *Engine) sendPending(t *store.Task, key string, p store.Pending) {
 	s.TurnInVisit = true
 	s.TurnEndRow = p.Row
 	s.UpdatedAt = time.Now()
+	submits := s.Submits
 	e.touch()
 	e.mu.Unlock()
 
 	defer e.lockTyping(name)()
 	err := tmux.SendText(name, p.Text)
+	if err == nil && !e.waitSubmit(s, name, submits) {
+		e.logf(t, "The message wasn't submitted, pressed Enter again")
+		err = tmux.SendKey(name, "Enter")
+	}
 	e.with(func() {
 		s.UpdatedAt = time.Now()
 		if err != nil {
@@ -2179,6 +2184,30 @@ func (e *Engine) sendPending(t *store.Task, key string, p store.Pending) {
 			t.AddLog(fmt.Sprintf("Sending message failed: %v", err))
 		}
 	})
+}
+
+// submitWait is how long sendPending waits for the agent to report the
+// message it typed before pressing Enter again.
+var submitWait = 5 * time.Second
+
+// waitSubmit reports whether s took in a prompt after it had taken submits,
+// within submitWait. It also reports true once s is no longer the running agent
+// in tmux session name, as Enter would go to no one or to someone else.
+func (e *Engine) waitSubmit(s *store.Session, name string, submits int) bool {
+	deadline := time.Now().Add(submitWait)
+	for {
+		var done bool
+		e.with(func() {
+			done = s.Submits != submits || s.Status != store.StatusRunning || s.Tmux != name
+		})
+		if done {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 func (e *Engine) interrupt(name string) error {

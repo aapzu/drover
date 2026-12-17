@@ -174,6 +174,7 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 			}
 		case "UserPromptSubmit":
 			s.HookStops = 0
+			s.Submits++
 			s.RunSchedules(ev.Prompt, time.Now())
 			s.Forked = false
 			s.Activity = store.ActivityThinking

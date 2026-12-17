@@ -128,6 +128,8 @@ type Session struct {
 	TurnInVisit bool   `json:"turnInVisit"`
 	TurnEndRow  string `json:"turnEndRow,omitempty"`
 	HookStops   int    `json:"hookStops,omitempty"`
+	// Submits counts the prompts the agent took in since the board started.
+	Submits int `json:"-"`
 	// RespawnPending switches the agent to its column's settings once the
 	// current turn ends; set when the card moves mid-turn.
 	RespawnPending     bool      `json:"respawnPending,omitempty"`

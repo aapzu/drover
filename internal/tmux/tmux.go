@@ -443,6 +443,10 @@ func SendText(name, text string) error {
 	if err := WaitStable(name, stableTimeout); err != nil {
 		return err
 	}
+	if err := waitEcho(name, text, stableTimeout); err != nil {
+		return err
+	}
+	waitRaw(name)
 	return SendKey(name, "Enter")
 }
 
@@ -474,6 +478,32 @@ func WaitStable(name string, timeout time.Duration) error {
 		}
 		time.Sleep(stablePoll)
 	}
+}
+
+// echoTail is how many characters of typed text waitEcho looks for.
+const echoTail = 20
+
+// waitEcho returns once the end of text shows on screen, or after timeout. An
+// Enter the agent reads together with the text it has not drawn yet counts as
+// part of a paste, which inserts a newline instead of submitting.
+func waitEcho(name, text string, timeout time.Duration) error {
+	tail := []rune(withoutSpace(text))
+	tail = tail[max(0, len(tail)-echoTail):]
+	deadline := time.Now().Add(timeout)
+	for {
+		screen, err := Screen(name)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(withoutSpace(screen), string(tail)) || time.Now().After(deadline) {
+			return nil
+		}
+		time.Sleep(stablePoll)
+	}
+}
+
+func withoutSpace(s string) string {
+	return strings.Join(strings.Fields(s), "")
 }
 
 // waitRaw returns once the pane's program reads its input unbuffered, or
