@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.46.0](https://github.com/aapzu/drover/compare/v0.45.2...v0.46.0) - 2026-12-17
+
+- Cards can run on OpenAI's Codex: pick it with `defaultAgent`, in `K`'s new card dialog, which lists each agent's models and completes labels as you type, or with `drover add --agent codex`
+
 ## [0.45.2](https://github.com/aapzu/drover/compare/v0.45.1...v0.45.2) - 2026-12-17
 
 - drover's background GitHub checks wait up to a minute before they time out, instead of 20 seconds.
