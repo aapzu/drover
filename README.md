@@ -66,8 +66,8 @@ Then bring in the Claude Code work you already have:
    switches to [Linear](#linear) or [GitHub](#github-issues) issues and
    [PRs to review](#importing-prs-to-review).
 2. Or press `n` to start a new card with an agent, or `ctrl+n` to start one
-   in the [review lane](#the-review-lane). `K` asks for a model first, and the
-   card keeps that model in every column. For a throwaway session with no
+   in the [review lane](#the-review-lane). `K` starts a card with options: a
+   model it keeps in every column, and [labels](#labels). For a throwaway session with no
    card, column or PR, press `w` and then `n` to start a
    [quick task](#quick-tasks).
 
@@ -87,7 +87,7 @@ terminal's own selection, hold Option on macOS or Shift elsewhere while
 dragging. Terminals often keep Shift and Ctrl clicks for themselves, so `space` also
 selects the card under the cursor, `shift+↑↓` (or shift+scroll) extends the selection,
 `ctrl+a` selects every card in the column (or unselects them if all are) and `esc` clears it.
-`H`/`L`, `m`, `s`, `r`, `S`, `u`, `A`, `b`, `P` and `x` act on every selected card.
+`H`/`L`, `m`, `s`, `r`, `S`, `u`, `A`, `b`, `P`, `#` and `x` act on every selected card.
 `s`, `r`, `S` and `u` run once per agent when cards share one, and `s` skips cards with
 no running agent. `A`, `b` and `P` undo themselves when every selected card already has
 the flag, and `x`, `A` and `b` leave out selected cards that a filter, a fold or a hidden
@@ -297,17 +297,44 @@ When an Executing agent finishes a turn and its reply asks you for something it 
   once its plan is approved.
 - **Context and cost.** After each turn the board reads the conversation's
   transcript. Cards show how full the agent's context is, like `42%`. Press
-  `$` for each card's estimated cost at list prices and the board's total;
-  prices are shown nowhere else.
+  `$` for each card's estimated cost at list prices and the board's total,
+  or `d` to show each card's cost on the board too.
 - **Agents know the board.** Each agent gets `--append-system-prompt` telling
   it that it runs on a drover board, that its card number is in its
-  `$DROVER_TASK_NUMBER` environment variable, and how to use `drover move` and
+  `$DROVER_TASK_NUMBER` environment variable, its labels in
+  `$DROVER_TASK_LABELS`, and how to use `drover move`, `drover label` and
   `drover list`, so "move this card to In review" works in a conversation.
   Moves behave as when you make them: a column without an agent suspends it.
   This is not the `$DROVER_TASKNUMBER` that automation scripts get.
 - **Activity.** A `--settings` file adds Claude Code hooks that append events
   to `sessions/…/events.jsonl` in the state directory. The board reads them
   to show working, idle and needs-you states and to run turn-end automations.
+
+## Labels
+
+Labels sort cards into kinds, such as `bug` or `frontend`. They show as
+colored chips on a card (except in compact size), and `/` and `ctrl+k` find
+cards by them.
+
+- `#` opens the label picker for the card, or for every selected card. Type to
+  filter, enter adds or removes the label under the cursor, and enter on a name
+  no card has yet creates it. `esc` closes it.
+- `K` starts a card with labels, comma-separated; `tab` completes the ones on the
+  board.
+- `drover label 4 +bug -wip` adds and removes labels from a shell, and
+  `drover add -l bug` adds a card with one. See [Command line](#command-line).
+- Importing a [Linear](#linear) or [GitHub](#github-issues) issue or a
+  [PR to review](#importing-prs-to-review) copies its labels once. They aren't
+  synced afterwards.
+- Labels are compared ignoring case, and a comma in one becomes a space.
+- An agent gets its card's labels, comma-separated, in `$DROVER_TASK_LABELS`.
+  A change reaches it the next time it starts, and `drover label <number>` prints
+  the current ones.
+- Each label gets a color from its name. `labelColors` in a
+  [config file](#where-settings-live) pins one by name, ignoring case, as
+  `#rrggbb`, `#rgb` or an ANSI color number:
+  `"labelColors": {"bug": "#f87171", "docs": "8"}`. Project entries add to
+  global ones.
 
 ## Agents and notifications
 
@@ -379,6 +406,8 @@ the agent, and shows the wait instead of plain idle:
 - An agent with runs scheduled is not suspended by `idleTimeoutMinutes` or to
   free a slot, because Claude Code loses its runs when the agent stops. They are
   dropped from the board when the agent stops running.
+- A conversation you resume, with `r` or `/resume`, gets back the crons Claude
+  Code restores for it, so the board shows them too.
 
 ## Automations
 
@@ -599,7 +628,9 @@ same column targets as `prFlow`:
   confirmed the PR isn't yours, from an agent column.
 - **reviewed:** where it goes, from any column, when a review of yours shows up
   on the PR once the agent is idle. A review already there when drover first
-  sees the PR is only recorded.
+  sees the PR is only recorded. A card you move here yourself, without a review
+  of yours, is treated as reviewed at the commit it was waiting on, so a push or
+  a new request still brings it back.
 - **approved:** where it goes instead of `reviewed` when your review approves
   the PR. A review card in a Done column is still refreshed while its PR is
   open and you have reviewed it, so a push or a new request brings it back,
@@ -781,6 +812,8 @@ drover add --linear DX-123
 drover add "Review PR 123" --review
 drover add "Try the refactor" --model haiku
 drover edit 4 --model sonnet
+drover add "Fix the crash" -l bug -l crash
+drover label 4 +frontend -wip
 drover move 4 "In review"
 drover edit 4 --title "Fix signup" --prompt "…"
 drover rm 4
@@ -798,6 +831,10 @@ drover ask "which cards are waiting on review?"
   instead of every column's `modelOverride`, and the card's log records it.
   A running agent switches once it is idle. `edit --model ""` hands the card
   back to the columns' models. `list --json` shows the card's own model.
+- `label` adds the labels it's given as `name` or `+name` and removes the ones
+  given as `-name`, ignoring case. Without any, it prints the card's labels.
+  `add -l` (or `--label`) can be repeated. `list` shows the labels last, and
+  `list --json` gives them as `labels`.
 - Without `--force`, `rm` fails when the card's worktree has uncommitted
   changes. `--force` discards them. The branch is kept.
 - `add` puts the card in the first column and starts no agent. `add -c` creates
@@ -818,7 +855,7 @@ drover ask "which cards are waiting on review?"
   when no agent is running. `resume` starts or resumes the agent of the card's
   column in place, like `enter`, without moving the card. When every agent
   slot is taken it says the agent is queued.
-- `list`, `add`, `move`, `edit`, `rm`, `suspend`, `resume` and `ask` are
+- `list`, `add`, `move`, `edit`, `label`, `rm`, `suspend`, `resume` and `ask` are
   commands, so a directory with one of those names needs `./`.
 - `list` shows each card's agent state after its column, and its Claude session
   id before its issue and PR. The session id is blank until the agent has

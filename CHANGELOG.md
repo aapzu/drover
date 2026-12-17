@@ -2,6 +2,34 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.44.4](https://github.com/aapzu/drover/compare/v0.44.3...v0.44.4) - 2026-12-17
+
+- Approving or merging a PR waits up to 2 minutes for gh, so a prompt asking you to allow it can be answered in time, logs a failure on the card, and says so when Y is pressed at the prompt or the prompt is dismissed.
+
+## [0.44.3](https://github.com/aapzu/drover/compare/v0.44.2...v0.44.3) - 2026-12-17
+
+- Show the timers of a conversation you resume, in quick tasks and on cards.
+
+## [0.44.2](https://github.com/aapzu/drover/compare/v0.44.1...v0.44.2) - 2026-12-16
+
+- On a branch with a merge queue, the merge key now adds the PR to the queue. It used to report success without queueing it.
+
+## [0.44.1](https://github.com/aapzu/drover/compare/v0.44.0...v0.44.1) - 2026-12-16
+
+- A review card moved to Waiting on author without a review of yours now comes back to Reviewing when the author pushes
+
+## [0.44.0](https://github.com/aapzu/drover/compare/v0.43.1...v0.44.0) - 2026-12-16
+
+- Press `d` to show each card's estimated cost on the board.
+
+## [0.43.1](https://github.com/aapzu/drover/compare/v0.43.0...v0.43.1) - 2026-12-16
+
+- Selected cards no longer show a linked PR's raw URL in their title.
+
+## [0.43.0](https://github.com/aapzu/drover/compare/v0.42.1...v0.43.0) - 2026-12-15
+
+- Label cards: `#` adds and removes labels, `K` starts a card with a model and labels, `drover label` changes them from a shell, imports copy Linear and GitHub labels, and agents get theirs in `$DROVER_TASK_LABELS`.
+
 ## [0.42.1](https://github.com/aapzu/drover/compare/v0.42.0...v0.42.1) - 2026-12-15
 
 - Hiding, archiving or deleting a card keeps the selection next to it instead of jumping to the top of the column
