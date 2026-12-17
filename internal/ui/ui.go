@@ -967,7 +967,12 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.batch != nil {
 			m.flashIfDone(msg.batch.settle(msg.err, msg.aside))
 		}
-		if msg.confirm != nil && m.mode != modeReviewLevel && m.mode != modeConfirm {
+		prompting := m.mode == modeReviewLevel || m.mode == modeConfirm
+		if msg.confirm != nil && msg.err == nil && prompting {
+			m.setFlash("Answer the open question first, then try again")
+			return m, nil
+		}
+		if msg.confirm != nil && !prompting {
 			m.mode = modeConfirm
 			m.confirmText = msg.confirmText
 			confirm := msg.confirm
@@ -976,7 +981,7 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		var ext *engine.ExternalError
-		if errors.As(msg.err, &ext) && m.mode != modeReviewLevel && m.mode != modeConfirm {
+		if errors.As(msg.err, &ext) && !prompting {
 			m.confirmTakeOver(ext.ID, ext.Number, ext.PID)
 			return m, nil
 		}
@@ -2181,12 +2186,20 @@ func (m Model) SuspendAllRequested() bool { return m.suspendAll }
 func (m Model) RestartRequested() bool { return m.restart }
 
 func (m Model) updateConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	k := msg.String()
+	if k == "Y" && m.confirmExact {
+		m.setFlash("Press a lowercase y to confirm")
+		return m, nil
+	}
 	m.mode = modeBoard
 	exact := m.confirmExact
 	m.confirmExact = false
-	if k := msg.String(); k == "y" || k == "Y" && !exact {
+	if k == "y" || k == "Y" {
 		cmd := m.confirmAction(&m)
 		return m, cmd
+	}
+	if exact {
+		m.setFlash("Cancelled")
 	}
 	return m, nil
 }

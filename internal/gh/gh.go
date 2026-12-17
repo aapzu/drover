@@ -86,17 +86,27 @@ func (p PR) MergeOID() string {
 	return p.MergeCommit.OID
 }
 
+// ActionTimeout is how long gh may take on an action you start, such as
+// approving or merging a PR, so a prompt it shows on the way, like one asking
+// you to allow it, has time to be answered.
+const ActionTimeout = 2 * time.Minute
+
 // run executes gh with args in dir, giving up after 20s. Errors say what
 // was being run and carry gh's stderr.
 func run(dir, what string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	return runFor(20*time.Second, dir, what, args...)
+}
+
+// runFor is run giving up after timeout.
+func runFor(timeout time.Duration, dir, what string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "gh", args...)
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, fmt.Errorf("%s: timed out after 20s", what)
+			return nil, fmt.Errorf("%s: timed out after %s", what, timeout)
 		}
 		if exit, ok := err.(*exec.ExitError); ok && len(exit.Stderr) > 0 {
 			return nil, fmt.Errorf("%s: %s", what, strings.TrimSpace(string(exit.Stderr)))
@@ -108,7 +118,16 @@ func run(dir, what string, args ...string) ([]byte, error) {
 
 // View fetches a pull request's title, branches, state, reviews and what merging it would do.
 func View(dir, url string) (PR, error) {
-	out, err := run(dir, "gh pr view", "pr", "view", url, "--json", "title,headRefName,baseRefName,state,reviewDecision,headRefOid,mergeable,mergeCommit,latestReviews,reviewRequests,author,isDraft,mergeStateStatus,autoMergeRequest,labels")
+	return view(20*time.Second, dir, url)
+}
+
+// ViewForAction is View for an action you start, giving gh ActionTimeout.
+func ViewForAction(dir, url string) (PR, error) {
+	return view(ActionTimeout, dir, url)
+}
+
+func view(timeout time.Duration, dir, url string) (PR, error) {
+	out, err := runFor(timeout, dir, "gh pr view", "pr", "view", url, "--json", "title,headRefName,baseRefName,state,reviewDecision,headRefOid,mergeable,mergeCommit,latestReviews,reviewRequests,author,isDraft,mergeStateStatus,autoMergeRequest,labels")
 	if err != nil {
 		return PR{}, err
 	}
