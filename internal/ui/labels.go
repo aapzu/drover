@@ -37,6 +37,15 @@ func (m Model) labelChips(labels []string) string {
 	return strings.Join(chips, " ")
 }
 
+// labelDots is a "●" in each label's color, for cards too small for chips.
+func (m Model) labelDots(labels []string) string {
+	dots := make([]string, len(labels))
+	for i, l := range labels {
+		dots[i] = lipgloss.NewStyle().Foreground(m.labelColor(l)).Render("●")
+	}
+	return strings.Join(dots, "")
+}
+
 // boardLabels are the labels on any card and those the config colors, sorted
 // and without case duplicates.
 func (m Model) boardLabels() []string {
