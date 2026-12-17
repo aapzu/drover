@@ -217,6 +217,10 @@ type Model struct {
 	confirmText   string
 	confirmAction func(m *Model) tea.Cmd
 	confirmExact  bool
+	// confirmShown is when a prompt that opened on its own, from a command's
+	// result, appeared. Keys within confirmGrace of it are ignored, so a key
+	// meant for the board, like y, can't answer it.
+	confirmShown time.Time
 
 	level reviewLevelState
 
@@ -936,6 +940,9 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case copiedMsg:
 		m.setFlash(msg.flash())
 		return m, nil
+	case prsOpenedMsg:
+		m.setFlash(msg.flash())
+		return m, nil
 	case sessionsLoadedMsg, issuesLoadedMsg, reviewsLoadedMsg:
 		return m.updateImportLoaded(msg), nil
 	case assistantStartedMsg:
@@ -976,11 +983,8 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if msg.confirm != nil && !prompting {
-			m.mode = modeConfirm
-			m.confirmText = msg.confirmText
 			confirm := msg.confirm
-			m.confirmAction = func(*Model) tea.Cmd { return confirm() }
-			m.confirmExact = msg.confirmExact
+			m.askOnItsOwn(msg.confirmText, msg.confirmExact, func(*Model) tea.Cmd { return confirm() })
 			return m, nil
 		}
 		var ext *engine.ExternalError
@@ -1374,11 +1378,22 @@ func (m *Model) attach(id string) (tea.Cmd, bool) {
 	}), true
 }
 
+// askOnItsOwn opens a prompt that a command's result brings up rather than a
+// key, so keys within confirmGrace of it are ignored.
+func (m *Model) askOnItsOwn(text string, exact bool, action func(*Model) tea.Cmd) {
+	m.mode = modeConfirm
+	m.confirmText = text
+	m.confirmAction = action
+	m.confirmExact = exact
+	m.confirmShown = time.Now()
+}
+
 // confirmTakeOver asks to stop the task's agent in its other terminal, resume
 // it on the board and attach to it.
 func (m *Model) confirmTakeOver(id string, number, pid int) {
 	m.mode = modeConfirm
 	m.confirmText = fmt.Sprintf("#%d runs in another terminal (pid %d). Stop it there and resume it here? (y/N)", number, pid)
+	m.confirmShown = time.Now()
 	eng := m.eng
 	m.confirmAction = func(*Model) tea.Cmd {
 		return func() tea.Msg {
@@ -1760,6 +1775,8 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			})
 		})
 		return m, cmd
+	case openPRKey:
+		return m, openPRs(m.actOn(t))
 	case mergeKey:
 		if cards, hidden := m.shownTargets(t); len(cards) > 0 {
 			return m, m.mergeCards(cards, hidden)
@@ -2196,7 +2213,12 @@ func (m Model) SuspendAllRequested() bool { return m.suspendAll }
 // asking main to start the new binary in its place.
 func (m Model) RestartRequested() bool { return m.restart }
 
+var confirmGrace = 300 * time.Millisecond
+
 func (m Model) updateConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if time.Since(m.confirmShown) < confirmGrace {
+		return m, nil
+	}
 	k := msg.String()
 	if k == "Y" && m.confirmExact {
 		m.setFlash("Press a lowercase y to confirm")

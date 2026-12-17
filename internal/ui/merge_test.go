@@ -492,3 +492,19 @@ func TestABatchOfOneActionReportsItByName(t *testing.T) {
 		t.Errorf("flash %q, want %q", m.flash, want)
 	}
 }
+
+func TestAKeyJustBeforeTheBatchMergePromptOpensDoesNotAnswerIt(t *testing.T) {
+	confirmGrace = time.Hour
+	t.Cleanup(func() { confirmGrace = 0 })
+	m, cards := prCards(2)
+	eng := &fakeMerger{plan: engine.MergePlan{Number: 11, Action: gh.MergeNow}}
+	m = planned(t, m, eng, cards)
+	m, cmd := update(m, key("y"))
+	if cmd != nil || m.mode != modeConfirm || len(eng.merged) != 0 {
+		t.Fatalf("y right after the batch prompt opened: mode %v, merged %v", m.mode, eng.merged)
+	}
+	m.confirmShown = time.Now().Add(-2 * time.Hour)
+	if _, cmd := update(m, key("y")); cmd == nil {
+		t.Error("y after the grace period did not answer the batch prompt")
+	}
+}

@@ -532,6 +532,8 @@ more in that column), so a pile of merged PRs doesn't fill Done.
   With several cards selected, `Y` checks each card's PR, asks once (naming the
   PRs it can't merge or approve and why), then merges or approves the rest.
   Selected cards hidden by a filter, fold or hidden lane are left out.
+- `y` opens the selected card's PR in the browser, or the PR of every selected
+  card when several are selected.
 
 ### Following a PR to release
 

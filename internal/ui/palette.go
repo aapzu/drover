@@ -39,6 +39,7 @@ var paletteCommands = []paletteCommand{
 	{"Open a shell in the card's worktree", "c"},
 	{"Update the worktree from its base branch", "u"},
 	{"Merge the selected cards' PRs, turn auto merge on or off, or approve PRs you review", mergeKey},
+	{"Open the card's PR in the browser", openPRKey},
 	{"Edit title and prompt", "e"},
 	{"Rename card, suggesting a title", "E"},
 	{"Delete task", "x"},

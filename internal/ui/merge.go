@@ -97,18 +97,15 @@ func (m *Model) confirmMerges(msg mergePlansMsg) {
 	if len(notes) > 0 {
 		text += " " + strings.Join(notes, "; ") + "."
 	}
-	m.mode = modeConfirm
-	m.confirmText = text + " (y/N)"
-	m.confirmExact = true
 	run := msg.run
-	m.confirmAction = func(m *Model) tea.Cmd {
+	m.askOnItsOwn(text+" (y/N)", true, func(m *Model) tea.Cmd {
 		jobs := make([]cardJob, 0, len(plans))
 		for _, p := range plans {
 			t := &store.Task{ID: p.id, Number: p.number}
 			jobs = append(jobs, cardJob{task: t, run: func(b *batch) tea.Cmd { return run(p, b) }})
 		}
 		return m.runJobs(mergeVerb(plans), "", jobs)
-	}
+	})
 }
 
 // mergeQuestion asks whether to carry out plans, grouped by action, such as
