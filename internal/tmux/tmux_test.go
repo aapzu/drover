@@ -689,6 +689,24 @@ func TestSendTextWaitsForRawInput(t *testing.T) {
 	waitFor(t, name, `g   o  \r`)
 }
 
+func TestSendTextWaitsForTheEchoBeforeEnter(t *testing.T) {
+	useSocket(t)
+
+	name := "echo"
+	if err := NewSession(name, t.TempDir(), []string{"sh", "-c", "stty -icanon -echo; echo ready; sleep 2; cat"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, name, "ready")
+	start := time.Now()
+	if err := SendText(name, "abcd"); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took < 1500*time.Millisecond {
+		t.Errorf("Enter went after %v, before the agent showed the text", took)
+	}
+	waitFor(t, name, "abcd\n")
+}
+
 func TestNewSessionStartsInDirWithEnv(t *testing.T) {
 	useSocket(t)
 

@@ -88,6 +88,7 @@ while IFS= read -r line; do
   echo "typed:$line" >> "$FAKE_LOG"
   case "$line" in
     */plan) echo "  ⏸ plan mode on (shift+tab to cycle)";;
+    *NOSUBMIT*) [ -n "$dropped" ] && turn "$line"; dropped=1;;
     *) turn "$line";;
   esac
 done
@@ -2423,6 +2424,50 @@ func TestStopFailureGoesIdle(t *testing.T) {
 	}
 }
 
+func TestSendPressesEnterAgainWhenTheMessageIsNotSubmitted(t *testing.T) {
+	root, log := setupProject(t)
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	wait := submitWait
+	submitWait = 2 * time.Second
+	t.Cleanup(func() { submitWait = wait })
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runEngine(t, e)
+
+	if _, err := e.NewSession(); err != nil {
+		t.Fatal(err)
+	}
+	ready := waitFor(t, e, "the new session to start", func(t *store.Task) bool {
+		s := t.Sessions[store.MainSession]
+		return s != nil && s.Activity == store.ActivityIdle
+	})
+	if err := e.Send(ready.ID, "first"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, "the first turn to end", func(t *store.Task) bool {
+		s := t.Sessions[store.MainSession]
+		return s.Submits == 1 && s.Activity == store.ActivityIdle
+	})
+	if hasLog(e.Snapshot().Tasks[0], "pressed Enter again") {
+		t.Fatal("pressed Enter again after a message that was submitted")
+	}
+
+	if err := e.Send(ready.ID, "NOSUBMIT"); err != nil {
+		t.Fatal(err)
+	}
+	task := waitFor(t, e, "the dropped message to be submitted", func(t *store.Task) bool {
+		return t.Sessions[store.MainSession].Submits == 2 && t.Sessions[store.MainSession].Activity == store.ActivityIdle
+	})
+	if !hasLog(task, "pressed Enter again") {
+		t.Errorf("log %v", task.Log)
+	}
+	if n := strings.Count(readFile(log), "typed:"); n != 3 {
+		t.Errorf("want the first message, the dropped one and one more Enter typed, got %d:\n%s", n, readFile(log))
+	}
+}
+
 const reviewBoard = `{
   "columns": [
     {"id":"planning","name":"Planning","autoSpawn":true},
@@ -3812,6 +3857,14 @@ func TestOwnsWorktreeKeepsProfilesApartInAConfiguredDir(t *testing.T) {
 	} {
 		if got := e.madeByABoard(path); got != want {
 			t.Errorf("madeByABoard(%s) = %v, want %v", path, got, want)
+		}
+	}
+}
+
+func TestHooksSubmit(t *testing.T) {
+	for text, want := range map[string]bool{"fix it": true, "/clear": false, "!ls": false, "see /tmp": true} {
+		if got := hooksSubmit(text); got != want {
+			t.Errorf("hooksSubmit(%q) = %v, want %v", text, got, want)
 		}
 	}
 }

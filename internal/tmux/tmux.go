@@ -439,10 +439,13 @@ func SendText(name, text string) error {
 		}
 	} else if err := SendLiteral(name, text); err != nil {
 		return err
+	} else if err := waitEcho(name, text, stableTimeout); err != nil {
+		return err
 	}
 	if err := WaitStable(name, stableTimeout); err != nil {
 		return err
 	}
+	waitRaw(name)
 	return SendKey(name, "Enter")
 }
 
@@ -474,6 +477,31 @@ func WaitStable(name string, timeout time.Duration) error {
 		}
 		time.Sleep(stablePoll)
 	}
+}
+
+// echoTail is how many characters of typed text waitEcho looks for.
+const echoTail = 20
+
+// waitEcho returns once the end of text shows on screen, or after timeout.
+// Enter read together with text not yet drawn arrives as part of a paste.
+func waitEcho(name, text string, timeout time.Duration) error {
+	tail := []rune(withoutSpace(text))
+	tail = tail[max(0, len(tail)-echoTail):]
+	deadline := time.Now().Add(timeout)
+	for {
+		screen, err := Screen(name)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(withoutSpace(screen), string(tail)) || time.Now().After(deadline) {
+			return nil
+		}
+		time.Sleep(stablePoll)
+	}
+}
+
+func withoutSpace(s string) string {
+	return strings.Join(strings.Fields(s), "")
 }
 
 // waitRaw returns once the pane's program reads its input unbuffered, or
