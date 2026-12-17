@@ -29,7 +29,7 @@ var paletteActions = map[string]func(Model) (tea.Model, tea.Cmd){
 
 var paletteCommands = []paletteCommand{
 	{"New card with an agent", "n"},
-	{"New card with an agent on a model you pick", newModelKey},
+	{"New card with options: model and labels", newModelKey},
 	{"New review card with an agent", newReviewKey},
 	{"Attach to the agent's terminal, starting it if needed", "enter"},
 	{"Type into the agent from the preview", "tab"},
@@ -39,6 +39,7 @@ var paletteCommands = []paletteCommand{
 	{"Open a shell in the card's worktree", "c"},
 	{"Update the worktree from its base branch", "u"},
 	{"Merge the card's PR, turn auto merge on or off, or approve a PR you review", mergeKey},
+	{"Open the card's PR in the browser", openPRKey},
 	{"Edit title and prompt", "e"},
 	{"Rename card, suggesting a title", "E"},
 	{"Delete task", "x"},
@@ -48,6 +49,7 @@ var paletteCommands = []paletteCommand{
 	{"Hide or unhide card", "b"},
 	{"Show or hide hidden cards", "B"},
 	{"Pin or unpin card", "P"},
+	{"Add or remove labels", labelKey},
 	{"Archive or restore card", "A"},
 	{"Archive every card in Done", "C"},
 	{"Show or hide archived cards", "v"},
@@ -65,6 +67,7 @@ var paletteCommands = []paletteCommand{
 	{"Change column settings in the config that holds the columns", "O"},
 	{"Task details and activity log", "i"},
 	{"Usage and cost", "$"},
+	{"Show or hide each card's cost", "d"},
 	{"Timeline of the runs agents have scheduled", scheduleKey},
 	{"Import agents, sessions, Linear or GitHub issues or PRs to review", "I"},
 	{"Toggle live preview", "p"},

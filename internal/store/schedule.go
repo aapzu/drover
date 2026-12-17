@@ -28,6 +28,7 @@ const (
 	fireSlack    = 90 * time.Second
 	overdueGrace = 2 * time.Minute
 	maxGrace     = 15 * time.Minute
+	cronMaxAge   = 30 * 24 * time.Hour
 )
 
 // ApplySchedule records a schedule tool call.
@@ -48,8 +49,9 @@ func (s *Session) ApplySchedule(c claude.ScheduleCall) {
 // ApplyScanned records a schedule tool call read from the transcript and
 // reports whether it changed the schedules. It leaves out a call the session
 // already knows, which hooks reported and may have moved on, a one-shot whose
-// run is long past, and a cron that died with an earlier Claude process, which
+// run is long past, and a run that died with an earlier Claude process, which
 // is one made before SpawnedAt or, for a session that has none, a day ago.
+// A resumed conversation keeps its unexpired crons, moved to their next run.
 func (s *Session) ApplyScanned(c claude.ScheduleCall, now time.Time) bool {
 	if !c.Delete {
 		started := s.SpawnedAt
@@ -58,9 +60,14 @@ func (s *Session) ApplyScanned(c claude.ScheduleCall, now time.Time) bool {
 		}
 		known := slices.ContainsFunc(s.Schedules, func(sc Schedule) bool { return sc.ID == c.ID })
 		spent := !c.Recurring && c.NextAt.Before(now.Add(-overdueGrace))
-		dead := !c.Wakeup && !c.Durable && c.At.Before(started)
+		earlier := !c.Durable && c.At.Before(started)
+		restored := s.Resumed && !c.Wakeup && !(c.Recurring && c.At.Before(now.Add(-cronMaxAge)))
+		dead := earlier && !restored && !(c.Wakeup && s.SpawnedAt.IsZero())
 		if known || spent || dead {
 			return false
+		}
+		if earlier && c.Recurring && c.NextAt.Before(now) {
+			c.NextAt = claude.NextRun(c.Cron, now)
 		}
 	}
 	s.ApplySchedule(c)

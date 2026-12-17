@@ -396,6 +396,9 @@ func TestCommandsSendTheRequestAndConfirm(t *testing.T) {
 		"add linear":       {cmdAdd, []string{"--linear", "DX-9", "-c", "planning"}, "", inbox.Result{Number: 3, Title: "From Linear", Column: "Planning"}, inbox.Request{Op: inbox.OpAdd, Linear: "DX-9", Column: "planning"}, "Added #3 From Linear (Planning)\n"},
 		"add with a model": {cmdAdd, []string{"Fix it", "-p", "now", "--model", "haiku"}, "", inbox.Result{Number: 3, Title: "Fix it", Column: "Planning"}, inbox.Request{Op: inbox.OpAdd, Title: &title, Prompt: &prompt, Model: &haiku}, "Added #3 Fix it (Planning)\n"},
 		"add to review":    {cmdAdd, []string{"Review it", "--review"}, "", inbox.Result{Number: 3, Title: "Review it", Column: "Reviewing"}, inbox.Request{Op: inbox.OpAdd, Title: &reviewTitle, Column: "reviewing"}, "Added #3 Review it (Reviewing)\n"},
+		"add with labels":  {cmdAdd, []string{"Fix it", "-p", "now", "-l", "bug", "--label", "good first issue"}, "", inbox.Result{Number: 3, Title: "Fix it", Column: "Planning", Labels: []string{"bug", "good first issue"}}, inbox.Request{Op: inbox.OpAdd, Title: &title, Prompt: &prompt, Labels: []string{"bug", "good first issue"}}, "Added #3 Fix it (Planning)\n"},
+		"label":            {cmdLabel, []string{"#1", "+bug", "-wip", "ui"}, "", inbox.Result{Number: 1, Labels: []string{"bug", "ui"}}, inbox.Request{Op: inbox.OpLabel, Number: 1, Labels: []string{"bug", "ui"}, Unlabels: []string{"wip"}}, "#1 labels: bug, ui\n"},
+		"unlabel the last": {cmdLabel, []string{"1", "-wip"}, "", inbox.Result{Number: 1}, inbox.Request{Op: inbox.OpLabel, Number: 1, Unlabels: []string{"wip"}}, "#1 has no labels\n"},
 		"move":             {cmdMove, []string{"#1", "In review"}, "", inbox.Result{Number: 1, Column: "In review"}, inbox.Request{Op: inbox.OpMove, Number: 1, Column: "In review"}, "Moved #1 to In review\n"},
 		"edit title":       {cmdEdit, []string{"1", "--title", "Fix it"}, "", inbox.Result{Number: 1}, inbox.Request{Op: inbox.OpEdit, Number: 1, Title: &title}, "Updated #1\n"},
 		"edit from stdin":  {cmdEdit, []string{"1", "--prompt", "-"}, "now", inbox.Result{Number: 1}, inbox.Request{Op: inbox.OpEdit, Number: 1, Prompt: &prompt}, "Updated #1\n"},
@@ -431,34 +434,43 @@ func TestCommandsRejectBadInputBeforeSending(t *testing.T) {
 		stdin string
 		want  string
 	}{
-		"add without a title":        {cmdAdd, nil, "", "usage: drover add"},
-		"add with a blank title":     {cmdAdd, []string{"  "}, "", "usage: drover add"},
-		"add with two titles":        {cmdAdd, []string{"a", "b"}, "", "usage: drover add"},
-		"add linear with a title":    {cmdAdd, []string{"--linear", "DX-1", "Fix"}, "", "takes the title and prompt from the issue"},
-		"add linear with a prompt":   {cmdAdd, []string{"--linear", "DX-1", "-p", "x"}, "", "takes the title and prompt from the issue"},
-		"add with an empty stdin":    {cmdAdd, []string{"Fix", "-p", "-"}, "", "stdin is empty"},
-		"add with an unknown flag":   {cmdAdd, []string{"Fix", "--nope"}, "", "flag provided but not defined"},
-		"add to an unknown column":   {cmdAdd, []string{"Fix", "-c", "nowhere"}, "", `unknown column "nowhere"`},
-		"add linear to a bad column": {cmdAdd, []string{"--linear", "DX-1", "-c", "nowhere"}, "", `unknown column "nowhere"`},
-		"add to review and a column": {cmdAdd, []string{"Fix", "--review", "-c", "done"}, "", "both pick the column"},
-		"move with one argument":     {cmdMove, []string{"1"}, "", "usage: drover move"},
-		"move a bad number":          {cmdMove, []string{"x", "done"}, "", `"x" is not a card number`},
-		"move an unknown card":       {cmdMove, []string{"9", "done"}, "", "no card #9"},
-		"edit without a number":      {cmdEdit, []string{"--title", "x"}, "", "usage: drover edit"},
-		"edit a bad number":          {cmdEdit, []string{"0", "--title", "x"}, "", `"0" is not a card number`},
-		"add with a blank model":     {cmdAdd, []string{"Fix it", "--model", " "}, "", "--model needs a model"},
-		"edit nothing":               {cmdEdit, []string{"1"}, "", "nothing to change"},
-		"edit to a blank title":      {cmdEdit, []string{"1", "--title", " "}, "", "a card needs a title"},
-		"edit with an empty stdin":   {cmdEdit, []string{"1", "--prompt", "-"}, "", "stdin is empty"},
-		"remove without a number":    {cmdRemove, nil, "", "usage: drover rm"},
-		"remove a bad number":        {cmdRemove, []string{"x"}, "", `"x" is not a card number`},
-		"remove an unknown card":     {cmdRemove, []string{"9"}, "", "no card #9"},
-		"suspend without a number":   {cmdSuspend, nil, "", "usage: drover suspend"},
-		"suspend two cards":          {cmdSuspend, []string{"1", "2"}, "", "usage: drover suspend"},
-		"suspend an unknown card":    {cmdSuspend, []string{"9"}, "", "no card #9"},
-		"resume without a number":    {cmdResume, nil, "", "usage: drover resume"},
-		"resume a bad number":        {cmdResume, []string{"x"}, "", `"x" is not a card number`},
-		"resume an unknown card":     {cmdResume, []string{"9"}, "", "no card #9"},
+		"add without a title":         {cmdAdd, nil, "", "usage: drover add"},
+		"add with a blank title":      {cmdAdd, []string{"  "}, "", "usage: drover add"},
+		"add with two titles":         {cmdAdd, []string{"a", "b"}, "", "usage: drover add"},
+		"add linear with a title":     {cmdAdd, []string{"--linear", "DX-1", "Fix"}, "", "takes the title and prompt from the issue"},
+		"add linear with a prompt":    {cmdAdd, []string{"--linear", "DX-1", "-p", "x"}, "", "takes the title and prompt from the issue"},
+		"add with an empty stdin":     {cmdAdd, []string{"Fix", "-p", "-"}, "", "stdin is empty"},
+		"add with an unknown flag":    {cmdAdd, []string{"Fix", "--nope"}, "", "flag provided but not defined"},
+		"add to an unknown column":    {cmdAdd, []string{"Fix", "-c", "nowhere"}, "", `unknown column "nowhere"`},
+		"add linear to a bad column":  {cmdAdd, []string{"--linear", "DX-1", "-c", "nowhere"}, "", `unknown column "nowhere"`},
+		"add to review and a column":  {cmdAdd, []string{"Fix", "--review", "-c", "done"}, "", "both pick the column"},
+		"move with one argument":      {cmdMove, []string{"1"}, "", "usage: drover move"},
+		"move a bad number":           {cmdMove, []string{"x", "done"}, "", `"x" is not a card number`},
+		"move an unknown card":        {cmdMove, []string{"9", "done"}, "", "no card #9"},
+		"edit without a number":       {cmdEdit, []string{"--title", "x"}, "", "usage: drover edit"},
+		"edit a bad number":           {cmdEdit, []string{"0", "--title", "x"}, "", `"0" is not a card number`},
+		"add with a blank model":      {cmdAdd, []string{"Fix it", "--model", " "}, "", "--model needs a model"},
+		"edit nothing":                {cmdEdit, []string{"1"}, "", "nothing to change"},
+		"edit to a blank title":       {cmdEdit, []string{"1", "--title", " "}, "", "a card needs a title"},
+		"edit with an empty stdin":    {cmdEdit, []string{"1", "--prompt", "-"}, "", "stdin is empty"},
+		"remove without a number":     {cmdRemove, nil, "", "usage: drover rm"},
+		"remove a bad number":         {cmdRemove, []string{"x"}, "", `"x" is not a card number`},
+		"remove an unknown card":      {cmdRemove, []string{"9"}, "", "no card #9"},
+		"suspend without a number":    {cmdSuspend, nil, "", "usage: drover suspend"},
+		"suspend two cards":           {cmdSuspend, []string{"1", "2"}, "", "usage: drover suspend"},
+		"suspend an unknown card":     {cmdSuspend, []string{"9"}, "", "no card #9"},
+		"resume without a number":     {cmdResume, nil, "", "usage: drover resume"},
+		"resume a bad number":         {cmdResume, []string{"x"}, "", `"x" is not a card number`},
+		"resume an unknown card":      {cmdResume, []string{"9"}, "", "no card #9"},
+		"add with a blank label":      {cmdAdd, []string{"Fix it", "-l", " "}, "", "-l needs a label"},
+		"label without a number":      {cmdLabel, nil, "", "usage: drover label"},
+		"label a bad number":          {cmdLabel, []string{"x", "bug"}, "", `"x" is not a card number`},
+		"label with a blank label":    {cmdLabel, []string{"1", "+"}, "", "usage: drover label"},
+		"label with a blank removal":  {cmdLabel, []string{"1", "-"}, "", "usage: drover label"},
+		"add with only a comma label": {cmdAdd, []string{"Fix it", "-l", ","}, "", "-l needs a label"},
+		"label with a comma":          {cmdLabel, []string{"1", "+,"}, "", "usage: drover label"},
+		"label with a flag":           {cmdLabel, []string{"1", "--help"}, "", "unknown flag --help"},
+		"label an unknown card":       {cmdLabel, []string{"9", "bug"}, "", "no card #9"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := project(t)
@@ -672,5 +684,60 @@ func TestListJSONIncludesArchivedCards(t *testing.T) {
 	}
 	if !slices.ContainsFunc(cards, func(c card) bool { return c.Number == 3 && c.Title == "Shipped" }) {
 		t.Errorf("list --json left out the card in archive.json: %+v", cards)
+	}
+}
+
+func TestLabelWithoutChangesPrintsTheLabels(t *testing.T) {
+	root := project(t)
+	s, err := store.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.ByNumber(1).Labels = []string{"bug", "good first issue"}
+	if err := s.Save(root); err != nil {
+		t.Fatal(err)
+	}
+	out := stdout(t, func() { err = cmdLabel(root, []string{"1"}) })
+	if err != nil || out != "bug\ngood first issue\n" {
+		t.Errorf("err = %v, stdout = %q", err, out)
+	}
+	if _, ok, _ := inbox.Next(root); ok {
+		t.Error("printing labels should not queue a request")
+	}
+	out = stdout(t, func() { err = cmdList(root, nil) })
+	if err != nil || !strings.Contains(out, "[bug, good first issue]") {
+		t.Errorf("list should show the labels: err = %v, stdout = %q", err, out)
+	}
+	out = stdout(t, func() { err = cmdList(root, []string{"--json"}) })
+	if err != nil || !strings.Contains(out, `"labels": [`) {
+		t.Errorf("list --json should hold the labels: err = %v, stdout = %q", err, out)
+	}
+}
+
+func TestAddWithLabelsFailsOnABoardThatDroppedThem(t *testing.T) {
+	root := project(t)
+	openBoard(t, root, func(inbox.Request) inbox.Result { return inbox.Result{Number: 3, Title: "Fix it", Column: "Planning"} })
+	var err error
+	out := stdout(t, func() { err = cmdAdd(root, []string{"Fix it", "-l", "bug", "-l", "Bug", "-l", "good first"}) })
+	if err == nil || !strings.HasSuffix(err.Error(), `run drover label 3 +bug '+good first'`) || out != "Added #3 Fix it (Planning)\n" {
+		t.Errorf("err = %v, stdout = %q", err, out)
+	}
+}
+
+func TestLabelArgsQuoteForAShell(t *testing.T) {
+	got := labelArgs([]string{"bug", "Bug", "$HOME", "it's", "a;b", "v1.2/x"})
+	if want := `+bug '+$HOME' '+it'\''s' '+a;b' +v1.2/x`; got != want {
+		t.Errorf("labelArgs = %s, want %s", got, want)
+	}
+}
+
+func TestLabelFailsClearlyOnABoardWithoutLabels(t *testing.T) {
+	root := project(t)
+	openBoard(t, root, func(r inbox.Request) inbox.Result {
+		return inbox.Result{Error: fmt.Sprintf("unknown request %q", r.Op)}
+	})
+	err := cmdLabel(root, []string{"1", "+bug"})
+	if err == nil || !strings.Contains(err.Error(), "too old for labels; restart drover") {
+		t.Errorf("err = %v", err)
 	}
 }

@@ -50,6 +50,7 @@ const (
 	modeReviewLevel
 	modeQuick
 	modeNewModel
+	modeLabels
 )
 
 type tickMsg time.Time
@@ -182,6 +183,10 @@ type Model struct {
 	sendInput   textinput.Model
 	renameInput textinput.Model
 	modelInput  textinput.Model
+	newLabels   textinput.Model
+	labelsFocus bool
+	labelInput  textinput.Model
+	labelCur    string
 	filter      string
 	filterInput textinput.Model
 
@@ -212,6 +217,10 @@ type Model struct {
 	confirmText   string
 	confirmAction func(m *Model) tea.Cmd
 	confirmExact  bool
+	// confirmShown is when a prompt that opened on its own, from a command's
+	// result, appeared. Keys within confirmGrace of it are ignored, so a key
+	// meant for the board, like y, can't answer it.
+	confirmShown time.Time
 
 	level reviewLevelState
 
@@ -258,6 +267,8 @@ func New(eng *engine.Engine) Model {
 		sendInput:   si,
 		renameInput: ri,
 		modelInput:  newModelInput(),
+		newLabels:   newLabelsInput(),
+		labelInput:  newLabelInput(),
 		filterInput: fi,
 		detail:      viewport.New(80, 20),
 		imp:         newImportState(),
@@ -607,10 +618,10 @@ func filterCards(tasks []*store.Task, search string) []*store.Task {
 	return slices.DeleteFunc(slices.Clone(tasks), func(t *store.Task) bool { return !matches(t, search) })
 }
 
-// matches reports whether the card's number, title, branch, issue or PR
-// (link, author, state) contains every word of filter, ignoring case.
+// matches reports whether the card's number, title, branch, labels, issue or
+// PR (link, author, state) contains every word of filter, ignoring case.
 func matches(t *store.Task, filter string) bool {
-	fields := []string{fmt.Sprintf("#%d", t.Number), t.Title, t.Branch, t.BaseBranch}
+	fields := append([]string{fmt.Sprintf("#%d", t.Number), t.Title, t.Branch, t.BaseBranch}, t.Labels...)
 	if t.Issue != nil {
 		fields = append(fields, t.Issue.Key, t.Issue.URL, t.Issue.State)
 	}
@@ -815,7 +826,9 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.titleInput.Width = min(100, m.width-8)
 		m.sendInput.Width = max(20, m.width-14)
 		m.renameInput.Width = max(20, m.width-14)
-		m.modelInput.Width = max(20, m.width-24)
+		m.modelInput.Width = max(12, (m.width-34)/2)
+		m.newLabels.Width = m.modelInput.Width
+		m.labelInput.Width = 40
 		m.filterInput.Width = max(20, m.width-14)
 		m.configFilterInput.Width = max(20, m.width-14)
 		m.paletteInput.Width = max(20, m.paletteWidth()-10)
@@ -927,6 +940,9 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case copiedMsg:
 		m.setFlash(msg.flash())
 		return m, nil
+	case prsOpenedMsg:
+		m.setFlash(msg.flash())
+		return m, nil
 	case sessionsLoadedMsg, issuesLoadedMsg, reviewsLoadedMsg:
 		return m.updateImportLoaded(msg), nil
 	case assistantStartedMsg:
@@ -961,16 +977,22 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.batch != nil {
 			m.flashIfDone(msg.batch.settle(msg.err, msg.aside))
 		}
-		if msg.confirm != nil && m.mode != modeReviewLevel && m.mode != modeConfirm {
+		prompting := m.mode == modeReviewLevel || m.mode == modeConfirm
+		if msg.confirm != nil && msg.err == nil && prompting {
+			m.setFlash("Answer the open question first, then try again")
+			return m, nil
+		}
+		if msg.confirm != nil && !prompting {
 			m.mode = modeConfirm
 			m.confirmText = msg.confirmText
 			confirm := msg.confirm
 			m.confirmAction = func(*Model) tea.Cmd { return confirm() }
 			m.confirmExact = msg.confirmExact
+			m.confirmShown = time.Now()
 			return m, nil
 		}
 		var ext *engine.ExternalError
-		if errors.As(msg.err, &ext) && m.mode != modeReviewLevel && m.mode != modeConfirm {
+		if errors.As(msg.err, &ext) && !prompting {
 			m.confirmTakeOver(ext.ID, ext.Number, ext.PID)
 			return m, nil
 		}
@@ -1092,6 +1114,8 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateRename(msg)
 		case modeNewModel:
 			return m.updateNewModel(msg)
+		case modeLabels:
+			return m.updateLabels(msg)
 		case modeMove:
 			return m.updateMove(msg)
 		case modeConfirm:
@@ -1153,7 +1177,7 @@ func (m *Model) applySnap(snap engine.Snapshot) {
 	if t := m.task(curID); t != nil && m.columnOf(t) != curCol {
 		m.selectTask(t)
 	}
-	if (m.mode == modeMove || m.mode == modeSend || m.mode == modeRename) && m.task(m.modalTask) == nil {
+	if (m.mode == modeMove || m.mode == modeSend || m.mode == modeRename || m.mode == modeLabels) && m.task(m.modalTask) == nil {
 		m.mode = modeBoard
 	}
 	m.pruneMarks()
@@ -1354,6 +1378,7 @@ func (m *Model) attach(id string) (tea.Cmd, bool) {
 func (m *Model) confirmTakeOver(id string, number, pid int) {
 	m.mode = modeConfirm
 	m.confirmText = fmt.Sprintf("#%d runs in another terminal (pid %d). Stop it there and resume it here? (y/N)", number, pid)
+	m.confirmShown = time.Now()
 	eng := m.eng
 	m.confirmAction = func(*Model) tea.Cmd {
 		return func() tea.Msg {
@@ -1601,7 +1626,7 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case "n":
-		return m, m.startSession("")
+		return m, m.startSession(engine.NewOptions{})
 	case newModelKey:
 		return m, m.openNewModel()
 	case newReviewKey:
@@ -1734,6 +1759,8 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			})
 		})
 		return m, cmd
+	case openPRKey:
+		return m, openPRs(m.actOn(t))
 	case mergeKey:
 		if t != nil {
 			return m, mergeCard(m.eng, m.busy, t.ID)
@@ -1876,6 +1903,10 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return hideCard(eng, busy, c.ID, c.Number, on, b)
 		})
 		return m, cmd
+	case labelKey:
+		if t != nil && !t.Quick {
+			return m, m.openLabels(t)
+		}
 	case "P":
 		cmd := m.toggleEach("Pinned", "Unpinned", m.actOn(t), func(c *store.Task) bool { return c.Pinned }, func(eng *engine.Engine, busy map[string]op, c *store.Task, on bool, b *batch) tea.Cmd {
 			return pinCard(eng, busy, c.ID, c.Number, on, b)
@@ -1886,6 +1917,9 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.savePrefs()
 	case "v":
 		m.prefs.ShowArchived = !m.prefs.ShowArchived
+		m.savePrefs()
+	case "d":
+		m.prefs.ShowCost = !m.prefs.ShowCost
 		m.savePrefs()
 	case "f":
 		id := cols[m.col].ID
@@ -2163,13 +2197,26 @@ func (m Model) SuspendAllRequested() bool { return m.suspendAll }
 // asking main to start the new binary in its place.
 func (m Model) RestartRequested() bool { return m.restart }
 
+var confirmGrace = 300 * time.Millisecond
+
 func (m Model) updateConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if time.Since(m.confirmShown) < confirmGrace {
+		return m, nil
+	}
+	k := msg.String()
+	if k == "Y" && m.confirmExact {
+		m.setFlash("Press a lowercase y to confirm")
+		return m, nil
+	}
 	m.mode = modeBoard
 	exact := m.confirmExact
 	m.confirmExact = false
-	if k := msg.String(); k == "y" || k == "Y" && !exact {
+	if k == "y" || k == "Y" {
 		cmd := m.confirmAction(&m)
 		return m, cmd
+	}
+	if exact {
+		m.setFlash("Cancelled")
 	}
 	return m, nil
 }

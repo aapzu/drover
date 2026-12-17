@@ -11,6 +11,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/config"
@@ -137,6 +138,39 @@ func TestCardHeightMatchesDensity(t *testing.T) {
 		if got := lipgloss.Height(m.renderCard(task, 30, false, false, 0)); got != d.cardHeight() {
 			t.Fatalf("density %d: card is %d rows, want %d", d, got, d.cardHeight())
 		}
+	}
+}
+
+func TestCardLabelsGetTheirOwnRow(t *testing.T) {
+	m := testModel(120, 40, 1, 1)
+	task := m.snap.Tasks[0]
+	task.Labels = []string{"urgent", "bug"}
+	task.PR = &store.PR{Number: 1234, State: "OPEN", Branch: "aapeli/a-very-long-branch-name-that-fills-the-meta-line"}
+	rows := func() []string {
+		return strings.Split(ansi.Strip(m.renderCard(task, 40, false, false, 0)), "\n")
+	}
+	for _, tc := range []struct {
+		density density
+		title   string
+		row     int
+	}{
+		{densityNormal, "short", 2},
+		{densityNormal, strings.Repeat("long title ", 10), 4},
+		{densityTall, "short", 2},
+		{densityTall, strings.Repeat("long title ", 10), 4},
+	} {
+		m.prefs.Density, task.Title = tc.density, tc.title
+		got := rows()
+		if len(got) != tc.density.cardHeight() {
+			t.Fatalf("density %d title %q: %d rows, want %d", tc.density, tc.title, len(got), tc.density.cardHeight())
+		}
+		if !strings.Contains(got[tc.row], " urgent ") || !strings.Contains(got[tc.row], " bug ") {
+			t.Fatalf("density %d title %q: labels not on row %d:\n%s", tc.density, tc.title, tc.row, strings.Join(got, "\n"))
+		}
+	}
+	m.prefs.Density, task.Title = densityCompact, "short"
+	if got := rows(); len(got) != 3 || strings.Count(got[1], "●") != 2 {
+		t.Fatalf("compact card should show a dot per label:\n%s", strings.Join(got, "\n"))
 	}
 }
 
@@ -614,6 +648,31 @@ func TestCardLinksPRsInItsTitle(t *testing.T) {
 	card := &store.Task{ID: "t", Number: 3, Title: "Review PR 21", ColumnID: "c0"}
 	if got := m.renderCard(card, 60, false, false, 0); strings.Contains(got, "\x1b]8") {
 		t.Errorf("card links a PR without a repo URL:\n%q", got)
+	}
+}
+
+func TestSelectedCardKeepsTitleLinks(t *testing.T) {
+	prev := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	t.Cleanup(func() { lipgloss.SetColorProfile(prev) })
+	m := testModel(120, 40, 1, 0)
+	m.snap.RepoURL = "https://github.com/acme/app"
+	url := m.snap.RepoURL + "/pull/92994"
+	card := &store.Task{ID: "t", Number: 80, Title: "Audit PR 92994 key usage", ColumnID: "c0"}
+	for _, density := range []density{densityNormal, densityCompact} {
+		m.prefs.Density = density
+		got := m.renderCard(card, 50, true, false, 0)
+		if !strings.Contains(got, ansi.SetHyperlink(url)) || !strings.Contains(got, ansi.ResetHyperlink()) {
+			t.Errorf("density %v: link broken:\n%q", density, got)
+		}
+		if !strings.Contains(ansi.Strip(got), card.Title) {
+			t.Errorf("density %v: title text lost:\n%q", density, got)
+		}
+		for _, line := range strings.Split(got, "\n") {
+			if w := ansi.StringWidth(line); w != 50 {
+				t.Errorf("density %v: line %d wide, want 50:\n%q", density, w, line)
+			}
+		}
 	}
 }
 

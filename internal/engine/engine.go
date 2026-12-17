@@ -641,16 +641,21 @@ func (e *Engine) addTask(t *store.Task) *store.Task {
 }
 
 // NewSession adds a card in the first column and starts its agent right away.
-func (e *Engine) NewSession() (*store.Task, error) { return e.NewSessionWithModel("") }
+func (e *Engine) NewSession() (*store.Task, error) { return e.NewSessionWith(NewOptions{}) }
 
-// NewSessionWithModel is NewSession for a card that keeps model in every
-// column; an empty model follows the columns.
-func (e *Engine) NewSessionWithModel(model string) (*store.Task, error) {
+// NewOptions are the settings of a card that NewSessionWith starts.
+type NewOptions struct {
+	Model  string
+	Labels []string
+}
+
+// NewSessionWith is NewSession for a card with opts.
+func (e *Engine) NewSessionWith(opts NewOptions) (*store.Task, error) {
 	col := e.firstColumn()
 	if !col.IsAgent() {
 		return nil, fmt.Errorf("%s, the first column, runs no agent; make it an agent column in your config to start sessions with n", col.Name)
 	}
-	return e.startSession(col, model)
+	return e.startSession(col, opts)
 }
 
 // NewReviewSession adds a card in the review lane's entry column and starts
@@ -665,7 +670,7 @@ func (e *Engine) NewReviewSession() (*store.Task, error) {
 	case !col.IsAgent():
 		return nil, fmt.Errorf("%s, where reviews start, runs no agent; make it an agent column in your config to start reviews with ctrl+n", col.Name)
 	}
-	return e.startSession(col, "")
+	return e.startSession(col, NewOptions{})
 }
 
 // NewQuick adds a quick task and starts its agent in a worktree of its own, or
@@ -677,10 +682,11 @@ func (e *Engine) NewQuick() (*store.Task, error) {
 	return e.startCard(e.addTask(&store.Task{Quick: true}), col, false, "quick task")
 }
 
-// startSession adds a card in col and starts its agent, on model when it is
-// set and on col's model otherwise.
-func (e *Engine) startSession(col config.Column, model string) (*store.Task, error) {
-	return e.startCard(e.addTask(&store.Task{ColumnID: col.ID, Model: model}), col, true, "session")
+// startSession adds a card in col and starts its agent, on opts.Model when it
+// is set and on col's model otherwise.
+func (e *Engine) startSession(col config.Column, opts NewOptions) (*store.Task, error) {
+	t := &store.Task{ColumnID: col.ID, Model: opts.Model, Labels: store.NormalizeLabels(opts.Labels)}
+	return e.startCard(e.addTask(t), col, true, "session")
 }
 
 // startCard starts task's agent under col, running col's enter group when
@@ -847,6 +853,30 @@ func (e *Engine) PinTask(id string, pinned bool) error {
 		}
 	})
 	return nil
+}
+
+// SetLabels adds and removes labels on a card and returns its labels.
+func (e *Engine) SetLabels(id string, add, remove []string) ([]string, error) {
+	t, _, unlock := e.lockGroup(id)
+	defer unlock()
+	if t == nil {
+		return nil, errors.New("task not found")
+	}
+	var labels []string
+	e.with(func() {
+		if t.SetLabels(add, remove) {
+			t.AddLog(labelsLog(t.Labels))
+		}
+		labels = slices.Clone(t.Labels)
+	})
+	return labels, nil
+}
+
+func labelsLog(labels []string) string {
+	if len(labels) == 0 {
+		return "Removed all labels"
+	}
+	return "Labels: " + strings.Join(labels, ", ")
 }
 
 // ArchiveTask hides a card in Done from the board, or shows it again.
@@ -2096,12 +2126,15 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch claude.La
 	name := s.Tmux
 	s.Cwd = worktree
 	s.ClearSchedules()
+	s.ScheduleScan, s.ScheduleScanPath = 0, ""
 	s.SpawnedAt = time.Now()
+	s.Resumed = launch.Resume
 	e.touch()
 	env := map[string]string{
 		"DROVER_TASK_ID":     t.ID,
 		"DROVER_TASK_NUMBER": fmt.Sprint(t.Number),
 		"DROVER_TASK_TITLE":  t.Title,
+		"DROVER_TASK_LABELS": strings.Join(t.Labels, ","),
 		store.ProfileVar:     store.Profile(),
 	}
 	e.mu.Unlock()

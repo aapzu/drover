@@ -61,13 +61,13 @@ func TestMergeOID(t *testing.T) {
 	}
 }
 
-func TestInMergeQueueRejectsAnythingButAPullRequestURL(t *testing.T) {
-	if _, err := InMergeQueue("", "https://github.com/acme/widgets/pull/42/files"); err == nil {
+func TestMergeQueueRejectsAnythingButAPullRequestURL(t *testing.T) {
+	if _, err := MergeQueue("", "https://github.com/acme/widgets/pull/42/files"); err == nil {
 		t.Error("a URL that isn't a pull request should be an error")
 	}
 }
 
-func TestInMergeQueueAsksGraphQLAndReadsTheAnswer(t *testing.T) {
+func TestMergeQueueAsksGraphQLAndReadsTheAnswer(t *testing.T) {
 	dir := t.TempDir()
 	args := filepath.Join(dir, "args")
 	fakeGh(t, `echo "$@" > "$FAKE_ARGS"
@@ -75,22 +75,26 @@ cat "$FAKE_OUT"`)
 	t.Setenv("FAKE_ARGS", args)
 	out := filepath.Join(dir, "out")
 	t.Setenv("FAKE_OUT", out)
-	for answer, want := range map[string]bool{"true\n": true, "false\n": false} {
-		os.WriteFile(out, []byte(answer), 0o644)
-		got, err := InMergeQueue(dir, "https://ghe.example.com/acme/widgets/pull/42")
+	for answer, want := range map[string]MergeQueueState{
+		`{"isInMergeQueue":true,"isMergeQueueEnabled":true}`:   {Enabled: true, Queued: true},
+		`{"isInMergeQueue":false,"isMergeQueueEnabled":true}`:  {Enabled: true},
+		`{"isInMergeQueue":false,"isMergeQueueEnabled":false}`: {},
+	} {
+		os.WriteFile(out, []byte(answer+"\n"), 0o644)
+		got, err := MergeQueue(dir, "https://ghe.example.com/acme/widgets/pull/42")
 		if err != nil || got != want {
-			t.Errorf("answer %q: got %v, %v", answer, got, err)
+			t.Errorf("answer %q: got %+v, %v", answer, got, err)
 		}
 	}
 	argv, _ := os.ReadFile(args)
-	for _, want := range []string{"api graphql", "--hostname ghe.example.com", "o=acme", "r=widgets", "n=42", "isInMergeQueue"} {
+	for _, want := range []string{"api graphql", "--hostname ghe.example.com", "o=acme", "r=widgets", "n=42", "isInMergeQueue", "isMergeQueueEnabled"} {
 		if !strings.Contains(string(argv), want) {
 			t.Errorf("gh was run with %q, which lacks %q", argv, want)
 		}
 	}
-	for _, answer := range []string{"", "null\n", "maybe\n"} {
+	for _, answer := range []string{"", "null\n", "maybe\n", `{"isInMergeQueue":true}`} {
 		os.WriteFile(out, []byte(answer), 0o644)
-		if _, err := InMergeQueue(dir, "https://github.com/acme/widgets/pull/42"); err == nil {
+		if _, err := MergeQueue(dir, "https://github.com/acme/widgets/pull/42"); err == nil {
 			t.Errorf("answer %q should be an error", answer)
 		}
 	}
@@ -226,7 +230,7 @@ echo '[{"number":12,"title":"Fix it","url":"https://github.com/o/r/pull/12","aut
 		t.Errorf("Search = %+v", found)
 	}
 	argv, _ := os.ReadFile(args)
-	if want := "search prs user-review-requested:@me --repo o/r --repo o/foundation --state open --limit 100 --json number,title,url,author,isDraft\n"; string(argv) != want {
+	if want := "search prs user-review-requested:@me --repo o/r --repo o/foundation --state open --limit 100 --json number,title,url,author,isDraft,labels\n"; string(argv) != want {
 		t.Errorf("gh was run with %q, want %q", argv, want)
 	}
 	if _, err := Search(dir, nil, "--reviewed-by=@me"); err == nil {
@@ -284,7 +288,7 @@ echo '[{"number":7,"title":"Crash","body":"It breaks","url":"https://github.com/
 		t.Errorf("issues = %+v", issues)
 	}
 	got, _ := os.ReadFile(args)
-	for _, want := range []string{"issue list", "--assignee @me", "--state open", "--json number,title,body,url,state"} {
+	for _, want := range []string{"issue list", "--assignee @me", "--state open", "--json number,title,body,url,state,labels"} {
 		if !strings.Contains(string(got), want) {
 			t.Errorf("gh args %q lack %q", got, want)
 		}
