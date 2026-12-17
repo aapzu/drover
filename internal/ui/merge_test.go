@@ -204,13 +204,34 @@ func TestAHeldYCannotAnswerTheMergePrompt(t *testing.T) {
 	m, _ = archived(t, m, mergeCard(eng, m.busy, "c0-t0"))
 
 	m, cmd := update(m, key("Y"))
-	if cmd != nil || len(eng.merged) != 0 || m.mode != modeBoard {
-		t.Fatalf("Y answered the merge prompt: cmd nil %v, merged %v, mode %v", cmd == nil, eng.merged, m.mode)
+	if cmd != nil || len(eng.merged) != 0 || m.mode != modeConfirm {
+		t.Fatalf("Y answered or closed the merge prompt: cmd nil %v, merged %v, mode %v", cmd == nil, eng.merged, m.mode)
 	}
-
-	m, _ = archived(t, m, mergeCard(eng, m.busy, "c0-t0"))
+	if !strings.Contains(m.flash, "lowercase y") {
+		t.Errorf("flash = %q, want a hint to press y", m.flash)
+	}
 	if _, cmd := update(m, key("y")); cmd == nil {
 		t.Error("y did not answer the merge prompt")
+	}
+}
+
+func TestDismissingTheMergePromptSaysSo(t *testing.T) {
+	m := testModel(120, 40, 1, 1)
+	eng := &fakeMerger{plan: engine.MergePlan{Number: 7, Action: gh.MergeApprove}}
+	m, _ = archived(t, m, mergeCard(eng, m.busy, "c0-t0"))
+	m, cmd := update(m, key("n"))
+	if cmd != nil || m.mode != modeBoard || m.flash != "Cancelled" {
+		t.Errorf("after n: cmd nil %v, mode %v, flash %q", cmd == nil, m.mode, m.flash)
+	}
+}
+
+func TestAMergePromptArrivingOverAnotherPromptSaysSo(t *testing.T) {
+	m := testModel(120, 40, 1, 1)
+	m.mode, m.confirmText = modeConfirm, "Something else? (y/N)"
+	eng := &fakeMerger{plan: engine.MergePlan{Number: 7, Action: gh.MergeApprove}}
+	m, _ = archived(t, m, mergeCard(eng, m.busy, "c0-t0"))
+	if m.confirmText != "Something else? (y/N)" || !strings.Contains(m.flash, "try again") {
+		t.Errorf("confirm %q, flash %q", m.confirmText, m.flash)
 	}
 }
 
