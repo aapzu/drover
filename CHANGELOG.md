@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.44.4](https://github.com/aapzu/drover/compare/v0.44.3...v0.44.4) - 2026-12-17
+
+- Approving or merging a PR waits up to 2 minutes for gh, so a prompt asking you to allow it can be answered in time, logs a failure on the card, and says so when Y is pressed at the prompt or the prompt is dismissed.
+
 ## [0.44.3](https://github.com/aapzu/drover/compare/v0.44.2...v0.44.3) - 2026-12-17
 
 - Show the timers of a conversation you resume, in quick tasks and on cards.

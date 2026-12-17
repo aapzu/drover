@@ -1,1 +1,0 @@
-Approving or merging a PR waits up to 2 minutes for gh, so a prompt asking you to allow it can be answered in time, logs a failure on the card, and says so when Y is pressed at the prompt or the prompt is dismissed.
