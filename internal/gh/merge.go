@@ -22,12 +22,15 @@ const (
 	MergeEnqueue    MergeAction = "queue"
 )
 
-var mergeText = map[MergeAction]struct{ label, busy, prompt, done string }{
-	MergeNow:        {"merge", "merging", "Merge PR #%[1]d (%[2]s)? (y/N)", "Merging PR #%[1]d"},
-	MergeAuto:       {"auto merge", "enabling auto merge", "Auto merge PR #%[1]d (%[2]s) once its requirements are met? (y/N)", "PR #%[1]d merges once its requirements are met"},
-	MergeCancelAuto: {"cancel auto merge", "cancelling auto merge", "Cancel auto merge on PR #%[1]d? (y/N)", "Cancelled auto merge on PR #%[1]d"},
-	MergeApprove:    {"approve", "approving", "Approve PR #%[1]d? (y/N)", "Approved PR #%[1]d"},
-	MergeEnqueue:    {"add to merge queue", "queueing", "Add PR #%[1]d to the merge queue? (y/N)", "Added PR #%[1]d to the merge queue"},
+// MergeActions are the actions there are, in the order a question names them.
+var MergeActions = []MergeAction{MergeNow, MergeEnqueue, MergeAuto, MergeCancelAuto, MergeApprove}
+
+var mergeText = map[MergeAction]struct{ label, busy, prompt, done, verb, past string }{
+	MergeNow:        {"merge", "merging", "Merge PR #%[1]d (%[2]s)? (y/N)", "Merging PR #%[1]d", "merge", "Merging"},
+	MergeAuto:       {"auto merge", "enabling auto merge", "Auto merge PR #%[1]d (%[2]s) once its requirements are met? (y/N)", "PR #%[1]d merges once its requirements are met", "auto merge", "Enabled auto merge on"},
+	MergeCancelAuto: {"cancel auto merge", "cancelling auto merge", "Cancel auto merge on PR #%[1]d? (y/N)", "Cancelled auto merge on PR #%[1]d", "cancel auto merge on", "Cancelled auto merge on"},
+	MergeApprove:    {"approve", "approving", "Approve PR #%[1]d? (y/N)", "Approved PR #%[1]d", "approve", "Approved"},
+	MergeEnqueue:    {"add to merge queue", "queueing", "Add PR #%[1]d to the merge queue? (y/N)", "Added PR #%[1]d to the merge queue", "queue", "Queued"},
 }
 
 // Label is how the action reads in the footer.
@@ -53,6 +56,22 @@ func (a MergeAction) Done(number int) string {
 	}
 	return fmt.Sprintf(text.done, number)
 }
+
+// Phrase is the action on prs as part of a question, such as "merge PRs #1,
+// #2 (squash)". method is left out when empty or when the action doesn't merge.
+func (a MergeAction) Phrase(prs, method string) string {
+	text, ok := mergeText[a]
+	if !ok {
+		return ""
+	}
+	if method != "" && (a == MergeNow || a == MergeAuto) {
+		prs += " (" + method + ")"
+	}
+	return text.verb + " " + prs
+}
+
+// Past opens the report of the action carried out on several cards.
+func (a MergeAction) Past() string { return mergeText[a].past }
 
 // AutoMergeEnabled reports whether auto-merge is on for the pull request.
 func (p PR) AutoMergeEnabled() bool { return p.AutoMergeRequest != nil }

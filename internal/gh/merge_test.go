@@ -176,14 +176,14 @@ func TestRepoMergeSettingsRejectsAnAnswerWithoutAMergeMethod(t *testing.T) {
 }
 
 func TestEveryActionHasItsWordsAndUnknownOnesHaveNone(t *testing.T) {
-	for _, a := range []MergeAction{MergeNow, MergeAuto, MergeCancelAuto} {
+	for _, a := range MergeActions {
 		text := mergeText[a]
-		if text.label == "" || text.busy == "" || text.prompt == "" || text.done == "" {
+		if text.label == "" || text.busy == "" || text.prompt == "" || text.done == "" || text.verb == "" || text.past == "" {
 			t.Errorf("%q has missing text: %+v", a, text)
 		}
 	}
 	for _, a := range []MergeAction{MergeNone, "bogus"} {
-		if a.Prompt(7, "squash") != "" || a.Done(7) != "" || a.Label() != "" || a.Busy() != "" {
+		if a.Prompt(7, "squash") != "" || a.Done(7) != "" || a.Label() != "" || a.Busy() != "" || a.Phrase("PR #7", "squash") != "" || a.Past() != "" {
 			t.Errorf("%q should read as nothing", a)
 		}
 	}
@@ -198,5 +198,22 @@ func TestViewReadsWhatMergingWouldDo(t *testing.T) {
 	fakeGh(t, `echo '{"autoMergeRequest":null}'`)
 	if pr, _ := View(t.TempDir(), "https://github.com/acme/widgets/pull/42"); pr.AutoMergeEnabled() {
 		t.Error("a null autoMergeRequest means auto-merge is off")
+	}
+}
+
+func TestAPhraseNamesTheMethodOnlyWhenItMerges(t *testing.T) {
+	for a, want := range map[MergeAction]string{
+		MergeNow:        "merge PRs #1, #2 (squash)",
+		MergeAuto:       "auto merge PRs #1, #2 (squash)",
+		MergeCancelAuto: "cancel auto merge on PRs #1, #2",
+		MergeApprove:    "approve PRs #1, #2",
+		MergeEnqueue:    "queue PRs #1, #2",
+	} {
+		if got := a.Phrase("PRs #1, #2", "squash"); got != want {
+			t.Errorf("%q: %q, want %q", a, got, want)
+		}
+	}
+	if got := MergeNow.Phrase("PR #1", ""); got != "merge PR #1" {
+		t.Errorf("without a method: %q", got)
 	}
 }

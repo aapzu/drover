@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/aapzu/drover/internal/gh"
 	"github.com/aapzu/drover/internal/store"
@@ -401,6 +402,42 @@ func TestPlanMergeSaysWhyAReviewPRCannotBeApproved(t *testing.T) {
 				t.Errorf("err = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestPlanMergeWontApproveCommitsYouHaveNotSeen(t *testing.T) {
+	for name, tc := range map[string]struct{ reviewed, shown, want string }{
+		"pushed since your review":      {"old", "", "PR #7 has new commits since you reviewed it"},
+		"pushed since the board's view": {"", "old", "PR #7 has new commits since the board last showed it"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			approveGh(t, prView("OPEN", "CLEAN", ""))
+			e := boardEngine(t, prFlowBoard)
+			card := reviewPRCard(e)
+			card.PR.ReviewedSHA, card.PR.HeadSHA = tc.reviewed, tc.shown
+			if _, err := e.PlanMerge(card.ID); err == nil || err.Error() != tc.want {
+				t.Errorf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+	approveGh(t, prView("OPEN", "CLEAN", ""))
+	e := boardEngine(t, prFlowBoard)
+	card := reviewPRCard(e)
+	card.PR.ReviewedSHA, card.PR.HeadSHA = "abc", "abc"
+	if plan, err := e.PlanMerge(card.ID); err != nil || plan.HeadSHA != "abc" || plan.Note != "" {
+		t.Errorf("plan %+v, %v; want approving the reviewed head", plan, err)
+	}
+}
+
+func TestPlanMergeApprovesAPushAfterYourReviewWithANote(t *testing.T) {
+	approveGh(t, prView("OPEN", "CLEAN", ""))
+	e := boardEngine(t, prFlowBoard)
+	card := reviewPRCard(e)
+	card.PR.ReviewedSHA, card.PR.HeadSHA = "old", "abc"
+	card.PR.MyReview, card.PR.MyReviewAt = "CHANGES_REQUESTED", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	plan, err := e.PlanMerge(card.ID)
+	if err != nil || plan.Action != gh.MergeApprove || plan.HeadSHA != "abc" || plan.Note != "PR #7 has new commits since your last review" {
+		t.Errorf("plan %+v, %v; want approving abc with a note", plan, err)
 	}
 }
 
