@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.48.0](https://github.com/aapzu/drover/compare/v0.47.0...v0.48.0) - 2026-12-18
+
+- `Y` merges or approves the PRs of every selected card, asking once.
+
 ## [0.47.0](https://github.com/aapzu/drover/compare/v0.46.0...v0.47.0) - 2026-12-18
 
 - When the board is already open in another window, drover names its process and terminal and offers to close it and open here.
