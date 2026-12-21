@@ -257,7 +257,11 @@ func Ask(ctx context.Context, dir, model, prompt string) (string, error) {
 // WithOwnInstructions is prompt after the developer_instructions in your
 // config.toml, which passing prompt with -c would otherwise replace.
 func WithOwnInstructions(prompt string) string {
-	own := strings.TrimSpace(loadConfig().DeveloperInstructions)
+	return joinInstructions(loadConfig().DeveloperInstructions, prompt)
+}
+
+func joinInstructions(own, prompt string) string {
+	own = strings.TrimSpace(own)
 	if own == "" || prompt == "" {
 		return cmp.Or(prompt, own)
 	}

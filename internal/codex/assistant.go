@@ -45,14 +45,17 @@ func (a Assistant) PanelArgv(id string, resume bool) []string {
 	return argv
 }
 
-// ExecArgv answers the prompt on stdin, writing the answer to out and the
-// events, thread.started among them, to stdout.
+// ExecArgv answers the prompt on stdin, writing the answer to out. A new
+// conversation also prints its events, thread.started among them, to stdout.
 func (a Assistant) ExecArgv(id string, resume bool, out string) []string {
 	argv := []string{"codex", "exec"}
 	if resume {
 		argv = append(argv, "resume")
 	}
-	argv = append(argv, "--json", "-o", out)
+	if !resume {
+		argv = append(argv, "--json")
+	}
+	argv = append(argv, "-o", out)
 	argv = append(argv, a.args(`"never"`)...)
 	if resume {
 		argv = append(argv, id)
@@ -86,8 +89,9 @@ func (a Assistant) args(approval string) []string {
 		"-c", `web_search="disabled"`,
 		"-c", `shell_environment_policy.set.GIT_OPTIONAL_LOCKS="0"`,
 	)
-	args = append(args, mcpArgs(a.mcpServers(), a.Tools)...)
-	if prompt := WithOwnInstructions(a.SystemPrompt); prompt != "" {
+	config := loadConfig()
+	args = append(args, mcpArgs(a.mcpServers(config), a.Tools)...)
+	if prompt := joinInstructions(config.DeveloperInstructions, a.SystemPrompt); prompt != "" {
 		args = append(args, "-c", "developer_instructions="+tomlString(prompt))
 	}
 	return args
@@ -95,12 +99,12 @@ func (a Assistant) args(approval string) []string {
 
 // mcpServers are the servers of your config.toml and of the repo's
 // .codex/config.toml, which Codex loads in a trusted project.
-func (a Assistant) mcpServers() []string {
+func (a Assistant) mcpServers(config userConfig) []string {
 	var project userConfig
 	if a.Dir != "" {
 		toml.DecodeFile(filepath.Join(a.Dir, ".codex", "config.toml"), &project)
 	}
-	names := slices.Concat(slices.Collect(maps.Keys(loadConfig().MCPServers)), slices.Collect(maps.Keys(project.MCPServers)))
+	names := slices.Concat(slices.Collect(maps.Keys(config.MCPServers)), slices.Collect(maps.Keys(project.MCPServers)))
 	slices.Sort(names)
 	return slices.Compact(names)
 }

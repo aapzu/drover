@@ -233,11 +233,13 @@ func askClaude(ctx context.Context, root, exe string, board *config.Board, quest
 }
 
 func askCodex(ctx context.Context, root, exe string, board *config.Board, question string) (answer, id string, resume bool, err error) {
-	id = codexIDFrom(store.Dir(root))
+	if id, err = codexIDFrom(store.Dir(root)); err != nil {
+		return "", "", false, err
+	}
 	resume = id != ""
 	f, err := os.CreateTemp("", "drover-assistant-*.txt")
 	if err != nil {
-		return "", "", resume, err
+		return "", "", resume, fmt.Errorf("make a file for codex's answer: %w", err)
 	}
 	f.Close()
 	defer os.Remove(f.Name())
@@ -255,11 +257,13 @@ func askCodex(ctx context.Context, root, exe string, board *config.Board, questi
 	return strings.TrimSpace(string(data)), id, resume, nil
 }
 
-// agentOf is the harness the assistant runs on: assistant.agent, else the
+// helperOf is the assistant's harness and model: assistant.agent, else the
 // board's default agent.
-func agentOf(board *config.Board) string {
-	return config.HelperOf(board.Assistant, board.AgentName(), model).Agent
+func helperOf(board *config.Board) config.HelperAgent {
+	return config.HelperOf(board.Assistant, board.AgentName(), model)
 }
+
+func agentOf(board *config.Board) string { return helperOf(board).Agent }
 
 func codexAssistant(exe, root string, board *config.Board) codex.Assistant {
 	return codex.Assistant{
@@ -268,7 +272,7 @@ func codexAssistant(exe, root string, board *config.Board) codex.Assistant {
 		StateDir:     store.Dir(root),
 		Hosts:        ghHosts,
 		Tools:        board.AssistantTools,
-		Model:        config.HelperOf(board.Assistant, board.AgentName(), model).Model,
+		Model:        helperOf(board).Model,
 		SystemPrompt: systemPrompt(exe, root, board),
 	}
 }
@@ -299,7 +303,10 @@ func Start(root, exe string, board *config.Board) (created bool, err error) {
 func launch(root, exe string, board *config.Board) error {
 	name := SessionName(root)
 	if agentOf(board) == harness.Codex {
-		id := codexIDFrom(store.Dir(root))
+		id, err := codexIDFrom(store.Dir(root))
+		if err != nil {
+			return err
+		}
 		env := store.ProfileEnv()
 		env[codex.EventsVar] = codexEventsPath(store.Dir(root))
 		return newSession(name, root, codexAssistant(exe, root, board).PanelArgv(id, id != ""), env)
@@ -588,17 +595,21 @@ func codexEventsPath(dir string) string { return filepath.Join(dir, codexEventsF
 // the last one the panel's hooks reported, else the one drover ask saved,
 // skipping those Codex has no rollout for, such as a panel closed before its
 // first message.
-func codexIDFrom(dir string) string {
-	events, _, _ := claude.ReadEvents(codexEventsPath(dir), 0)
+func codexIDFrom(dir string) (string, error) {
+	events, _, err := claude.ReadEvents(codexEventsPath(dir), 0)
+	if err != nil {
+		return "", fmt.Errorf("read the panel's conversation: %w", err)
+	}
 	for i := len(events) - 1; i >= 0; i-- {
 		if id := events[i].SessionID; events[i].Name == "SessionStart" && codex.RolloutPath(id) != "" {
-			return id
+			return id, nil
 		}
 	}
-	if id, _ := loadIDFrom(dir, codexSessionFile); codex.RolloutPath(id) != "" {
-		return id
+	id, err := loadIDFrom(dir, codexSessionFile)
+	if err != nil || codex.RolloutPath(id) == "" {
+		return "", err
 	}
-	return ""
+	return id, nil
 }
 
 func loadIDFrom(dir, file string) (string, error) {

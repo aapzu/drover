@@ -126,7 +126,7 @@ func TestAssistantExecArgv(t *testing.T) {
 		t.Errorf("exec must never ask and needs no hooks: %v", c)
 	}
 	resumed := a.ExecArgv("cx-1", true, "/out.txt")
-	if resumed[2] != "resume" || !slices.Equal(resumed[len(resumed)-2:], []string{"cx-1", "-"}) {
+	if resumed[2] != "resume" || slices.Contains(resumed, "--json") || !slices.Equal(resumed[len(resumed)-2:], []string{"cx-1", "-"}) {
 		t.Errorf("resumed exec %v", resumed)
 	}
 }
@@ -139,7 +139,9 @@ func TestAssistantMCPServers(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.Dir = t.TempDir()
-	os.MkdirAll(filepath.Join(a.Dir, ".codex"), 0o755)
+	if err := os.MkdirAll(filepath.Join(a.Dir, ".codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(a.Dir, ".codex", "config.toml"), []byte("[mcp_servers.repo_only]\ncommand = \"r\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -188,9 +190,13 @@ func TestRolloutPath(t *testing.T) {
 	h := t.TempDir()
 	t.Setenv("CODEX_HOME", h)
 	dir := filepath.Join(h, "sessions", "2026", "12", "21")
-	os.MkdirAll(dir, 0o755)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(dir, "rollout-2026-12-21T10-00-00-cx-1.jsonl")
-	os.WriteFile(path, nil, 0o644)
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if got := RolloutPath("cx-1"); got != path {
 		t.Errorf("RolloutPath = %q, want %q", got, path)
 	}

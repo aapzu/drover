@@ -1433,7 +1433,7 @@ func TestCodexAskNewForgetsThePanelsConversation(t *testing.T) {
 		t.Errorf("the panel's events survive --new: %v", err)
 	}
 	codexRollout(t, cx2)
-	if got := codexIDFrom(store.Dir(root)); got != cx2 {
+	if got, err := codexIDFrom(store.Dir(root)); err != nil || got != cx2 {
 		t.Errorf("conversation %q, want cx2", got)
 	}
 }
@@ -1501,7 +1501,7 @@ func TestCodexPanelResumesTheLastConversationItReported(t *testing.T) {
 	if err := os.WriteFile(codexEventsPath(store.Dir(root)), []byte(events), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := codexIDFrom(store.Dir(root)); got != cx2 {
+	if got, err := codexIDFrom(store.Dir(root)); err != nil || got != cx2 {
 		t.Errorf("conversation %q, want the last SessionStart's", got)
 	}
 }
@@ -1539,7 +1539,7 @@ func TestCodexAskFailure(t *testing.T) {
 	if _, err := Ask(context.Background(), root, "/bin/drover", "q", false); err == nil || strings.Contains(err.Error(), "--new") {
 		t.Errorf("a failed first question: %v", err)
 	}
-	if codexIDFrom(store.Dir(root)) != "" {
+	if id, _ := codexIDFrom(store.Dir(root)); id != "" {
 		t.Error("a failed first question saved its conversation")
 	}
 	if err := saveIn(root, codexSessionFile, cx1); err != nil {
