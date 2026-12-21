@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.50.1](https://github.com/aapzu/drover/compare/v0.50.0...v0.50.1) - 2026-12-21
+
+- `drover add` inside a card now uses the running agent by default. Pass `--agent` to choose another.
+
 ## [0.50.0](https://github.com/aapzu/drover/compare/v0.49.1...v0.50.0) - 2026-12-21
 
 - The assistant (`:` panel and `drover ask`) runs on Codex too, with `assistant.agent` or `defaultAgent`, read-only to the repo through Codex's sandbox
