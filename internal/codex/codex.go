@@ -68,7 +68,9 @@ func (l Launch) Argv() []string {
 
 // HookArgs are the -c overrides that send every hook event to `<exe>
 // hook-env`, which appends it to the file in $DROVER_EVENTS.
-func HookArgs(exe string) []string {
+func HookArgs(exe string) []string { return hookArgs(exe, hookEvents) }
+
+func hookArgs(exe string, events []string) []string {
 	command := tomlString(agent.HookCommand(exe, "hook-env"))
 	var args []string
 	for _, name := range events {

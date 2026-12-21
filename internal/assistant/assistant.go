@@ -472,7 +472,7 @@ func rules(exe string) (allow, deny []string) {
 // systemPrompt is the --append-system-prompt text that makes a Claude session the
 // assistant of the board at root; exe is the drover binary it should run.
 func systemPrompt(exe, root string, board *config.Board) string {
-	cmd := claude.Command(exe, store.Profile())
+	cmd := agent.Command(exe, store.Profile())
 	return "You are the assistant of a drover kanban board: cards move through columns, and entering an agent column starts a coding agent (Claude Code or Codex) in the card's own git worktree, or in the project root until the card has one when the column skips it (noWorktree). " +
 		"The board belongs to the git repository " + filepath.Base(root) + " at " + root + baseBranch(board) + ".\n" +
 		"Its columns, in order, are:\n" + describeColumns(board) + "\n" +
@@ -597,7 +597,7 @@ func codexEventsPath(dir string) string { return filepath.Join(dir, codexEventsF
 // skipping those Codex has no rollout for, such as a panel closed before its
 // first message.
 func codexIDFrom(dir string) (string, error) {
-	events, _, err := claude.ReadEvents(codexEventsPath(dir), 0)
+	events, _, err := agent.ReadEvents(codexEventsPath(dir), 0)
 	if err != nil {
 		return "", fmt.Errorf("read the panel's conversation: %w", err)
 	}
