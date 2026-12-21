@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.49.1](https://github.com/aapzu/drover/compare/v0.49.0...v0.49.1) - 2026-12-21
+
+- Moving a review card to Done, with m or drover move, keeps it in the review lane's Done column
+
 ## [0.49.0](https://github.com/aapzu/drover/compare/v0.48.0...v0.49.0) - 2026-12-21
 
 - A Codex card that waits on its first-run questions now says "trust folder" or "trust hooks" within a second, and drover offers to trust the board's repo for Codex so you don't have to attach.
