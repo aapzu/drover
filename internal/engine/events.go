@@ -152,9 +152,17 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 		if s.AgentSessionID == "" && ev.SessionID != "" {
 			s.AgentSessionID = ev.SessionID
 		}
+		switch {
+		case s.AskingAgent == "":
+		case ev.AgentID == "":
+			s.AskingAgent = ""
+		case ev.AgentID == s.AskingAgent && ev.Name != "PermissionRequest":
+			// You answered the subagent, which leaves its agent idle again.
+			s.Activity, s.AskingAgent = store.ActivityIdle, ""
+		}
 		// A subagent that works on after its parent's turn ended doesn't make the
 		// agent busy.
-		working := ev.AgentID == "" || s.Activity != store.ActivityIdle
+		working := ev.AgentID == "" || s.Activity != store.ActivityIdle && s.AskingAgent == ""
 		switch ev.Name {
 		case "SessionStart":
 			if ev.Source == "startup" && s.Started && ev.SessionID != s.AgentSessionID {
@@ -168,6 +176,11 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 			s.Forked = ev.Source == "fork"
 			if ev.Source == "startup" || ev.Source == "resume" {
 				s.Resumed = ev.Source == "resume"
+				s.Background = nil
+			}
+			// The finish of a task started before /clear is recorded in the old
+			// transcript, which the background scan no longer reads.
+			if ev.Source == "clear" {
 				s.Background = nil
 			}
 			// /clear, /compact and forks continue under a new id; resume that one.
@@ -242,6 +255,9 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 				e.addPRs(t, urls, false)
 			}
 		case "PermissionRequest":
+			if !working {
+				s.AskingAgent = ev.AgentID
+			}
 			s.Activity = store.ActivityPermission
 			if ev.ToolName == "ExitPlanMode" {
 				e.alert(t, alertPlanReady, "has a plan ready for review")
@@ -402,6 +418,10 @@ func (e *Engine) backgroundScans() []func() {
 					}
 					s.Background = kept
 					s.BackgroundScanPath, s.BackgroundScan = path, next
+					if s.AskingAgent != "" && slices.Contains(done, s.AskingAgent) {
+						s.Activity, s.AskingAgent = store.ActivityIdle, ""
+						e.touch()
+					}
 				}
 			})
 		}

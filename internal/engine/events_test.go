@@ -102,13 +102,16 @@ func TestStopTracksRunningBackgroundTasks(t *testing.T) {
 	}
 }
 
+// The events follow the order Codex 0.178 sent them in: the parent ends its
+// turn while its subagent works on.
 func TestSubagentHooksTrackBackgroundTasks(t *testing.T) {
 	const parent = "/rollouts/parent.jsonl"
-	s := &store.Session{Agent: harness.Codex, Activity: store.ActivityIdle, TranscriptPath: parent}
+	s := &store.Session{Agent: harness.Codex, Activity: store.ActivityThinking, TranscriptPath: parent}
 	consumeLines(t, s,
 		`{"hook_event_name":"SubagentStart","agent_id":"a1","transcript_path":"/rollouts/a1.jsonl"}`,
 		`{"hook_event_name":"SubagentStart","agent_id":"a2","transcript_path":"/rollouts/a2.jsonl"}`,
 		`{"hook_event_name":"SubagentStart","agent_id":"a1","transcript_path":"/rollouts/a1.jsonl"}`,
+		`{"hook_event_name":"Stop","transcript_path":"/rollouts/parent.jsonl","last_assistant_message":"spawned"}`,
 		`{"hook_event_name":"PreToolUse","agent_id":"a1","tool_name":"Bash","transcript_path":"/rollouts/a1.jsonl"}`,
 		`{"hook_event_name":"PostToolUse","agent_id":"a1","tool_name":"Bash","transcript_path":"/rollouts/a1.jsonl"}`,
 		`{"hook_event_name":"SubagentStop","agent_id":"a1","transcript_path":"/rollouts/parent.jsonl","stop_hook_active":true,"last_assistant_message":"child done"}`,
@@ -116,8 +119,41 @@ func TestSubagentHooksTrackBackgroundTasks(t *testing.T) {
 	if !slices.Equal(s.Background, []string{"a2"}) {
 		t.Errorf("background = %v, want [a2]", s.Background)
 	}
-	if s.Activity != store.ActivityIdle || s.LastReply != "" || s.HookStops != 0 || s.TranscriptPath != parent {
+	if s.Activity != store.ActivityIdle || s.LastReply != "spawned" || s.HookStops != 0 || s.TranscriptPath != parent {
 		t.Errorf("the subagent changed its idle parent: %+v", s)
+	}
+}
+
+func TestAnIdleAgentWaitsOnlyWhileItsSubagentAsks(t *testing.T) {
+	const ask = `{"hook_event_name":"PermissionRequest","agent_id":"a1","tool_name":"Bash"}`
+	for name, tc := range map[string]struct {
+		lines []string
+		want  store.Activity
+	}{
+		"asking":                       {[]string{ask}, store.ActivityPermission},
+		"another subagent works":       {[]string{ask, `{"hook_event_name":"PostToolUse","agent_id":"a2","tool_name":"Bash"}`}, store.ActivityPermission},
+		"the asking subagent moves on": {[]string{ask, `{"hook_event_name":"PostToolUse","agent_id":"a1","tool_name":"Bash"}`}, store.ActivityIdle},
+		"the asking subagent stops":    {[]string{ask, `{"hook_event_name":"SubagentStop","agent_id":"a1"}`}, store.ActivityIdle},
+		"you prompt the agent":         {[]string{ask, `{"hook_event_name":"UserPromptSubmit","prompt":"go"}`}, store.ActivityThinking},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := &Engine{board: &config.Board{}}
+			task := &store.Task{ID: "t1"}
+			e.state = &store.State{Tasks: []*store.Task{task}}
+			s := &store.Session{Agent: harness.Codex, Activity: store.ActivityIdle, Background: []string{"a1", "a2"}}
+			consume(t, e, task, s, tc.lines...)
+			if s.Activity != tc.want {
+				t.Errorf("activity = %q, want %q", s.Activity, tc.want)
+			}
+		})
+	}
+}
+
+func TestClearForgetsBackgroundTasks(t *testing.T) {
+	s := &store.Session{Agent: harness.Codex, Activity: store.ActivityIdle, AgentSessionID: "old", Background: []string{"a1"}}
+	consumeLines(t, s, `{"hook_event_name":"SessionStart","source":"clear","session_id":"new"}`)
+	if s.Background != nil {
+		t.Errorf("background = %v after /clear", s.Background)
 	}
 }
 
