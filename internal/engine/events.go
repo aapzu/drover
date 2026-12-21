@@ -439,6 +439,8 @@ func (e *Engine) scheduleScans() []func() {
 				// to the schedules is worth a save.
 				if changed {
 					e.touch()
+				} else {
+					e.version.Add(1)
 				}
 			})
 		}
