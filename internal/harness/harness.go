@@ -68,6 +68,9 @@ type Harness interface {
 	// otherwise it returns nil.
 	ListsRunning() bool
 	Running() map[string]claude.Live
+	// Schedules reports whether the agent can schedule its own runs, which
+	// drover finds in its transcript.
+	Schedules() bool
 	Ask(ctx context.Context, dir, model, prompt string) (string, error)
 	ResumeCommand(id string) string
 	// Models are the models to offer for a new card.
@@ -139,6 +142,7 @@ func (claudeHarness) Interrupted(path string, after time.Time) bool {
 
 func (claudeHarness) ListsRunning() bool              { return true }
 func (claudeHarness) Running() map[string]claude.Live { return claude.Running() }
+func (claudeHarness) Schedules() bool                 { return true }
 
 func (claudeHarness) Ask(ctx context.Context, dir, model, prompt string) (string, error) {
 	return claude.Ask(ctx, dir, model, prompt)
@@ -192,6 +196,7 @@ func (codexHarness) Interrupted(path string, after time.Time) bool {
 
 func (codexHarness) ListsRunning() bool              { return false }
 func (codexHarness) Running() map[string]claude.Live { return nil }
+func (codexHarness) Schedules() bool                 { return false }
 
 func (codexHarness) Ask(ctx context.Context, dir, model, prompt string) (string, error) {
 	return codex.Ask(ctx, dir, model, prompt)
@@ -222,6 +227,7 @@ func (unknownHarness) LastAssistantText(string) string         { return "" }
 func (unknownHarness) Interrupted(string, time.Time) bool      { return false }
 func (unknownHarness) ListsRunning() bool                      { return false }
 func (unknownHarness) Running() map[string]claude.Live         { return nil }
+func (unknownHarness) Schedules() bool                         { return false }
 
 func (h unknownHarness) Ask(context.Context, string, string, string) (string, error) {
 	return "", h.Prepare(Launch{})

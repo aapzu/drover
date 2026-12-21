@@ -820,6 +820,16 @@ func TestScheduleScansFindSchedulesHooksMissed(t *testing.T) {
 	}
 }
 
+func TestScheduleScansSkipCodex(t *testing.T) {
+	transcript, _ := writeOldCron(t, "rollout")
+	s := &store.Session{Status: store.StatusRunning, Agent: "codex", AgentSessionID: "cx-1", TranscriptPath: transcript}
+	e := bareEngine(t)
+	e.state.Tasks = []*store.Task{{ID: "a", Sessions: map[string]*store.Session{store.MainSession: s}}}
+	if scans := e.scheduleScans(); len(scans) != 0 {
+		t.Errorf("%d scans of a Codex rollout, want none", len(scans))
+	}
+}
+
 // writeOldCron writes a transcript holding a cron made an hour ago, and returns
 // its path and length.
 func writeOldCron(t *testing.T, name string) (string, int64) {
