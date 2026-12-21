@@ -72,6 +72,16 @@ type Harness interface {
 	ResumeCommand(id string) string
 	// Models are the models to offer for a new card.
 	Models(ctx context.Context) ([]string, error)
+	// PlanReady reports whether ev shows a plan waiting for your approval.
+	PlanReady(ev claude.Event) bool
+	// PlanApproved reports whether ev shows that you approved the plan.
+	PlanApproved(ev claude.Event) bool
+	// PlanCommand is typed in to make a started agent plan when its launch
+	// can't; "" when it can.
+	PlanCommand() string
+	// ReadScreen reports whether screen shows the agent waiting at an empty
+	// prompt, and whether it shows plan mode.
+	ReadScreen(screen string) (composing, planning bool)
 }
 
 // For returns the harness called name, "" being Claude Code. An unknown name,
@@ -141,6 +151,20 @@ func (claudeHarness) Models(context.Context) ([]string, error) {
 	return []string{"opus", "sonnet", "haiku"}, nil
 }
 
+func (claudeHarness) PlanReady(ev claude.Event) bool {
+	return ev.Name == "PermissionRequest" && ev.ToolName == "ExitPlanMode"
+}
+
+func (claudeHarness) PlanApproved(ev claude.Event) bool {
+	return ev.Name == "PostToolUse" && ev.ToolName == "ExitPlanMode"
+}
+
+func (claudeHarness) PlanCommand() string { return "" }
+
+func (claudeHarness) ReadScreen(screen string) (bool, bool) {
+	return false, claude.ScreenMode(screen) == "plan"
+}
+
 type codexHarness struct{}
 
 func (codexHarness) Name() string { return Codex }
@@ -190,6 +214,22 @@ func (codexHarness) ResumeCommand(id string) string { return "codex resume " + i
 
 func (codexHarness) Models(ctx context.Context) ([]string, error) { return codex.Models(ctx) }
 
+// PlanReady reads the rollout only for a Stop without a last message, which is
+// how Codex ends a turn with a plan.
+func (codexHarness) PlanReady(ev claude.Event) bool {
+	return ev.Name == "Stop" && ev.LastAssistantMessage == "" && codex.ProposedPlan(ev.TranscriptPath)
+}
+
+func (codexHarness) PlanApproved(ev claude.Event) bool {
+	return ev.Name == "UserPromptSubmit" && codex.ImplementsPlan(ev.Prompt)
+}
+
+func (codexHarness) PlanCommand() string { return codex.PlanCommand }
+
+func (codexHarness) ReadScreen(screen string) (bool, bool) {
+	return codex.Composing(screen), codex.Planning(screen)
+}
+
 type unknownHarness string
 
 func (h unknownHarness) Name() string { return string(h) }
@@ -217,3 +257,7 @@ func (h unknownHarness) Ask(context.Context, string, string, string) (string, er
 func (h unknownHarness) ResumeCommand(id string) string { return string(h) + " " + id }
 
 func (unknownHarness) Models(context.Context) ([]string, error) { return nil, nil }
+func (unknownHarness) PlanReady(claude.Event) bool              { return false }
+func (unknownHarness) PlanApproved(claude.Event) bool           { return false }
+func (unknownHarness) PlanCommand() string                      { return "" }
+func (unknownHarness) ReadScreen(string) (bool, bool)           { return false, false }

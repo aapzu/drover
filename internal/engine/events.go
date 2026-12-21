@@ -145,8 +145,9 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 	s.UpdatedAt = time.Now()
 	taskID, visit := t.ID, t.Visit
 	var out []func()
+	h := harness.For(s.Agent)
 	for _, ev := range events {
-		if ev.PermissionMode != "" && harness.For(s.Agent).ReportsMode() {
+		if ev.PermissionMode != "" && h.ReportsMode() {
 			s.PermissionMode = ev.PermissionMode
 		}
 		if s.AgentSessionID == "" && ev.SessionID != "" {
@@ -172,23 +173,14 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 				s.AgentSessionID = ev.SessionID
 				s.PRScan = 0
 			}
-			// /clear starts a new conversation without a Stop event.
-			if s.Activity == store.ActivityStarting || ev.Source == "clear" {
-				s.Activity = store.ActivityIdle
-				s.ClearAsksYou()
-				s.TurnInVisit = false
-				s.TurnEndRow = ""
-				// A card moved while the agent started switches before its
-				// first turn; flushPending waits until it is running and idle.
-				respawn := s.RespawnPending
-				out = append(out, func() {
-					if respawn {
-						e.turnEnded(taskID, key)
-					}
-					e.flushPending(e.taskByID(taskID), key)
-				})
+			// /clear starts a new conversation without a Stop event. Codex
+			// also starts one to implement a plan you approved, which
+			// leaves the plan's prompt.
+			if s.Activity == store.ActivityStarting || ev.Source == "clear" && !s.PlanReview {
+				out = append(out, e.ready(taskID, key, s))
 			}
 		case "UserPromptSubmit":
+			s.PlanReview = false
 			s.HookStops = 0
 			s.Submits++
 			s.RunSchedules(ev.Prompt, time.Now())
@@ -228,20 +220,13 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 			if id, ok := ev.BackgroundAgent(); ok {
 				s.Background = append(s.Background, id)
 			}
-			if ev.ToolName == "ExitPlanMode" {
-				out = append(out, func() { e.planExit(taskID, visit) })
-			}
 			if urls := ev.CreatedPRs(); len(urls) > 0 && !t.Quick {
 				e.addPRs(t, urls, false)
 			}
 		case "PermissionRequest":
 			s.Activity = store.ActivityPermission
-			if ev.ToolName == "ExitPlanMode" {
-				e.alert(t, alertPlanReady, "has a plan ready for review")
-				out = append(out, func() {
-					e.gatePlanExit(taskID, visit)
-					e.prebuildWorktree(taskID, visit)
-				})
+			if h.PlanReady(ev) {
+				out = append(out, e.planReady(t)...)
 			} else {
 				e.alert(t, alertNeedsYou, "needs you: permission requested")
 			}
@@ -272,6 +257,10 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 		case "Stop":
 			out = append(out, e.stopTurn(t, key, s, ev)...)
 		}
+		if h.PlanApproved(ev) {
+			approval := ev.Prompt
+			out = append(out, func() { e.planExit(taskID, visit, approval) })
+		}
 		// Claude moves the transcript when the agent enters a worktree, so follow
 		// the path of the latest event.
 		if ev.TranscriptPath != "" {
@@ -279,6 +268,35 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 		}
 	}
 	return out
+}
+
+// ready marks s idle at the start of a conversation and returns the work that
+// types in what waits for it. Called with mu held.
+func (e *Engine) ready(taskID, key string, s *store.Session) func() {
+	s.Activity = store.ActivityIdle
+	s.ClearAsksYou()
+	s.TurnInVisit = false
+	s.TurnEndRow = ""
+	// A card moved while the agent started switches before its first turn;
+	// flushPending waits until it is running and idle.
+	respawn := s.RespawnPending
+	return func() {
+		if respawn {
+			e.turnEnded(taskID, key)
+		}
+		e.flushPending(e.taskByID(taskID), key)
+	}
+}
+
+// planReady alerts you to t's plan and returns the work that readies its
+// approval. Called with mu held.
+func (e *Engine) planReady(t *store.Task) []func() {
+	taskID, visit := t.ID, t.Visit
+	e.alert(t, alertPlanReady, "has a plan ready for review")
+	return []func(){func() {
+		e.gatePlanExit(taskID, visit)
+		e.prebuildWorktree(taskID, visit)
+	}}
 }
 
 // stopTurn applies a Stop event: the agent finished its turn with ev's reply.
@@ -297,6 +315,17 @@ func (e *Engine) stopTurn(t *store.Task, key string, s *store.Session, ev claude
 	s.LastReply = reply
 	s.Summary = ""
 	s.ClearAsksYou()
+	if harness.For(s.Agent).PlanReady(ev) {
+		// Codex asks whether to implement the plan once the turn ends; nothing
+		// is typed in until you answer.
+		s.Activity = store.ActivityPermission
+		s.PlanReview = true
+		out := e.planReady(t)
+		if s.RespawnPending || s.StopPending {
+			out = append(out, func() { e.turnEnded(taskID, key) })
+		}
+		return out
+	}
 	if ev.StopHookActive {
 		s.HookStops++
 	} else {
@@ -640,6 +669,22 @@ func (e *Engine) rootAgent(t *store.Task, target config.Column) string {
 	return name
 }
 
+// heldAgent returns the tmux session of t's agent if it has to be held when it
+// leaves plan mode for target: it moves into its worktree, or it restarts to
+// leave plan mode at all.
+func (e *Engine) heldAgent(t *store.Task, target config.Column) string {
+	if name := e.rootAgent(t, target); name != "" {
+		return name
+	}
+	var name string
+	e.with(func() {
+		if s := t.Sessions[store.MainSession]; s != nil && s.Status == store.StatusRunning && !harness.For(s.Agent).SwitchesMode() {
+			name = s.Tmux
+		}
+	})
+	return name
+}
+
 // planGate returns the plan gate file next to the events file of t's agent.
 func (e *Engine) planGate(t *store.Task) string {
 	var dir string
@@ -648,11 +693,11 @@ func (e *Engine) planGate(t *store.Task) string {
 }
 
 // gatePlanExit opens the plan gate when the plan is ready for review, so an
-// agent in the project root is held in its ExitPlanMode hook after you approve,
-// until planExit has moved it into its worktree.
+// agent heldAgent names is held in its hook after you approve, until planExit
+// has moved it.
 func (e *Engine) gatePlanExit(taskID string, visit int) {
 	t, _, target, ok := e.planTarget(taskID, visit)
-	if !ok || e.rootAgent(t, target) == "" {
+	if !ok || e.heldAgent(t, target) == "" {
 		return
 	}
 	if err := claude.OpenPlanGate(e.planGate(t)); err != nil {
@@ -677,7 +722,7 @@ func (e *Engine) prebuildWorktree(taskID string, visit int) {
 
 // planExit moves the card the agent works for out of a plan-mode column once
 // the agent leaves plan mode, to the column's planExitTarget.
-func (e *Engine) planExit(taskID string, visit int) {
+func (e *Engine) planExit(taskID string, visit int, approval string) {
 	gate := e.planGate(e.taskByID(taskID))
 	defer func() {
 		if err := claude.ClosePlanGate(gate); err != nil {
@@ -688,7 +733,7 @@ func (e *Engine) planExit(taskID string, visit int) {
 	if !ok {
 		return
 	}
-	name := e.rootAgent(t, target)
+	name := e.heldAgent(t, target)
 	gated := name != "" && claude.PlanGateHeld(gate, planGateHeldWait)
 	interrupted := name != "" && !gated
 	if interrupted {
@@ -725,12 +770,13 @@ func (e *Engine) planExit(taskID string, visit int) {
 	// The agent keeps working in the same turn after leaving plan mode, now
 	// with the target's permissions, so that turn belongs to the new visit.
 	var dir string
-	moved := false
+	moved, restart := false, false
 	e.with(func() {
 		s := t.Sessions[store.MainSession]
 		if s == nil || s.Status != store.StatusRunning {
 			return
 		}
+		restart = !harness.For(s.Agent).SwitchesMode()
 		s.TurnInVisit = true
 		if mode := e.board.PermissionMode(target); mode != "" {
 			s.SetMode(mode)
@@ -742,20 +788,27 @@ func (e *Engine) planExit(taskID string, visit int) {
 			moved, name = true, s.Tmux
 		}
 	})
-	if moved {
+	if moved || restart {
 		if !interrupted && !gated {
 			if err := e.interrupt(name); err != nil {
-				e.logf(t, "Couldn't interrupt the agent to move it into its worktree: %v", err)
+				e.logf(t, "Couldn't interrupt the agent to switch it to %s's settings: %v", target.Name, err)
 			}
 		}
 		if err := e.switchSettings(t, store.MainSession, target, dir); err != nil {
-			e.logf(t, "Moving the agent into its worktree failed: %v", err)
-			e.notify("#%d: moving the agent into its worktree failed: %v", card.Number, err)
+			e.logf(t, "Switching the agent to %s's settings failed: %v", target.Name, err)
+			e.notify("#%d: switching the agent to %s's settings failed: %v", card.Number, target.Name, err)
 			return
 		}
 	}
-	if moved || interrupted {
+	switch {
+	case restart && gated && approval != "":
+		// The agent was stopped while its hook held your approval, which
+		// never reached it.
+		e.sendMessage(t, store.MainSession, approval)
+	case moved:
 		e.sendMessage(t, store.MainSession, "The plan is approved. Continue implementing it in your new worktree.")
+	case interrupted || restart:
+		e.sendMessage(t, store.MainSession, "The plan is approved. Continue implementing it.")
 	}
 }
 

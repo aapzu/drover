@@ -442,12 +442,19 @@ type any other. `drover add --agent codex` does the same from the shell.
   `bypassPermissions` turns off sandbox and approvals. Codex can't switch modes
   in place, so moving a card to a column with another mode resumes it in a new
   process.
+- **Plan mode**: Codex has no plan launch flag, so in a `plan` column drover
+  types `/plan` once Codex shows its prompt, and Shift+Tab takes a resumed
+  conversation out of Plan mode in other columns. When you approve a plan, with
+  either "Yes" option, drover holds Codex in its hook, moves the card to
+  `planExitTarget` and resumes Codex there with the target's sandbox, in its
+  worktree.
 - **Hooks**: drover passes its hooks to Codex with `-c` on every launch. The
   first time, Codex asks you to review them; attach to the card and choose to
   trust them. The command is the same for every card, so it asks once. Codex also
   asks before it works in a directory it doesn't know, such as a new worktree.
-  When a Codex card reports nothing for 20 seconds, drover tells you that it
-  waits for you. In drover's sessions these hooks replace hooks for the same
+  Codex reports its session only with its first prompt, so drover types
+  that prompt once Codex shows its prompt box. When a Codex card shows neither
+  within 20 seconds, drover tells you that it waits for you. In drover's sessions these hooks replace hooks for the same
   events that you define inline in `config.toml`.
 - **Panes**: drover runs Codex without its workspace (`--disable
   tui_workspace`), so the agents list and the side panes don't open in a card.
@@ -461,8 +468,8 @@ type any other. `drover add --agent codex` does the same from the shell.
 - **`assistant.model`** is the model of the [assistant](#asking-the-board),
   `sonnet` by default. The assistant runs on Claude Code.
 
-Not on Codex yet: importing Codex sessions, token usage, holding a plan until its
-worktree is ready, background tasks and scheduled runs. drover also can't tell
+Not on Codex yet: importing Codex sessions, token usage, background tasks and
+scheduled runs. drover also can't tell
 when you resume a Codex session outside the board, so after `drover` hands one
 off, quit it before you start the card again, or two processes share the
 conversation.

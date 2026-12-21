@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/codex"
 )
 
@@ -61,5 +62,35 @@ func TestPrepare(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "settings.json")); err != nil {
 		t.Error("Claude Code reads its hooks from settings.json")
+	}
+}
+
+func TestPlanEvents(t *testing.T) {
+	rollout := filepath.Join(t.TempDir(), "rollout.jsonl")
+	os.WriteFile(rollout, []byte(`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"Plan"}}}`+"\n"), 0o644)
+	cases := []struct {
+		harness         string
+		ev              claude.Event
+		ready, approved bool
+	}{
+		{Claude, claude.Event{Name: "PermissionRequest", ToolName: "ExitPlanMode"}, true, false},
+		{Claude, claude.Event{Name: "PostToolUse", ToolName: "ExitPlanMode"}, false, true},
+		{Claude, claude.Event{Name: "PermissionRequest", ToolName: "Bash"}, false, false},
+		{Codex, claude.Event{Name: "Stop", TranscriptPath: rollout}, true, false},
+		{Codex, claude.Event{Name: "Stop", TranscriptPath: filepath.Join(t.TempDir(), "none.jsonl")}, false, false},
+		{Codex, claude.Event{Name: "UserPromptSubmit", Prompt: "Implement the plan."}, false, true},
+		{Codex, claude.Event{Name: "PermissionRequest", ToolName: "ExitPlanMode"}, false, false},
+	}
+	for _, c := range cases {
+		h := For(c.harness)
+		if got := h.PlanReady(c.ev); got != c.ready {
+			t.Errorf("%s PlanReady(%s %s) = %v", c.harness, c.ev.Name, c.ev.ToolName, got)
+		}
+		if got := h.PlanApproved(c.ev); got != c.approved {
+			t.Errorf("%s PlanApproved(%s %s) = %v", c.harness, c.ev.Name, c.ev.ToolName, got)
+		}
+	}
+	if For(Claude).PlanCommand() != "" || For(Codex).PlanCommand() != "/plan" {
+		t.Error("only Codex needs a command to plan")
 	}
 }

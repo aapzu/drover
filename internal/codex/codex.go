@@ -57,7 +57,9 @@ func (l Launch) Argv() []string {
 		argv = append(argv, "-c", "developer_instructions="+tomlString(l.SystemPrompt))
 	}
 	if l.Resume {
-		return append(argv, l.SessionID)
+		// Resume where drover starts it, such as the card's new worktree,
+		// without asking whether to go back to the session's directory.
+		return append(argv, "-c", `tui.resume_cwd="current"`, l.SessionID)
 	}
 	if l.Prompt != "" {
 		argv = append(argv, "--", l.Prompt)
@@ -66,16 +68,23 @@ func (l Launch) Argv() []string {
 }
 
 // HookArgs are the -c overrides that send every hook event to `<exe>
-// hook-env`, which appends it to the file in $DROVER_EVENTS.
+// hook-env`, which appends it to the file in $DROVER_EVENTS, and hold an
+// approved plan in `<exe> hook-gate-env` until its worktree is ready.
 func HookArgs(exe string) []string {
 	command := tomlString(claude.HookCommand(exe, "hook-env"))
+	gate := fmt.Sprintf(`,{hooks=[{type="command",command=%s,timeout=%d}]}`,
+		tomlString(claude.HookCommand(exe, "hook-gate-env")), int((claude.PlanGateTimeout+time.Minute)/time.Second))
 	var args []string
 	for _, name := range hookEvents {
 		matcher := ""
 		if name == "PreToolUse" || name == "PostToolUse" || name == "PermissionRequest" {
 			matcher = `matcher="*",`
 		}
-		args = append(args, "-c", fmt.Sprintf(`hooks.%s=[{%shooks=[{type="command",command=%s,timeout=10}]}]`, name, matcher, command))
+		extra := ""
+		if name == "UserPromptSubmit" {
+			extra = gate
+		}
+		args = append(args, "-c", fmt.Sprintf(`hooks.%s=[{%shooks=[{type="command",command=%s,timeout=10}]}%s]`, name, matcher, command, extra))
 	}
 	return args
 }
@@ -128,6 +137,34 @@ func RecordEnvHook(stdin io.Reader) {
 	}
 }
 
+// PlanCommand puts Codex in Plan mode, which no launch flag can.
+const PlanCommand = "/plan"
+
+// ImplementsPlan reports whether prompt is what Codex submits when you approve
+// a plan: in the same conversation, or handed to a fresh one.
+func ImplementsPlan(prompt string) bool {
+	return prompt == "Implement the plan." || strings.HasPrefix(prompt, "Read the approved plan at ")
+}
+
+// WaitPlanGateHook is the body of `drover hook-gate-env`, a UserPromptSubmit
+// hook: it holds a prompt approving a plan at the plan gate next to the file
+// $DROVER_EVENTS names.
+func WaitPlanGateHook(stdin io.Reader) {
+	events := os.Getenv(EventsVar)
+	var ev claude.Event
+	if events == "" || json.NewDecoder(stdin).Decode(&ev) != nil || !ImplementsPlan(ev.Prompt) {
+		return
+	}
+	claude.WaitPlanGate(claude.PlanGatePath(events))
+}
+
+// Composing reports whether screen shows Codex waiting at an empty composer,
+// not a trust prompt or a picker.
+func Composing(screen string) bool { return strings.Contains(screen, "? for shortcuts") }
+
+// Planning reports whether screen shows Codex in Plan mode.
+func Planning(screen string) bool { return strings.Contains(screen, "Plan mode (") }
+
 // rolloutLine is one line of a Codex session's rollout file.
 type rolloutLine struct {
 	Timestamp string `json:"timestamp"`
@@ -140,6 +177,9 @@ type rolloutLine struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"content"`
+		Item struct {
+			Type string `json:"type"`
+		} `json:"item"`
 	} `json:"payload"`
 }
 
@@ -174,31 +214,59 @@ func LastAssistantText(path string) string {
 	return ""
 }
 
-// interruptTail is how much of the rollout's end Interrupted reads; the last
-// turn event is near it.
-const interruptTail = 64 << 10
+// rolloutTail is how much of the rollout's end Interrupted and ProposedPlan
+// read; the last turn's events are near it.
+const rolloutTail = 64 << 10
 
-// Interrupted reports whether the rollout's last turn event is an abort
-// recorded after the given time. Codex fires no Stop hook for it.
-func Interrupted(path string, after time.Time) bool {
+// tail returns the complete lines in the last rolloutTail bytes of path.
+func tail(path string) [][]byte {
 	f, err := os.Open(path)
 	if err != nil {
-		return false
+		return nil
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return false
+		return nil
 	}
-	start := max(0, info.Size()-interruptTail)
+	start := max(0, info.Size()-rolloutTail)
 	data := make([]byte, info.Size()-start)
 	if _, err := f.ReadAt(data, start); err != nil && err != io.EOF {
-		return false
+		return nil
 	}
-	if !bytes.Contains(data, []byte("turn_aborted")) || !bytes.HasSuffix(data, []byte("\n")) {
-		return false
+	if !bytes.HasSuffix(data, []byte("\n")) {
+		return nil
 	}
-	lines := bytes.Split(bytes.TrimSuffix(data, []byte("\n")), []byte("\n"))
+	return bytes.Split(bytes.TrimSuffix(data, []byte("\n")), []byte("\n"))
+}
+
+// ProposedPlan reports whether the last turn in the rollout at path ended with
+// a plan for you to approve. Codex leaves the Stop hook's last message empty
+// for it.
+func ProposedPlan(path string) bool {
+	lines := tail(path)
+	for i := len(lines) - 1; i >= 0; i-- {
+		if !bytes.Contains(lines[i], []byte(`"event_msg"`)) {
+			continue
+		}
+		var l rolloutLine
+		if json.Unmarshal(lines[i], &l) != nil {
+			continue
+		}
+		switch {
+		case l.Type == "event_msg" && l.Payload.Type == "item_completed" && l.Payload.Item.Type == "Plan":
+			return true
+		case l.Type == "event_msg" && (l.Payload.Type == "task_started" || l.Payload.Type == "user_message"):
+			return false
+		}
+	}
+	return false
+}
+
+// Interrupted reports whether the rollout's last turn event is an abort
+// recorded after the given time. Codex fires no Stop hook for it.
+func Interrupted(path string, after time.Time) bool {
+	lines := tail(path)
 	for i := len(lines) - 1; i >= 0; i-- {
 		if !bytes.Contains(lines[i], []byte(`"event_msg"`)) {
 			continue

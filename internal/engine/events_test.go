@@ -228,6 +228,14 @@ func TestConsumeEventsTracksTheAgentsActivity(t *testing.T) {
 		"a plan ready for review": {
 			session: &store.Session{Activity: store.ActivityThinking}, line: `{"hook_event_name":"PermissionRequest","tool_name":"ExitPlanMode"}`, activity: store.ActivityPermission,
 		},
+		"Codex hands an approved plan to a fresh conversation": {
+			session: &store.Session{Agent: "codex", Activity: store.ActivityPermission, PlanReview: true}, line: `{"hook_event_name":"SessionStart","source":"clear","session_id":"cx-2"}`,
+			activity: store.ActivityPermission,
+		},
+		"Claude clears its context at a permission prompt": {
+			session: &store.Session{Activity: store.ActivityPermission}, line: `{"hook_event_name":"SessionStart","source":"clear","session_id":"c-2"}`,
+			activity: store.ActivityIdle,
+		},
 		"a permission notification": {
 			session: &store.Session{Activity: store.ActivityThinking}, line: `{"hook_event_name":"Notification","notification_type":"permission_prompt"}`, activity: store.ActivityPermission,
 		},

@@ -1099,11 +1099,11 @@ func TestPlanExitReleasesTheGateWhenItCannotFollow(t *testing.T) {
 	if err := claude.OpenPlanGate(gate); err != nil {
 		t.Fatal(err)
 	}
-	e.planExit(task.ID, got.Visit-1)
+	e.planExit(task.ID, got.Visit-1, "")
 	if _, err := os.Stat(gate); !os.IsNotExist(err) {
 		t.Errorf("the plan gate outlived a plan exit that did nothing: %v", err)
 	}
-	e.planExit("missing", 0)
+	e.planExit("missing", 0, "")
 }
 
 func TestStartedAgentResumesInTheWorktreeWhenOnlyTheDirectoryChanges(t *testing.T) {

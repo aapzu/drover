@@ -99,9 +99,9 @@ var hookEvents = []string{
 // worktree.
 const planGateName = "plan-gate"
 
-// planGateTimeout is how long a held agent waits for the engine before it
+// PlanGateTimeout is how long a held agent waits for the engine before it
 // carries on, in case drover is stuck.
-const planGateTimeout = 10 * time.Minute
+const PlanGateTimeout = 10 * time.Minute
 
 // PlanGatePath returns the plan gate file for the session whose events are at
 // eventsPath.
@@ -126,7 +126,7 @@ func WriteSettings(settingsPath, exe, eventsPath string) error {
 		if name == "PostToolUse" {
 			entries = append(entries, map[string]any{
 				"matcher": "ExitPlanMode",
-				"hooks":   []map[string]any{{"type": "command", "command": gate, "timeout": int(planGateTimeout / time.Second)}},
+				"hooks":   []map[string]any{{"type": "command", "command": gate, "timeout": int(PlanGateTimeout / time.Second)}},
 			})
 		}
 		hooks[name] = entries
@@ -216,8 +216,8 @@ func PlanGateHeld(path string, wait time.Duration) bool {
 
 // WaitPlanGate is the body of `drover hook-gate <file>`: it returns once the
 // plan gate at path is gone or the process that opened it has exited, or after
-// planGateTimeout. It returns at once if the gate never existed.
-func WaitPlanGate(path string) { waitPlanGate(path, 100*time.Millisecond, planGateTimeout) }
+// PlanGateTimeout. It returns at once if the gate never existed.
+func WaitPlanGate(path string) { waitPlanGate(path, 100*time.Millisecond, PlanGateTimeout) }
 
 func waitPlanGate(path string, every, timeout time.Duration) {
 	deadline := time.Now().Add(timeout)
