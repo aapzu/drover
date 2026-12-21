@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/aapzu/drover/internal/claude"
+	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/gitx"
 	"github.com/aapzu/drover/internal/store"
 	"github.com/aapzu/drover/internal/tmux"
@@ -99,7 +99,7 @@ func (e *Engine) UpdateFromBaseOutcome(id string) (string, BaseUpdate, error) {
 		if fetched, err := gitx.Fetch(e.Root, base); err == nil {
 			ref, name = fetched, "origin/"+base
 		} else {
-			name = fmt.Sprintf("local %s (fetch failed: %s)", base, claude.FirstLine(err.Error()))
+			name = fmt.Sprintf("local %s (fetch failed: %s)", base, agent.FirstLine(err.Error()))
 		}
 	}
 	n, err := gitx.FastForward(path, ref)

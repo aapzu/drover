@@ -128,7 +128,7 @@ func TestCodexAgentWithoutSessionAlerts(t *testing.T) {
 	}
 	waitFor(t, e, "the trust hint", func(t *store.Task) bool {
 		for _, l := range t.Log {
-			if strings.Contains(l.Text, "trust this directory or drover's hooks") {
+			if strings.Contains(l.Text, "may be asking you something") {
 				return true
 			}
 		}
@@ -425,4 +425,111 @@ func TestPromptedCodexStartedAgainAfterExitingEarlyTypesItsPromptOnce(t *testing
 	if n := strings.Count(readFile(log), "typed:look around"); n != 1 {
 		t.Errorf("the prompt was typed %d times:\n%s", n, readFile(log))
 	}
+}
+
+// trustingCodex asks to trust the repository and then to trust its hooks, as
+// Codex does on a first run, before it runs fakeCodex.
+const trustingCodex = `#!/bin/sh
+root=$(cd "$(git rev-parse --git-common-dir)/.." && pwd -P)
+clear
+printf '  Folder access\n\n  %s\n\n  Trusting will apply to the repository root:\n  %s\n\n  Trust this folder?\n› 1. Trust and continue\n' "$(pwd -P)" "$root"
+read answer
+echo "trust:$answer" >> "$FAKE_LOG"
+clear
+printf '  Hooks need review\n  6 hooks are new or changed.\n› 1. Review hooks\n  2. Trust all and continue\n'
+read answer
+echo "hooks:$answer" >> "$FAKE_LOG"
+clear
+exec "$(dirname "$0")/codex-real" "$@"
+`
+
+// startTrustingCodex starts a card on trustingCodex, which then runs real,
+// and waits for the folder question. It returns the board's directory.
+func startTrustingCodex(t *testing.T, real string) (*Engine, string, string) {
+	t.Helper()
+	old := startScreenPoll
+	startScreenPoll = 50 * time.Millisecond
+	t.Cleanup(func() { startScreenPoll = old })
+	root, log := setupProject(t)
+	bin := filepath.Join(filepath.Dir(log), "bin")
+	for name, script := range map[string]string{"codex": trustingCodex, "codex-real": real} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeBoard(root, []byte(`{"defaultAgent":"codex","columns":[
+	  {"id":"planning","name":"Planning","autoSpawn":true},
+	  {"id":"done","name":"Done","role":"done"}]}`))
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runEngine(t, e)
+	if _, err := e.NewSession(); err != nil {
+		t.Fatal(err)
+	}
+	board, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, "the folder question", func(t *store.Task) bool {
+		s := t.Sessions[store.MainSession]
+		return s != nil && s.Blocked == harness.TrustFolder && s.BlockedRoot == board
+	})
+	return e, board, log
+}
+
+// trustHooks waits for the hooks question and picks Trust all.
+func trustHooks(t *testing.T, e *Engine) {
+	t.Helper()
+	task := waitFor(t, e, "the hooks question", func(t *store.Task) bool {
+		return t.Sessions[store.MainSession].Blocked == harness.TrustHooks
+	})
+	for _, k := range []string{"2", "Enter"} {
+		if err := tmux.SendKey(task.Sessions[store.MainSession].Tmux, k); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestCodexTrustScreensShowOnTheCard(t *testing.T) {
+	e, board, log := startTrustingCodex(t, fakeCodex)
+	if err := e.TrustFolder("/somewhere/else"); err == nil {
+		t.Error("TrustFolder answered a question about another directory")
+	}
+	if err := e.TrustFolder(board); err != nil {
+		t.Fatal(err)
+	}
+	trustHooks(t, e)
+	if got := readFile(log); !strings.Contains(got, "trust:1\n") {
+		t.Errorf("the folder question wasn't answered with 1:\n%s", got)
+	}
+	task := waitFor(t, e, "the session to start", func(t *store.Task) bool {
+		s := t.Sessions[store.MainSession]
+		return s.AgentSessionID == "cx-1" && s.Blocked == "" && s.BlockedRoot == ""
+	})
+	for _, l := range task.Log {
+		if strings.Contains(l.Text, "hasn't reported anything") {
+			t.Errorf("a known question still got the generic hint: %q", l.Text)
+		}
+	}
+	if err := e.TrustFolder(board); err == nil {
+		t.Error("TrustFolder reported success with no agent asking")
+	}
+}
+
+func TestCodexSilentAfterItsQuestionsGetsTheHint(t *testing.T) {
+	old := sessionStartWait
+	sessionStartWait = 500 * time.Millisecond
+	t.Cleanup(func() { sessionStartWait = old })
+	e, board, _ := startTrustingCodex(t, "#!/bin/sh\nsleep 30\n")
+	if err := e.TrustFolder(board); err != nil {
+		t.Fatal(err)
+	}
+	trustHooks(t, e)
+	waitFor(t, e, "the hint once the agent stays silent", func(t *store.Task) bool {
+		return t.Sessions[store.MainSession].Blocked == "" && slices.ContainsFunc(t.Log, func(l store.LogEntry) bool {
+			return strings.Contains(l.Text, "hasn't reported anything")
+		})
+	})
 }

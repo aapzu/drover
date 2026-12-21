@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/store"
@@ -825,7 +826,7 @@ func TestResumingACutOffTurnTellsTheAgentToContinue(t *testing.T) {
 		return strings.Count(readFile(log), "---") >= 2
 	})
 	waitForAll(t, e, "the continue message to be typed", func([]*store.Task) bool {
-		return strings.Contains(readFile(log), "typed:"+claude.ContinuePrompt)
+		return strings.Contains(readFile(log), "typed:"+agent.ContinuePrompt)
 	})
 	if l := strings.Split(readFile(log), "---")[1]; !strings.Contains(l, "--resume") {
 		t.Errorf("restore should resume the conversation:\n%s", l)
@@ -1035,11 +1036,11 @@ func TestPlanReadyBuildsTheWorktreeBeforeApproval(t *testing.T) {
 	if got.ColumnID != "plan" {
 		t.Errorf("column = %s, want plan until the plan is approved", got.ColumnID)
 	}
-	gate := claude.PlanGatePath(filepath.Join(dir, "events.jsonl"))
+	gate := agent.PlanGatePath(filepath.Join(dir, "events.jsonl"))
 	if _, err := os.Stat(gate); err != nil {
 		t.Errorf("the agent is not held for the plan exit: %v", err)
 	}
-	go claude.WaitPlanGate(gate)
+	go agent.WaitPlanGate(gate)
 
 	appendEvent(`{"hook_event_name":"PostToolUse","tool_name":"ExitPlanMode"}`)
 	got = waitFor(t, e, "the agent to run in the worktree after the plan exit", func(t *store.Task) bool {
@@ -1096,7 +1097,7 @@ func TestPlanReadyHoldsNoAgentThatNeedsNoWorktree(t *testing.T) {
 func TestPlanExitReleasesTheGateWhenItCannotFollow(t *testing.T) {
 	e, task, got := planningAgentAwaitingApproval(t, false)
 	gate := e.planGate(e.taskByID(task.ID))
-	if err := claude.OpenPlanGate(gate); err != nil {
+	if err := agent.OpenPlanGate(gate); err != nil {
 		t.Fatal(err)
 	}
 	e.planExit(task.ID, got.Visit-1)
@@ -2226,7 +2227,7 @@ func TestTakeOverOnlyStopsRegisteredAgents(t *testing.T) {
 	if err := e.TakeOver(task.ID); err != nil {
 		t.Fatal(err)
 	}
-	if !claude.ProcessAlive(unrelated.Process.Pid) {
+	if !agent.ProcessAlive(unrelated.Process.Pid) {
 		t.Fatal("take over killed a process the registry does not list")
 	}
 }

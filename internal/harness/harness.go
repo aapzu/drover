@@ -68,11 +68,23 @@ type Harness interface {
 	// otherwise it returns nil.
 	ListsRunning() bool
 	Running() map[string]claude.Live
+	// Schedules reports whether the agent can schedule its own runs, which
+	// drover finds in its transcript.
+	Schedules() bool
 	Ask(ctx context.Context, dir, model, prompt string) (string, error)
 	ResumeCommand(id string) string
 	// Models are the models to offer for a new card.
 	Models(ctx context.Context) ([]string, error)
+	// StartScreen reports the question, TrustFolder or TrustHooks, that the
+	// agent's screen asks before it reports its session, and for TrustFolder
+	// the directory it would trust, without whitespace.
+	StartScreen(screen string) (kind, root string)
 }
+
+const (
+	TrustFolder = codex.ScreenFolder
+	TrustHooks  = codex.ScreenHooks
+)
 
 // For returns the harness called name, "" being Claude Code. An unknown name,
 // such as one a newer drover saved, gets a harness that runs nothing.
@@ -130,6 +142,7 @@ func (claudeHarness) Interrupted(path string, after time.Time) bool {
 
 func (claudeHarness) ListsRunning() bool              { return true }
 func (claudeHarness) Running() map[string]claude.Live { return claude.Running() }
+func (claudeHarness) Schedules() bool                 { return true }
 
 func (claudeHarness) Ask(ctx context.Context, dir, model, prompt string) (string, error) {
 	return claude.Ask(ctx, dir, model, prompt)
@@ -140,6 +153,8 @@ func (claudeHarness) ResumeCommand(id string) string { return "claude --resume "
 func (claudeHarness) Models(context.Context) ([]string, error) {
 	return []string{"opus", "sonnet", "haiku"}, nil
 }
+
+func (claudeHarness) StartScreen(string) (string, string) { return "", "" }
 
 type codexHarness struct{}
 
@@ -181,6 +196,7 @@ func (codexHarness) Interrupted(path string, after time.Time) bool {
 
 func (codexHarness) ListsRunning() bool              { return false }
 func (codexHarness) Running() map[string]claude.Live { return nil }
+func (codexHarness) Schedules() bool                 { return false }
 
 func (codexHarness) Ask(ctx context.Context, dir, model, prompt string) (string, error) {
 	return codex.Ask(ctx, dir, model, prompt)
@@ -189,6 +205,8 @@ func (codexHarness) Ask(ctx context.Context, dir, model, prompt string) (string,
 func (codexHarness) ResumeCommand(id string) string { return "codex resume " + id }
 
 func (codexHarness) Models(ctx context.Context) ([]string, error) { return codex.Models(ctx) }
+
+func (codexHarness) StartScreen(screen string) (string, string) { return codex.StartScreen(screen) }
 
 type unknownHarness string
 
@@ -209,6 +227,7 @@ func (unknownHarness) LastAssistantText(string) string         { return "" }
 func (unknownHarness) Interrupted(string, time.Time) bool      { return false }
 func (unknownHarness) ListsRunning() bool                      { return false }
 func (unknownHarness) Running() map[string]claude.Live         { return nil }
+func (unknownHarness) Schedules() bool                         { return false }
 
 func (h unknownHarness) Ask(context.Context, string, string, string) (string, error) {
 	return "", h.Prepare(Launch{})
@@ -217,3 +236,5 @@ func (h unknownHarness) Ask(context.Context, string, string, string) (string, er
 func (h unknownHarness) ResumeCommand(id string) string { return string(h) + " " + id }
 
 func (unknownHarness) Models(context.Context) ([]string, error) { return nil, nil }
+
+func (unknownHarness) StartScreen(string) (string, string) { return "", "" }

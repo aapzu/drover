@@ -1,6 +1,6 @@
 // Package codex launches OpenAI's Codex CLI and reads what its sessions
 // record. Codex's hooks send the same payload as Claude Code's, so their
-// events go through the claude package's reader.
+// events go through the agent package's reader.
 package codex
 
 import (
@@ -13,12 +13,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/aapzu/drover/internal/claude"
+	"github.com/aapzu/drover/internal/agent"
 )
 
 // EventsVar names the file a session's hooks append to. The hook command
@@ -67,10 +68,8 @@ func (l Launch) Argv() []string {
 
 // HookArgs are the -c overrides that send every hook event to `<exe>
 // hook-env`, which appends it to the file in $DROVER_EVENTS.
-func HookArgs(exe string) []string { return hookArgs(exe, hookEvents) }
-
-func hookArgs(exe string, events []string) []string {
-	command := tomlString(claude.HookCommand(exe, "hook-env"))
+func HookArgs(exe string) []string {
+	command := tomlString(agent.HookCommand(exe, "hook-env"))
 	var args []string
 	for _, name := range events {
 		matcher := ""
@@ -126,7 +125,7 @@ func tomlString(s string) string {
 // $DROVER_EVENTS names, or nothing when it is unset.
 func RecordEnvHook(stdin io.Reader) {
 	if path := os.Getenv(EventsVar); path != "" {
-		claude.RecordHook(path, stdin)
+		agent.RecordHook(path, stdin)
 	}
 }
 
@@ -243,7 +242,7 @@ func Ask(ctx context.Context, dir, model, prompt string) (string, error) {
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return "", fmt.Errorf("%w: %s", err, claude.FirstLine(lastLine(msg)))
+			return "", fmt.Errorf("%w: %s", err, agent.FirstLine(lastLine(msg)))
 		}
 		return "", err
 	}
@@ -317,4 +316,45 @@ func Models(ctx context.Context) ([]string, error) {
 		}
 	}
 	return models, nil
+}
+
+// What StartScreen finds Codex asking before its first hook event.
+const (
+	ScreenFolder = "folder"
+	ScreenHooks  = "hooks"
+)
+
+// StartScreen reports which question Codex's screen asks before the session
+// starts: whether to trust the folder, with the directory it would trust, or
+// whether to trust new hooks. Wrapped lines are joined, and ~ is expanded.
+func StartScreen(screen string) (kind, root string) {
+	var lines []string
+	for line := range strings.Lines(screen) {
+		lines = append(lines, strings.TrimSpace(line))
+	}
+	joined := strings.Join(lines, "")
+	for _, question := range folderQuestions {
+		m := question.FindStringSubmatch(joined)
+		if m == nil {
+			continue
+		}
+		root = m[1]
+		if rest, ok := strings.CutPrefix(root, "~/"); ok {
+			if home, err := os.UserHomeDir(); err == nil {
+				root = filepath.Join(home, rest)
+			}
+		}
+		return ScreenFolder, root
+	}
+	if strings.Contains(joined, "Hooks need review") {
+		return ScreenHooks, ""
+	}
+	return "", ""
+}
+
+// folderQuestions find the folder Codex asks to trust: the repository root
+// after its note, or else the folder itself.
+var folderQuestions = []*regexp.Regexp{
+	regexp.MustCompile(`repository ?root:(.*?)Trust ?this ?folder\?`),
+	regexp.MustCompile(`Folder ?access(.*?)(?:Note:.*?)?Trust ?this ?folder\?`),
 }

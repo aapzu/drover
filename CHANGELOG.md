@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.49.0](https://github.com/aapzu/drover/compare/v0.48.0...v0.49.0) - 2026-12-21
+
+- A Codex card that waits on its first-run questions now says "trust folder" or "trust hooks" within a second, and drover offers to trust the board's repo for Codex so you don't have to attach.
+
 ## [0.48.0](https://github.com/aapzu/drover/compare/v0.47.0...v0.48.0) - 2026-12-18
 
 - `Y` merges or approves the PRs of every selected card, asking once.

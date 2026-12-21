@@ -19,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/codex"
 	"github.com/aapzu/drover/internal/config"
@@ -451,10 +452,10 @@ func rules(exe string) (allow, deny []string) {
 		deny = append(deny, fmt.Sprintf("Bash(%s)", pattern))
 	}
 	deny = append(deny, "Edit", "Write", "NotebookEdit")
-	bins := []string{claude.ShellQuote(exe), exe}
+	bins := []string{agent.ShellQuote(exe), exe}
 	if p := store.Profile(); p != "" {
 		for _, bin := range bins[:2] {
-			for _, name := range []string{claude.ShellQuote(p), p} {
+			for _, name := range []string{agent.ShellQuote(p), p} {
 				bins = append(bins, bin+" --profile "+name)
 			}
 		}

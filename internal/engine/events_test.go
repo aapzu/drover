@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/harness"
@@ -27,7 +28,7 @@ func consume(t *testing.T, e *Engine, task *store.Task, s *store.Session, lines 
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if events, _, _ := claude.ReadEvents(path, 0); len(events) != len(lines) {
+	if events, _, _ := agent.ReadEvents(path, 0); len(events) != len(lines) {
 		t.Fatalf("parsed %d of %d event lines", len(events), len(lines))
 	}
 	task.Sessions = map[string]*store.Session{store.MainSession: s}
@@ -816,6 +817,16 @@ func TestScheduleScansFindSchedulesHooksMissed(t *testing.T) {
 	e.scheduleScans()[0]()
 	if len(s.Schedules) != 1 || s.Schedules[0].Runs != 4 {
 		t.Errorf("a second scan changed the schedules: %+v", s.Schedules)
+	}
+}
+
+func TestScheduleScansSkipCodex(t *testing.T) {
+	transcript, _ := writeOldCron(t, "rollout")
+	s := &store.Session{Status: store.StatusRunning, Agent: "codex", AgentSessionID: "cx-1", TranscriptPath: transcript}
+	e := bareEngine(t)
+	e.state.Tasks = []*store.Task{{ID: "a", Sessions: map[string]*store.Session{store.MainSession: s}}}
+	if scans := e.scheduleScans(); len(scans) != 0 {
+		t.Errorf("%d scans of a Codex rollout, want none", len(scans))
 	}
 }
 

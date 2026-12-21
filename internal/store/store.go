@@ -174,6 +174,11 @@ type Session struct {
 	// Resumed marks a process that took up an existing conversation, whose
 	// session crons Claude Code restored.
 	Resumed bool `json:"resumed,omitempty"`
+	// Blocked is the question, harness.TrustFolder or TrustHooks, that the
+	// agent's screen asks before its first event; only the drover that spawned
+	// it watches the screen, so it isn't saved.
+	Blocked     string `json:"-"`
+	BlockedRoot string `json:"-"`
 }
 
 // HasBackground reports whether the session's background tasks are still running.
