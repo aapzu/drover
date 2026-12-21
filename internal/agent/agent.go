@@ -41,6 +41,7 @@ func BoardPrompt(exe, profile string) string {
 		"A move can change your model or permission mode, and into a column that runs no agent it stops you; both apply once your turn ends and your background tasks finish. " +
 		"Moving to Done refuses while the worktree has uncommitted changes; tell the user instead of passing --force.\n" +
 		"`" + cmd + " list` shows every card and its column. Move a card only when asked, or when the board's own instructions say so.\n" +
+		"`" + cmd + " add` defaults to your agent ($DROVER_TASK_AGENT) unless you pass --agent. " +
 		"Your card's labels, such as the kind of task it is, are in $DROVER_TASK_LABELS, comma-separated, as they were when you started. " +
 		"`" + cmd + " label $DROVER_TASK_NUMBER` prints the current ones, and `" + cmd + " label $DROVER_TASK_NUMBER +name -name` adds and removes them. Change labels only when asked, or when the board's own instructions say so."
 }
