@@ -247,3 +247,75 @@ func TestTomlStringParsesBack(t *testing.T) {
 		}
 	}
 }
+
+func TestStartScreen(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name, screen, kind, root string
+	}{
+		{"worktree", `
+  Folder access
+
+  /private/tmp/trust/wt
+
+  Note: You’re in a subdirectory of a Git project. Trusting will apply to the repository root:
+  /private/tmp/trust/repo
+
+  Trust this folder? Codex can read, edit, and run files here, subject to your permission settings.
+
+› 1. Trust and continue
+  2. Back to Agent Command Center
+`, ScreenFolder, "/private/tmp/trust/repo"},
+		{"wrapped", `
+  Folder access
+  /private/tmp/trust/wt
+  Note: You’re in a subdirectory of a Git project. Trusting will apply to the
+  repository root:
+  /private/tmp/claude-502/s/813421136285/scratchpad/trust/a-very-long-reposit
+  ory-name
+  Trust this folder? Codex can read, edit, and run files here, subject to your
+`, ScreenFolder, "/private/tmp/claude-502/s/813421136285/scratchpad/trust/a-very-long-repository-name"},
+		{"repo root", `
+  Folder access
+  /Users/me/repo
+  Trust this folder? Codex can read, edit, and run files here.
+› 1. Trust and continue
+`, ScreenFolder, "/Users/me/repo"},
+		{"note without a root", `
+  Folder access
+  /Users/me/repo/sub
+  Note: Codex says something new here.
+  Trust this folder?
+`, ScreenFolder, "/Users/me/repo/sub"},
+		{"spaces", `
+  Folder access
+  /Users/me/my repo
+  Trust this folder?
+`, ScreenFolder, "/Users/me/my repo"},
+		{"home", `
+  Folder access
+  ~/repo
+  Trust this folder?
+`, ScreenFolder, home + "/repo"},
+		{"hooks", `
+  Hooks need review
+  2 hooks are new or changed.
+  Hooks can run outside the sandbox after you trust them.
+› 1. Review hooks
+  2. Trust all and continue
+`, ScreenHooks, ""},
+		{"main screen", `
+  >_ OpenAI Codex (v0.178.0)
+     /Users/me/repo
+› Ask Codex to do anything
+`, "", ""},
+	}
+	for _, c := range cases {
+		if kind, root := StartScreen(c.screen); kind != c.kind || root != c.root {
+			t.Errorf("%s: got %q %q, want %q %q", c.name, kind, root, c.kind, c.root)
+		}
+	}
+}

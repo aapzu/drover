@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/aapzu/drover/internal/config"
+	"github.com/aapzu/drover/internal/harness"
 	"github.com/aapzu/drover/internal/store"
 )
 
@@ -29,6 +30,8 @@ func TestStatusDescribesWhatTheAgentIsDoing(t *testing.T) {
 		{"idle elsewhere", session(store.StatusExternal, store.ActivityIdle), "↗ idle elsewhere", ""},
 		{"needs you", session(store.StatusRunning, store.ActivityPermission), "◆ needs you", ""},
 		{"starting", session(store.StatusRunning, store.ActivityStarting), "starting", "waiting to start"},
+		{"asks to trust its folder", &store.Session{Status: store.StatusRunning, Activity: store.ActivityStarting, Blocked: harness.TrustFolder, UpdatedAt: time.Now().Add(-time.Minute)}, "◆ trust folder", "waiting to start"},
+		{"asks to trust its hooks", &store.Session{Status: store.StatusRunning, Activity: store.ActivityStarting, Blocked: harness.TrustHooks, UpdatedAt: time.Now()}, "◆ trust hooks", "starting"},
 		{"never reported starting", &store.Session{Status: store.StatusRunning, Activity: store.ActivityStarting, UpdatedAt: time.Now().Add(-time.Minute)}, "◆ waiting to start", "starting"},
 		{"idle", session(store.StatusRunning, store.ActivityIdle), "● idle", "background"},
 		{"waiting for you", &store.Session{Status: store.StatusRunning, Activity: store.ActivityIdle, AsksYou: true}, "◆ waiting for you", "● idle"},
@@ -214,5 +217,25 @@ func TestColumnWithMoreCardsThanRoomFollowsTheSelection(t *testing.T) {
 	}
 	if h := l.hitTest(m, 3, firstCardY(m)); h.kind != hitCard || h.task.ID != m.snap.Tasks[box.first].ID {
 		t.Errorf("a click on the top row hits %+v, want the first card in view, %s", h, m.snap.Tasks[box.first].ID)
+	}
+}
+
+func TestAnAgentAskingToTrustItsFolderAsksOnceOnTheBoard(t *testing.T) {
+	m := testModel(120, 40, 1, 2)
+	snap := m.snap
+	blocked := func(t *store.Task) {
+		t.Agent = harness.Codex
+		t.Sessions = map[string]*store.Session{store.MainSession: {Agent: harness.Codex, Status: store.StatusRunning, Activity: store.ActivityStarting, Blocked: harness.TrustFolder, BlockedRoot: "/repo"}}
+	}
+	blocked(snap.Tasks[0])
+	m.applySnap(snap)
+	if m.mode != modeConfirm || !strings.Contains(m.confirmText, "Codex asks to trust /repo") || !m.confirmExact {
+		t.Fatalf("mode %v, prompt %q", m.mode, m.confirmText)
+	}
+	m.mode = modeBoard
+	blocked(snap.Tasks[1])
+	m.applySnap(snap)
+	if m.mode != modeBoard {
+		t.Errorf("asked again about a folder already asked about: %q", m.confirmText)
 	}
 }

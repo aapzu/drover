@@ -443,12 +443,17 @@ type any other. `drover add --agent codex` does the same from the shell.
   in place, so moving a card to a column with another mode resumes it in a new
   process.
 - **Hooks**: drover passes its hooks to Codex with `-c` on every launch. The
-  first time, Codex asks you to review them; attach to the card and choose to
-  trust them. The command is the same for every card, so it asks once. Codex also
-  asks before it works in a directory it doesn't know, such as a new worktree.
-  When a Codex card reports nothing for 20 seconds, drover tells you that it
-  waits for you. In drover's sessions these hooks replace hooks for the same
-  events that you define inline in `config.toml`.
+  first time, Codex asks you to review them: the card shows `◆ trust hooks`, so
+  attach and choose to trust them all. The command is the same for every card,
+  so Codex asks again only when drover's path or its hooks change. In drover's
+  sessions these hooks replace hooks for the same events that you define inline
+  in `config.toml`.
+- **Folder trust**: Codex asks before it works in a repository it doesn't trust
+  yet. It saves the answer for the whole repository, worktrees included, so only
+  the first card asks. The card shows `◆ trust folder` and drover offers to
+  answer for you when the folder is the board's repository; otherwise attach and
+  answer it. When a Codex card reports nothing for 20 seconds and its screen asks
+  nothing drover knows, drover tells you that it waits for you.
 - **Panes**: drover runs Codex without its workspace (`--disable
   tui_workspace`), so the agents list and the side panes don't open in a card.
 - **Instructions**: drover gives Codex its board prompt as

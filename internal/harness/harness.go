@@ -72,7 +72,16 @@ type Harness interface {
 	ResumeCommand(id string) string
 	// Models are the models to offer for a new card.
 	Models(ctx context.Context) ([]string, error)
+	// StartScreen reports the question, TrustFolder or TrustHooks, that the
+	// agent's screen asks before it reports its session, and for TrustFolder
+	// the directory it would trust, without whitespace.
+	StartScreen(screen string) (kind, root string)
 }
+
+const (
+	TrustFolder = codex.ScreenFolder
+	TrustHooks  = codex.ScreenHooks
+)
 
 // For returns the harness called name, "" being Claude Code. An unknown name,
 // such as one a newer drover saved, gets a harness that runs nothing.
@@ -141,6 +150,8 @@ func (claudeHarness) Models(context.Context) ([]string, error) {
 	return []string{"opus", "sonnet", "haiku"}, nil
 }
 
+func (claudeHarness) StartScreen(string) (string, string) { return "", "" }
+
 type codexHarness struct{}
 
 func (codexHarness) Name() string { return Codex }
@@ -190,6 +201,8 @@ func (codexHarness) ResumeCommand(id string) string { return "codex resume " + i
 
 func (codexHarness) Models(ctx context.Context) ([]string, error) { return codex.Models(ctx) }
 
+func (codexHarness) StartScreen(screen string) (string, string) { return codex.StartScreen(screen) }
+
 type unknownHarness string
 
 func (h unknownHarness) Name() string { return string(h) }
@@ -217,3 +230,5 @@ func (h unknownHarness) Ask(context.Context, string, string, string) (string, er
 func (h unknownHarness) ResumeCommand(id string) string { return string(h) + " " + id }
 
 func (unknownHarness) Models(context.Context) ([]string, error) { return nil, nil }
+
+func (unknownHarness) StartScreen(string) (string, string) { return "", "" }

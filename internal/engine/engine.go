@@ -2177,6 +2177,7 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch harness.L
 	s.ScheduleScan, s.ScheduleScanPath = 0, ""
 	s.SpawnedAt = time.Now()
 	s.Resumed = launch.Resume
+	s.Blocked, s.BlockedRoot = "", ""
 	spawned, offset := s.SpawnedAt, s.EventsOffset
 	e.touch()
 	env := map[string]string{
@@ -2232,23 +2233,132 @@ func sessionAgent(owner *store.Task, s *store.Session, fresh bool) string {
 // to report one before drover asks you to look.
 var sessionStartWait = 20 * time.Second
 
-// awaitSessionStart tells you when the agent spawned at spawned has reported
-// nothing past offset after sessionStartWait. Codex holds its hooks until you
-// trust them, and asks before it works in a directory it doesn't know.
+// startScreenPoll is how often awaitSessionStart reads the agent's screen.
+var startScreenPoll = 500 * time.Millisecond
+
+// awaitSessionStart watches the screen of the agent spawned at spawned until
+// it reports past offset, and tells you what it asks there. Codex asks before
+// it works in a folder it doesn't trust, and holds its hooks until you trust
+// them. When the screen asks nothing drover knows for sessionStartWait, it
+// tells you to look and stops watching. A question left waiting is read less
+// often.
 func (e *Engine) awaitSessionStart(t *store.Task, s *store.Session, spawned time.Time, offset int64) {
-	select {
-	case <-e.stopping.Done():
-		return
-	case <-time.After(sessionStartWait):
+	current := func() bool {
+		return s.Status == store.StatusRunning && s.SpawnedAt.Equal(spawned) && s.EventsOffset == offset
 	}
-	e.with(func() {
-		if s.Status != store.StatusRunning || !s.SpawnedAt.Equal(spawned) || s.EventsOffset != offset {
+	quietSince, wait := time.Now(), min(startScreenPoll, sessionStartWait)
+	var seenKind, seenRoot string
+	for {
+		select {
+		case <-e.stopping.Done():
+			return
+		case <-time.After(wait):
+		}
+		e.mu.Lock()
+		ok, name, agent := current(), s.Tmux, s.Agent
+		e.mu.Unlock()
+		if !ok {
 			return
 		}
-		t.AddLog("The agent hasn't reported anything. It may be asking you to trust this directory or drover's hooks: attach and trust them. " +
-			"If it still reports nothing, check that its hooks can run `drover hook-env` (the board's binary, or drover on PATH)")
-		e.alert(t, alertNeedsYou, "needs you: the agent waits for you to trust its directory or hooks")
-	})
+		screen, err := tmux.Screen(name)
+		if err != nil {
+			continue
+		}
+		kind, root := harness.For(agent).StartScreen(screen)
+		stop := false
+		e.track(func() {
+			if !current() {
+				stop = true
+				return
+			}
+			if kind == seenKind && root == seenRoot {
+				if kind != "" {
+					wait = min(2*wait, 8*startScreenPoll)
+				} else if time.Since(quietSince) >= sessionStartWait {
+					stop = true
+					t.AddLog("The agent hasn't reported anything. It may be asking you something: attach and answer it. " +
+						"If it still reports nothing, check that its hooks can run `drover hook-env` (the board's binary, or drover on PATH)")
+					e.alert(t, alertNeedsYou, "needs you: the agent hasn't started")
+					e.touch()
+				}
+				return
+			}
+			seenKind, seenRoot = kind, root
+			wait, quietSince = startScreenPoll, time.Now()
+			s.Blocked, s.BlockedRoot = kind, ""
+			e.touch()
+			switch kind {
+			case harness.TrustFolder:
+				// The board answers only for its own directory: Codex may ask
+				// about a parent repository instead.
+				if board, err := filepath.EvalSymlinks(e.Root); err == nil && root == board {
+					s.BlockedRoot = root
+				}
+				t.AddLog(fmt.Sprintf("The agent asks to trust %s before it starts. Trust it from the board, or attach and answer it", cmp.Or(root, "its folder")))
+				e.alertAbout(t, alertNeedsYou, kind+root, "needs you: trust "+cmp.Or(root, "its folder"))
+			case harness.TrustHooks:
+				t.AddLog("The agent asks you to review drover's hooks before it starts: attach and choose to trust them all")
+				e.alertAbout(t, alertNeedsYou, kind, "needs you: trust drover's hooks")
+			}
+		})
+		if stop {
+			return
+		}
+	}
+}
+
+// TrustFolder answers Trust for every agent whose screen asks to trust root,
+// the board's directory, and the agent saves it.
+func (e *Engine) TrustFolder(root string) error {
+	var askers []*store.Task
+	e.mu.Lock()
+	for _, t := range e.state.Tasks {
+		for _, s := range t.Sessions {
+			if s.Status == store.StatusRunning && s.Blocked == harness.TrustFolder && s.BlockedRoot == root {
+				askers = append(askers, t.Clone())
+				break
+			}
+		}
+	}
+	e.mu.Unlock()
+	answered := 0
+	var errs []error
+	for _, t := range askers {
+		for _, s := range t.Sessions {
+			if s.Blocked != harness.TrustFolder || s.BlockedRoot != root {
+				continue
+			}
+			ok, err := answerTrust(s, root)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("#%d: %w", t.Number, err))
+			} else if ok {
+				answered++
+				e.logf(e.taskByID(t.ID), "Trusted %s for %s", root, harness.For(s.Agent).Name())
+			}
+		}
+	}
+	if root == "" || answered == 0 && len(errs) == 0 {
+		return fmt.Errorf("no agent asks to trust %s any more", cmp.Or(root, "the board's directory"))
+	}
+	return errors.Join(errs...)
+}
+
+// answerTrust picks Trust on s's folder question about root, unless the
+// screen no longer asks it.
+func answerTrust(s *store.Session, root string) (bool, error) {
+	if err := tmux.SendKey(s.Tmux, "1"); err != nil {
+		return false, err
+	}
+	// "1" only picks the option. Check again before Enter confirms it: you
+	// may have answered the question yourself.
+	screen, err := tmux.Screen(s.Tmux)
+	if err != nil {
+		return false, err
+	}
+	if kind, asks := harness.For(s.Agent).StartScreen(screen); kind != harness.TrustFolder || asks != root {
+		return false, nil
+	}
+	return true, tmux.SendKey(s.Tmux, "Enter")
 }
 
 func describeLaunch(agent string, l harness.Launch) string {

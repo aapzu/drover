@@ -142,6 +142,7 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 	if len(events) == 0 {
 		return nil
 	}
+	s.Blocked, s.BlockedRoot = "", ""
 	s.UpdatedAt = time.Now()
 	taskID, visit := t.ID, t.Visit
 	var out []func()
