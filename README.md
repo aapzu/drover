@@ -462,10 +462,11 @@ type any other. `drover add --agent codex` does the same from the shell.
   `sonnet` by default. The assistant runs on Claude Code.
 
 Not on Codex yet: importing Codex sessions, token usage, holding a plan until its
-worktree is ready, background tasks and scheduled runs. drover also can't tell
-when you resume a Codex session outside the board, so after `drover` hands one
-off, quit it before you start the card again, or two processes share the
-conversation.
+worktree is ready and background tasks. A Codex card never
+[polls](#polling-agents): Codex has no tool to schedule its own runs, and its
+scheduled tasks run in the Codex app. drover also can't tell when you resume a
+Codex session outside the board, so after `drover` hands one off, quit it before
+you start the card again, or two processes share the conversation.
 
 ## Automations
 

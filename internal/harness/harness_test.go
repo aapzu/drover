@@ -21,6 +21,9 @@ func TestFor(t *testing.T) {
 	if !Valid("") || !Valid(Codex) || Valid("other") {
 		t.Error("Valid takes the harness names and the default")
 	}
+	if !For(Claude).Schedules() || For(Codex).Schedules() || unknown.Schedules() {
+		t.Error("only Claude Code schedules its own runs")
+	}
 }
 
 func TestClaudeTranscriptFollowsTheReportedFolder(t *testing.T) {

@@ -401,7 +401,7 @@ func (e *Engine) scheduleScans() []func() {
 	var out []func()
 	for _, t := range e.state.Tasks {
 		for key, s := range t.Sessions {
-			if s.Status != store.StatusRunning {
+			if s.Status != store.StatusRunning || !harness.For(s.Agent).Schedules() {
 				continue
 			}
 			path := e.transcriptOf(t, s)
