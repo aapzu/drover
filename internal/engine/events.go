@@ -152,6 +152,9 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 		if s.AgentSessionID == "" && ev.SessionID != "" {
 			s.AgentSessionID = ev.SessionID
 		}
+		// A subagent that works on after its parent's turn ended doesn't make the
+		// agent busy.
+		working := ev.AgentID == "" || s.Activity != store.ActivityIdle
 		switch ev.Name {
 		case "SessionStart":
 			if ev.Source == "startup" && s.Started && ev.SessionID != s.AgentSessionID {
@@ -218,10 +221,14 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 				}
 			}
 		case "PreToolUse":
-			s.HookStops = 0
-			s.Activity = store.ActivityThinking
+			if working {
+				s.HookStops = 0
+				s.Activity = store.ActivityThinking
+			}
 		case "PostToolUse":
-			s.Activity = store.ActivityThinking
+			if working {
+				s.Activity = store.ActivityThinking
+			}
 			if c, ok := ev.ScheduleCall(time.Now()); ok {
 				s.ApplySchedule(c)
 			}
@@ -246,7 +253,15 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 				e.alert(t, alertNeedsYou, "needs you: permission requested")
 			}
 		case "PostToolUseFailure":
-			s.Activity = store.ActivityThinking
+			if working {
+				s.Activity = store.ActivityThinking
+			}
+		case "SubagentStart":
+			if ev.AgentID != "" && !slices.Contains(s.Background, ev.AgentID) {
+				s.Background = append(s.Background, ev.AgentID)
+			}
+		case "SubagentStop":
+			s.Background = slices.DeleteFunc(s.Background, func(id string) bool { return id == ev.AgentID })
 		case "Notification":
 			// One after Stop, such as the auto-mode setup proposal, blocks nothing.
 			if ev.NotificationType == "permission_prompt" && s.Activity == store.ActivityThinking {
@@ -273,8 +288,8 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 			out = append(out, e.stopTurn(t, key, s, ev)...)
 		}
 		// Claude moves the transcript when the agent enters a worktree, so follow
-		// the path of the latest event.
-		if ev.TranscriptPath != "" {
+		// the path of the latest event. A Codex subagent's events name its own.
+		if ev.TranscriptPath != "" && ev.AgentID == "" {
 			s.TranscriptPath = ev.TranscriptPath
 		}
 	}
@@ -367,13 +382,13 @@ func (e *Engine) backgroundScans() []func() {
 			if _, scanning := e.backgroundScanning.LoadOrStore(s, true); scanning {
 				continue
 			}
-			taskID, offset := t.ID, s.BackgroundScan
+			taskID, offset, h := t.ID, s.BackgroundScan, harness.For(s.Agent)
 			if s.BackgroundScanPath != path {
 				offset = 0
 			}
 			out = append(out, func() {
 				defer e.backgroundScanning.Delete(s)
-				done, next, err := claude.BackgroundDone(path, offset)
+				done, next, err := h.BackgroundDone(path, offset)
 				if err != nil {
 					return
 				}

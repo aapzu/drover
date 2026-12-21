@@ -257,6 +257,8 @@ type Event struct {
 	IsInterrupt          bool   `json:"is_interrupt"`
 	PermissionMode       string `json:"permission_mode"`
 	Error                string `json:"error"`
+	// AgentID is set on the events of a subagent, and on its start and stop.
+	AgentID string `json:"agent_id"`
 	// ToolInput stays raw: other tools put any type in the fields a typed struct
 	// would name, and ReadEvents drops an event that fails to decode.
 	ToolInput       json.RawMessage  `json:"tool_input"`
@@ -450,7 +452,7 @@ func ScreenMode(screen string) string {
 // A trailing partial line is left for the next read.
 func ReadEvents(path string, offset int64) ([]Event, int64, error) {
 	var events []Event
-	offset, err := readLines(path, offset, func(line []byte) {
+	offset, err := ReadLines(path, offset, func(line []byte) {
 		var ev Event
 		if json.Unmarshal(line, &ev) == nil && ev.Name != "" {
 			events = append(events, ev)
@@ -463,7 +465,7 @@ func ReadEvents(path string, offset int64) ([]Event, int64, error) {
 // the transcript after offset, and the new offset.
 func TranscriptPRs(path string, offset int64) ([]string, int64, error) {
 	var urls []string
-	offset, err := readLines(path, offset, func(line []byte) {
+	offset, err := ReadLines(path, offset, func(line []byte) {
 		if !bytes.Contains(line, []byte(`"gitOperation"`)) {
 			return
 		}
@@ -494,7 +496,7 @@ var taskNoticeID = regexp.MustCompile(`<(?:tool-use-id|task-id)>([^<]+)</(?:tool
 // completion notice was written after offset, and the new offset.
 func BackgroundDone(path string, offset int64) ([]string, int64, error) {
 	var ids []string
-	offset, err := readLines(path, offset, func(line []byte) {
+	offset, err := ReadLines(path, offset, func(line []byte) {
 		if !bytes.Contains(line, []byte("<task-notification>")) {
 			return
 		}
@@ -505,9 +507,9 @@ func BackgroundDone(path string, offset int64) ([]string, int64, error) {
 	return ids, offset, err
 }
 
-// readLines calls fn with each complete line after offset and returns the
+// ReadLines calls fn with each complete line after offset and returns the
 // new offset. A trailing partial line is left for the next read.
-func readLines(path string, offset int64, fn func([]byte)) (int64, error) {
+func ReadLines(path string, offset int64, fn func([]byte)) (int64, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {

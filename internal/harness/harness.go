@@ -64,6 +64,9 @@ type Harness interface {
 	MovesTranscript() bool
 	LastAssistantText(transcript string) string
 	Interrupted(transcript string, after time.Time) bool
+	// BackgroundDone returns the ids of background tasks the transcript records
+	// as finished after offset, and the new offset.
+	BackgroundDone(transcript string, offset int64) ([]string, int64, error)
 	// ListsRunning reports whether Running lists the harness's live sessions;
 	// otherwise it returns nil.
 	ListsRunning() bool
@@ -128,6 +131,10 @@ func (claudeHarness) Interrupted(path string, after time.Time) bool {
 	return claude.Interrupted(path, after)
 }
 
+func (claudeHarness) BackgroundDone(path string, offset int64) ([]string, int64, error) {
+	return claude.BackgroundDone(path, offset)
+}
+
 func (claudeHarness) ListsRunning() bool              { return true }
 func (claudeHarness) Running() map[string]claude.Live { return claude.Running() }
 
@@ -179,6 +186,10 @@ func (codexHarness) Interrupted(path string, after time.Time) bool {
 	return codex.Interrupted(path, after)
 }
 
+func (codexHarness) BackgroundDone(path string, offset int64) ([]string, int64, error) {
+	return codex.BackgroundDone(path, offset)
+}
+
 func (codexHarness) ListsRunning() bool              { return false }
 func (codexHarness) Running() map[string]claude.Live { return nil }
 
@@ -209,6 +220,10 @@ func (unknownHarness) LastAssistantText(string) string         { return "" }
 func (unknownHarness) Interrupted(string, time.Time) bool      { return false }
 func (unknownHarness) ListsRunning() bool                      { return false }
 func (unknownHarness) Running() map[string]claude.Live         { return nil }
+
+func (unknownHarness) BackgroundDone(_ string, offset int64) ([]string, int64, error) {
+	return nil, offset, nil
+}
 
 func (h unknownHarness) Ask(context.Context, string, string, string) (string, error) {
 	return "", h.Prepare(Launch{})

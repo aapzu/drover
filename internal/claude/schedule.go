@@ -131,7 +131,7 @@ func TranscriptSchedules(path string, offset int64) ([]ScheduleCall, int64, erro
 	pending := map[string]pendingSchedule{}
 	userSince := false
 	pos := offset
-	end, err := readLines(path, offset, func(line []byte) {
+	end, err := ReadLines(path, offset, func(line []byte) {
 		start := pos
 		pos += int64(len(line))
 		if len(pending) == 0 && !slices.ContainsFunc(scheduleTools, func(name []byte) bool { return bytes.Contains(line, name) }) {

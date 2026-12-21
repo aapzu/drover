@@ -26,7 +26,7 @@ import (
 // Codex asks you to trust it only once.
 const EventsVar = "DROVER_EVENTS"
 
-var hookEvents = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop"}
+var hookEvents = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop", "SubagentStart", "SubagentStop"}
 
 type Launch struct {
 	Exe            string
@@ -216,6 +216,35 @@ func Interrupted(path string, after time.Time) bool {
 		}
 	}
 	return false
+}
+
+// BackgroundDone returns the ids of the subagents the rollout recorded as
+// finished after offset, and the new offset. An interrupted subagent fires no
+// SubagentStop, so this is how drover learns it ended.
+func BackgroundDone(path string, offset int64) ([]string, int64, error) {
+	var ids []string
+	offset, err := claude.ReadLines(path, offset, func(line []byte) {
+		if !bytes.Contains(line, []byte(`"SubAgentActivity"`)) {
+			return
+		}
+		var l struct {
+			Payload struct {
+				Type string `json:"type"`
+				Item struct {
+					Type          string `json:"type"`
+					Kind          string `json:"kind"`
+					AgentThreadID string `json:"agent_thread_id"`
+				} `json:"item"`
+			} `json:"payload"`
+		}
+		if json.Unmarshal(line, &l) != nil || l.Payload.Type != "item_completed" {
+			return
+		}
+		if it := l.Payload.Item; it.Type == "SubAgentActivity" && it.Kind != "started" && it.AgentThreadID != "" {
+			ids = append(ids, it.AgentThreadID)
+		}
+	})
+	return ids, offset, err
 }
 
 func lastLine(s string) string { return s[strings.LastIndexByte(s, '\n')+1:] }
