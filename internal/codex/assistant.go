@@ -8,12 +8,15 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/BurntSushi/toml"
 )
 
 // Assistant is the board's assistant on Codex. Its sandbox may read anything
 // but write only StateDir and the temp directories, and reach only Hosts.
 type Assistant struct {
 	Exe          string
+	Dir          string
 	StateDir     string
 	Hosts        []string
 	Tools        []string
@@ -83,11 +86,23 @@ func (a Assistant) args(approval string) []string {
 		"-c", `web_search="disabled"`,
 		"-c", `shell_environment_policy.set.GIT_OPTIONAL_LOCKS="0"`,
 	)
-	args = append(args, mcpArgs(slices.Sorted(maps.Keys(loadConfig().MCPServers)), a.Tools)...)
+	args = append(args, mcpArgs(a.mcpServers(), a.Tools)...)
 	if prompt := WithOwnInstructions(a.SystemPrompt); prompt != "" {
 		args = append(args, "-c", "developer_instructions="+tomlString(prompt))
 	}
 	return args
+}
+
+// mcpServers are the servers of your config.toml and of the repo's
+// .codex/config.toml, which Codex loads in a trusted project.
+func (a Assistant) mcpServers() []string {
+	var project userConfig
+	if a.Dir != "" {
+		toml.DecodeFile(filepath.Join(a.Dir, ".codex", "config.toml"), &project)
+	}
+	names := slices.Concat(slices.Collect(maps.Keys(loadConfig().MCPServers)), slices.Collect(maps.Keys(project.MCPServers)))
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 func inlineTable(m map[string]string) string {

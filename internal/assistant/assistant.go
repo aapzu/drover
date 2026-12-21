@@ -272,6 +272,7 @@ func agentOf(board *config.Board) string {
 func codexAssistant(exe, root string, board *config.Board) codex.Assistant {
 	return codex.Assistant{
 		Exe:          exe,
+		Dir:          root,
 		StateDir:     store.Dir(root),
 		Hosts:        ghHosts,
 		Tools:        board.AssistantTools,
@@ -599,16 +600,26 @@ func sessionFileOf(codexAgent bool) string {
 func codexEventsPath(dir string) string { return filepath.Join(dir, codexEventsFile) }
 
 // codexIDFrom is the Codex conversation of the board whose state is in dir:
-// the last one the panel's hooks reported, else the one drover ask saved.
+// the last one the panel's hooks reported, else the one drover ask saved,
+// skipping those Codex has no rollout for, such as a panel closed before its
+// first message.
 func codexIDFrom(dir string) string {
 	events, _, _ := claude.ReadEvents(codexEventsPath(dir), 0)
+	var ids []string
 	for i := len(events) - 1; i >= 0; i-- {
 		if events[i].Name == "SessionStart" && events[i].SessionID != "" {
-			return events[i].SessionID
+			ids = append(ids, events[i].SessionID)
 		}
 	}
-	id, _ := loadIDFrom(dir, codexSessionFile)
-	return id
+	if id, _ := loadIDFrom(dir, codexSessionFile); id != "" {
+		ids = append(ids, id)
+	}
+	for _, id := range ids {
+		if codex.RolloutPath(id) != "" {
+			return id
+		}
+	}
+	return ""
 }
 
 func loadIDFrom(dir, file string) (string, error) {
@@ -628,7 +639,7 @@ func loadIDFrom(dir, file string) (string, error) {
 func conversation(root string, codexAgent bool) (id string, resume bool, err error) {
 	if codexAgent {
 		id = codexIDFrom(store.Dir(root))
-		return id, codex.RolloutPath(id) != "", nil
+		return id, id != "", nil
 	}
 	if id, err = loadIDFrom(store.Dir(root), sessionFile); err != nil || id == "" {
 		return "", false, err

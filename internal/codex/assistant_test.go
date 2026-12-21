@@ -135,13 +135,23 @@ func TestAssistantMCPServers(t *testing.T) {
 	a := testAssistant(t)
 	a.Tools = []string{"mcp__slack__read_channel", "mcp__slack__search", "mcp__github__*", "mcp__docs"}
 	config := "[mcp_servers.slack]\ncommand = \"s\"\n[mcp_servers.github]\ncommand = \"g\"\n[mcp_servers.linear]\ncommand = \"l\"\n[mcp_servers.docs]\nurl = \"https://d\"\n"
-	os.WriteFile(filepath.Join(os.Getenv("CODEX_HOME"), "config.toml"), []byte(config), 0o644)
+	if err := os.WriteFile(filepath.Join(os.Getenv("CODEX_HOME"), "config.toml"), []byte(config), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.Dir = t.TempDir()
+	os.MkdirAll(filepath.Join(a.Dir, ".codex"), 0o755)
+	if err := os.WriteFile(filepath.Join(a.Dir, ".codex", "config.toml"), []byte("[mcp_servers.repo_only]\ncommand = \"r\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	servers, _ := overrides(t, a.PanelArgv("", false))["mcp_servers"].(map[string]any)
 	if got := dig(servers, "slack", "enabled_tools"); !slices.Equal(anyStrings(got), []string{"read_channel", "search"}) {
 		t.Errorf("slack tools %v", got)
 	}
 	if dig(servers, "linear", "enabled") != false {
 		t.Errorf("a server assistantTools doesn't name stays on: %v", servers["linear"])
+	}
+	if dig(servers, "repo_only", "enabled") != false {
+		t.Errorf("the repo's own server stays on: %v", servers["repo_only"])
 	}
 	for _, s := range []string{"github", "docs"} {
 		if servers[s] != nil {

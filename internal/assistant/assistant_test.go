@@ -1316,6 +1316,18 @@ func codexRollout(t *testing.T, id string) {
 	}
 }
 
+// writeEvents records the panel's SessionStart hooks reporting ids, in order.
+func writeEvents(t *testing.T, root string, ids ...string) {
+	t.Helper()
+	var lines string
+	for _, id := range ids {
+		lines += `{"hook_event_name":"SessionStart","session_id":"` + id + `"}` + "\n"
+	}
+	if err := os.WriteFile(codexEventsPath(store.Dir(root)), []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // fakeCodexExec answers every codex exec with answer, reporting thread as new.
 func fakeCodexExec(t *testing.T, answer, thread string) *[]call {
 	t.Helper()
@@ -1348,7 +1360,7 @@ func TestCodexPanelResumesWhatItsHooksReported(t *testing.T) {
 	if p.dirs[0] != root {
 		t.Errorf("the panel runs in %s, want the repo", p.dirs[0])
 	}
-	os.WriteFile(events, []byte(`{"hook_event_name":"SessionStart","session_id":"`+cx1+`"}`+"\n"), 0o644)
+	writeEvents(t, root, cx1)
 	codexRollout(t, cx1)
 	p.live = false
 	if _, err := Start(root, "/bin/drover", codexBoard); err != nil {
@@ -1361,7 +1373,7 @@ func TestCodexPanelResumesWhatItsHooksReported(t *testing.T) {
 
 func TestCodexPanelStartsOverWithoutARollout(t *testing.T) {
 	root := codexRoot(t)
-	os.WriteFile(codexEventsPath(store.Dir(root)), []byte(`{"hook_event_name":"SessionStart","session_id":"`+cxGone+`"}`+"\n"), 0o644)
+	writeEvents(t, root, cxGone)
 	p := fakePanel(t)
 	if _, err := Start(root, "/bin/drover", codexBoard); err != nil {
 		t.Fatal(err)
@@ -1379,7 +1391,7 @@ func TestCodexAsk(t *testing.T) {
 		t.Fatalf("Ask = %q, %v", got, err)
 	}
 	first := (*calls)[0]
-	if !slices.Equal(first.argv[:3], []string{"codex", "exec", "--json"}) || first.stdin != "what's on the board?" || first.dir != root {
+	if !slices.Equal(first.argv[:3], []string{"codex", "exec", "--json"}) || first.stdin != "what's on the board?" || first.dir != root || slices.Contains(first.argv, "-m") {
 		t.Errorf("first question: %+v", first)
 	}
 	if id, _ := loadIDFrom(store.Dir(root), codexSessionFile); id != cx7 {
@@ -1409,7 +1421,7 @@ func TestCodexAskWithoutThreadID(t *testing.T) {
 func TestCodexAskNewForgetsThePanelsConversation(t *testing.T) {
 	root := codexRoot(t)
 	events := codexEventsPath(store.Dir(root))
-	os.WriteFile(events, []byte(`{"hook_event_name":"SessionStart","session_id":"`+cx1+`"}`+"\n"), 0o644)
+	writeEvents(t, root, cx1)
 	codexRollout(t, cx1)
 	calls := fakeCodexExec(t, "ok", cx2)
 	if _, err := Ask(context.Background(), root, "/bin/drover", "q", true); err != nil {
@@ -1421,6 +1433,7 @@ func TestCodexAskNewForgetsThePanelsConversation(t *testing.T) {
 	if _, err := os.Stat(events); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the panel's events survive --new: %v", err)
 	}
+	codexRollout(t, cx2)
 	if got := codexIDFrom(store.Dir(root)); got != cx2 {
 		t.Errorf("conversation %q, want cx2", got)
 	}
@@ -1439,6 +1452,7 @@ func TestSwitchingHarnessDoesNotResumeTheOthersID(t *testing.T) {
 	if sessionID(root) != savedID {
 		t.Error("Claude's conversation was dropped")
 	}
+	codexRollout(t, cx3)
 	if ids := AllSessionIDs(root); !slices.Contains(ids, savedID) || !slices.Contains(ids, cx3) {
 		t.Errorf("AllSessionIDs = %v", ids)
 	}
@@ -1460,5 +1474,83 @@ func TestAssistantFollowsDefaultAgent(t *testing.T) {
 	}
 	if got := agentOf(&config.Board{DefaultAgent: "codex", Assistant: &config.HelperAgent{Agent: "claude"}}); got != "claude" {
 		t.Errorf("assistant.agent wins: %q", got)
+	}
+}
+
+func TestCodexAskIsNotShadowedByALostPanelConversation(t *testing.T) {
+	root := codexRoot(t)
+	writeEvents(t, root, cxGone)
+	calls := fakeCodexExec(t, "ok", cx7)
+	if _, err := Ask(context.Background(), root, "/bin/drover", "q", false); err != nil {
+		t.Fatal(err)
+	}
+	codexRollout(t, cx7)
+	if _, err := Ask(context.Background(), root, "/bin/drover", "again", false); err != nil {
+		t.Fatal(err)
+	}
+	if argv := (*calls)[1].argv; !slices.Contains(argv, "resume") || !slices.Contains(argv, cx7) {
+		t.Errorf("second question: %v", argv)
+	}
+}
+
+func TestCodexPanelResumesTheLastConversationItReported(t *testing.T) {
+	root := codexRoot(t)
+	codexRollout(t, cx1)
+	codexRollout(t, cx2)
+	events := `{"hook_event_name":"SessionStart","session_id":"` + cx1 + `"}
+{"hook_event_name":"PreToolUse","session_id":"` + cx3 + `"}
+{"hook_event_name":"SessionStart","session_id":"` + cx2 + `"}
+{"hook_event_name":"SessionStart","session_id":""}
+`
+	if err := os.WriteFile(codexEventsPath(store.Dir(root)), []byte(events), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := codexIDFrom(store.Dir(root)); got != cx2 {
+		t.Errorf("conversation %q, want the last SessionStart's", got)
+	}
+}
+
+func TestCodexRestartStartsOver(t *testing.T) {
+	root := codexRoot(t)
+	dir := store.Dir(root)
+	writeEvents(t, root, cx1)
+	if err := saveIn(root, codexSessionFile, cx2); err != nil {
+		t.Fatal(err)
+	}
+	codexRollout(t, cx1)
+	codexRollout(t, cx2)
+	p := fakePanel(t)
+	if err := Restart(root, "/bin/drover", codexBoard); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(p.calls[0], "resume") {
+		t.Errorf("N resumed: %v", p.calls[0])
+	}
+	for _, f := range []string{codexEventsPath(dir), filepath.Join(dir, codexSessionFile)} {
+		if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s survives a restart: %v", f, err)
+		}
+	}
+}
+
+func TestCodexAskFailure(t *testing.T) {
+	root := codexRoot(t)
+	orig := runAgent
+	t.Cleanup(func() { runAgent = orig })
+	runAgent = func(context.Context, string, []string, string) (string, error) {
+		return `{"type":"thread.started","thread_id":"` + cx7 + `"}`, errors.New("exit status 1: boom")
+	}
+	if _, err := Ask(context.Background(), root, "/bin/drover", "q", false); err == nil || strings.Contains(err.Error(), "--new") {
+		t.Errorf("a failed first question: %v", err)
+	}
+	if codexIDFrom(store.Dir(root)) != "" {
+		t.Error("a failed first question saved its conversation")
+	}
+	if err := saveIn(root, codexSessionFile, cx1); err != nil {
+		t.Fatal(err)
+	}
+	codexRollout(t, cx1)
+	if _, err := Ask(context.Background(), root, "/bin/drover", "q", false); err == nil || !strings.Contains(err.Error(), "drover ask --new") {
+		t.Errorf("a failed resumed question doesn't offer --new: %v", err)
 	}
 }

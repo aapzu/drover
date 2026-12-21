@@ -461,7 +461,8 @@ type any other. `drover add --agent codex` does the same from the shell.
   a model of that harness, so set `helper.agent` with it.
 - **`assistant`** picks the harness and model of the
   [assistant](#asking-the-board). It defaults to `defaultAgent`: Claude Code on
-  `sonnet`, or Codex on its default model. See
+  `sonnet`, or Codex on its default model. `assistant.model` is a model of that
+  harness, so set `assistant.agent` with it. See
   [the Codex assistant](#the-assistant-on-codex).
 
 Not on Codex yet: importing Codex sessions, token usage, holding a plan until its
@@ -970,7 +971,8 @@ evictions never suspend it.
   project's state directory, so a conversation switched inside Claude with
   `/clear` or `/resume` isn't tracked. Codex picks its own ids: the panel's
   SessionStart hook reports them, so a new conversation started inside Codex
-  is tracked, and Claude and Codex keep separate conversations.
+  is tracked. Claude and Codex each keep their own conversation, and `N` or
+  `--new` forgets both.
 
 What follows is the assistant on Claude Code; on Codex, see
 [below](#the-assistant-on-codex).
@@ -1054,9 +1056,12 @@ sandbox instead:
 - Web search, apps, plugins, browser and computer use, image generation,
   memories and goals are off. Of the MCP servers in your `config.toml`, it
   gets only the tools `assistantTools` names, as `mcp__<server>__<tool>`
-  (`mcp__<server>__*` for all of a server's tools); the other servers are off.
-  `assistantPlugins` are Claude Code plugins, so a board whose assistant runs
-  on Codex refuses them.
+  (`mcp__<server>__*` for all of a server's tools); the other servers there and
+  in the repo's `.codex/config.toml` are off. Servers from other config layers,
+  such as a profile or managed config, aren't turned off.
+  Codex takes exact tool names, so a pattern like `mcp__slack__read_*` is
+  refused there. `assistantPlugins` are Claude Code plugins, which Codex
+  ignores.
 - The first time, the panel asks you to trust drover's SessionStart hook and
   the repo directory, as a card does. Until you trust the hook, drover can't
   learn the panel's conversation, and the next panel starts a new one.
