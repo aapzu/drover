@@ -102,8 +102,6 @@ func TestStopTracksRunningBackgroundTasks(t *testing.T) {
 	}
 }
 
-// The events follow the order Codex 0.178 sent them in: the parent ends its
-// turn while its subagent works on.
 func TestSubagentHooksTrackBackgroundTasks(t *testing.T) {
 	const parent = "/rollouts/parent.jsonl"
 	s := &store.Session{Agent: harness.Codex, Activity: store.ActivityThinking, TranscriptPath: parent}

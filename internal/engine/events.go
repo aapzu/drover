@@ -157,11 +157,10 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 		case ev.AgentID == "":
 			s.AskingAgent = ""
 		case ev.AgentID == s.AskingAgent && ev.Name != "PermissionRequest":
-			// You answered the subagent, which leaves its agent idle again.
 			s.Activity, s.AskingAgent = store.ActivityIdle, ""
 		}
 		// A subagent that works on after its parent's turn ended doesn't make the
-		// agent busy; every write of Activity for a tool event checks this.
+		// agent busy.
 		working := ev.AgentID == "" || s.Activity != store.ActivityIdle && s.AskingAgent == ""
 		switch ev.Name {
 		case "SessionStart":
