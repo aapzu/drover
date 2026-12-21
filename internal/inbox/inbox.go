@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -183,6 +184,24 @@ func lockPath(root string) string { return filepath.Join(store.Dir(root), "board
 // Hold marks the board as open until release is called, or the process dies.
 // ok is false when another board holds it.
 func Hold(root string) (release func(), ok bool) {
+	return hold(root, func(fd int) (err error) {
+		for range 10 {
+			err = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB)
+			if !errors.Is(err, syscall.EWOULDBLOCK) {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		return err
+	})
+}
+
+// HoldWait is Hold that waits for another board to let go.
+func HoldWait(root string) (release func(), ok bool) {
+	return hold(root, func(fd int) error { return syscall.Flock(fd, syscall.LOCK_EX) })
+}
+
+func hold(root string, lock func(fd int) error) (release func(), ok bool) {
 	if err := os.MkdirAll(store.Dir(root), 0o755); err != nil {
 		return nil, false
 	}
@@ -190,18 +209,25 @@ func Hold(root string) (release func(), ok bool) {
 	if err != nil {
 		return nil, false
 	}
-	for range 10 {
-		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if !errors.Is(err, syscall.EWOULDBLOCK) {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if err != nil {
+	if err := lock(int(f.Fd())); err != nil {
 		f.Close()
 		return nil, false
 	}
-	return func() { f.Close() }, true
+	if f.Truncate(0) == nil {
+		f.WriteString(strconv.Itoa(os.Getpid()))
+	}
+	return func() { f.Truncate(0); f.Close() }, true
+}
+
+// Holder is the process id of the board holding the project, as Hold wrote
+// it. ok is false when the lock names none, as one from an older version.
+func Holder(root string) (pid int, ok bool) {
+	b, err := os.ReadFile(lockPath(root))
+	if err != nil {
+		return 0, false
+	}
+	pid, err = strconv.Atoi(strings.TrimSpace(string(b)))
+	return pid, err == nil && pid > 0
 }
 
 // Running reports whether a board is open for the project.

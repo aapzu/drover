@@ -980,12 +980,8 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if msg.confirm != nil && !prompting {
-			m.mode = modeConfirm
-			m.confirmText = msg.confirmText
 			confirm := msg.confirm
-			m.confirmAction = func(*Model) tea.Cmd { return confirm() }
-			m.confirmExact = msg.confirmExact
-			m.confirmShown = time.Now()
+			m.askOnItsOwn(msg.confirmText, msg.confirmExact, func(*Model) tea.Cmd { return confirm() })
 			return m, nil
 		}
 		var ext *engine.ExternalError
@@ -1005,6 +1001,15 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, cmd
 			}
 		}
+		return m, nil
+	case mergePlansMsg:
+		for _, p := range msg.plans {
+			if m.busy[p.id].at.Equal(msg.at) {
+				delete(m.busy, p.id)
+			}
+		}
+		m.applySnap(msg.snap)
+		m.confirmMerges(msg)
 		return m, nil
 	case takeOverDoneMsg:
 		m.applySnap(msg.snap)
@@ -1372,6 +1377,16 @@ func (m *Model) attach(id string) (tea.Cmd, bool) {
 	}), true
 }
 
+// askOnItsOwn opens a prompt that a command's result brings up rather than a
+// key, so keys within confirmGrace of it are ignored.
+func (m *Model) askOnItsOwn(text string, exact bool, action func(*Model) tea.Cmd) {
+	m.mode = modeConfirm
+	m.confirmText = text
+	m.confirmAction = action
+	m.confirmExact = exact
+	m.confirmShown = time.Now()
+}
+
 // confirmTakeOver asks to stop the task's agent in its other terminal, resume
 // it on the board and attach to it.
 func (m *Model) confirmTakeOver(id string, number, pid int) {
@@ -1472,16 +1487,17 @@ func mergeCard(eng merger, busy map[string]op, id string) tea.Cmd {
 			return actionDoneMsg{err: err}
 		}
 		return actionDoneMsg{
-			confirmText: plan.Action.Prompt(plan.Number, plan.Settings.MethodName()),
-			confirm:     func() tea.Cmd { return runMerge(eng, busy, id, plan) },
+			confirmText: mergePrompt(plan),
+			confirm:     func() tea.Cmd { return runMerge(eng, busy, id, 0, plan, nil) },
 			// Y starts the merge, so a repeated Y mustn't also confirm it.
 			confirmExact: true,
 		}
 	})
 }
 
-func runMerge(eng merger, busy map[string]op, id string, plan engine.MergePlan) tea.Cmd {
-	return runOp(eng, busy, id, op{label: plan.Action.Busy()}, func() actionDoneMsg {
+// runMerge carries out plan on card id, which may be card number of batch b.
+func runMerge(eng merger, busy map[string]op, id string, number int, plan engine.MergePlan, b *batch) tea.Cmd {
+	return runOp(eng, busy, id, op{label: plan.Action.Busy(), number: number, batch: b}, func() actionDoneMsg {
 		if err := eng.MergePR(id, plan); err != nil {
 			return actionDoneMsg{err: err}
 		}
@@ -1761,8 +1777,8 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case openPRKey:
 		return m, openPRs(m.actOn(t))
 	case mergeKey:
-		if t != nil {
-			return m, mergeCard(m.eng, m.busy, t.ID)
+		if cards, hidden := m.shownTargets(t); len(cards) > 0 {
+			return m, m.mergeCards(cards, hidden)
 		}
 	case "S":
 		cards := m.byAgent(m.actOn(t))

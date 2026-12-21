@@ -51,11 +51,16 @@ type MergePlan struct {
 	HeadSHA  string
 	Action   gh.MergeAction
 	Settings gh.RepoSettings
+	// Note is a warning to show before asking, such as commits pushed since
+	// your last review.
+	Note string
 }
 
 // PlanMerge looks at the card's PR as GitHub has it now, with the repository's
 // merge settings as last read, and says what merging it would do, or why
-// nothing can be done. For a PR you review, the plan is to approve it.
+// nothing can be done. For a PR you review, the plan is to approve it, but only
+// at the commit the board shows, and with a note when it moved since your last
+// review.
 func (e *Engine) PlanMerge(id string) (MergePlan, error) {
 	e.mu.Lock()
 	t := e.find(id)
@@ -68,6 +73,7 @@ func (e *Engine) PlanMerge(id string) (MergePlan, error) {
 		return MergePlan{}, errors.New("this card has no pull request")
 	}
 	url, number, queued, review := t.PR.URL, t.PR.Number, t.PR.InMergeQueue, t.PR.Review
+	shown, reviewed, reviewedAt := t.PR.HeadSHA, t.PR.ReviewedSHA, t.PR.MyReviewAt
 	e.mu.Unlock()
 	if queued {
 		return MergePlan{}, fmt.Errorf("PR #%d is already in the merge queue", number)
@@ -90,10 +96,19 @@ func (e *Engine) PlanMerge(id string) (MergePlan, error) {
 			return MergePlan{}, err
 		}
 		action, reason := info.ApproveAction(me)
-		if action == gh.MergeNone {
+		var note string
+		switch {
+		case action == gh.MergeNone:
 			return MergePlan{}, fmt.Errorf("PR #%d can't be approved: %s", number, reason)
+		case shown != "" && info.HeadSHA != shown:
+			e.refreshPR(id)
+			return MergePlan{}, fmt.Errorf("PR #%d has new commits since the board last showed it", number)
+		case reviewed != "" && info.HeadSHA != reviewed && reviewedAt.IsZero():
+			return MergePlan{}, fmt.Errorf("PR #%d has new commits since you reviewed it", number)
+		case reviewed != "" && info.HeadSHA != reviewed:
+			note = fmt.Sprintf("PR #%d has new commits since your last review", number)
 		}
-		return MergePlan{Number: number, URL: url, HeadSHA: info.HeadSHA, Action: action}, nil
+		return MergePlan{Number: number, URL: url, HeadSHA: info.HeadSHA, Action: action, Note: note}, nil
 	}
 	settings, err := e.repoMergeSettings(url)
 	if err != nil {

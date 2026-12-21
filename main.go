@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"runtime"
 	"runtime/pprof"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -147,6 +149,42 @@ func startProfile(cpuPath, memPath string) (func(), error) {
 	return stop, nil
 }
 
+const alreadyOpen = "drover is already open for this project"
+
+// holdBoard holds the project's board, offering on a terminal to close a
+// board already open for it.
+func holdBoard(root string) (release func(), err error) {
+	if release, ok := inbox.Hold(root); ok {
+		return release, nil
+	}
+	refused := errors.New(alreadyOpen + "; switch to that window or close it first")
+	pid, ok := inbox.Holder(root)
+	if !ok {
+		return nil, refused
+	}
+	out, _ := exec.Command("ps", "-o", "tty=,comm=", "-p", strconv.Itoa(pid)).Output()
+	tty, comm, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+	if filepath.Base(strings.TrimSpace(comm)) != "drover" {
+		return nil, refused
+	}
+	if !term.IsTerminal(os.Stdin.Fd()) {
+		return nil, fmt.Errorf("%s (pid %d, %s); switch to it, or close it with kill -HUP %d", alreadyOpen, pid, tty, pid)
+	}
+	fmt.Printf("%s (pid %d, %s). Close it and open here? [y/N] ", alreadyOpen, pid, tty)
+	answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	if !strings.EqualFold(strings.TrimSpace(answer), "y") {
+		return nil, errors.New(alreadyOpen)
+	}
+	if err := syscall.Kill(pid, syscall.SIGHUP); err != nil {
+		return nil, fmt.Errorf("closing the other board: %w", err)
+	}
+	fmt.Println("Waiting for it to close…")
+	if release, ok := inbox.HoldWait(root); ok {
+		return release, nil
+	}
+	return nil, errors.New(alreadyOpen)
+}
+
 func run(dir string) error {
 	root, err := projectRoot(dir)
 	if err != nil {
@@ -164,9 +202,9 @@ func run(dir string) error {
 	}
 	defer stopProfile()
 	// A second board would save its own copy of the state over the first's.
-	release, ok := inbox.Hold(root)
-	if !ok {
-		return errors.New("drover is already open for this project; switch to that window or close it first")
+	release, err := holdBoard(root)
+	if err != nil {
+		return err
 	}
 	defer release()
 	eng, err := engine.New(root)

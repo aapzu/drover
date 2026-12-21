@@ -228,6 +228,41 @@ func TestHoldMarksTheBoardRunning(t *testing.T) {
 	}
 }
 
+func TestHolderNamesTheBoardHoldingTheLock(t *testing.T) {
+	root := project(t)
+	if _, ok := Holder(root); ok {
+		t.Fatal("a holder before anything holds the lock")
+	}
+	release, ok := Hold(root)
+	if !ok {
+		t.Fatal("could not hold")
+	}
+	if pid, ok := Holder(root); !ok || pid != os.Getpid() {
+		t.Errorf("Holder = %d, %v; want %d", pid, ok, os.Getpid())
+	}
+	release()
+	if pid, ok := Holder(root); ok {
+		t.Errorf("Holder = %d after release", pid)
+	}
+}
+
+func TestHoldWaitTakesTheLockOnceReleased(t *testing.T) {
+	root := project(t)
+	release, ok := Hold(root)
+	if !ok {
+		t.Fatal("could not hold")
+	}
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		release()
+	}()
+	second, ok := HoldWait(root)
+	if !ok {
+		t.Fatal("HoldWait did not take the released lock")
+	}
+	second()
+}
+
 func TestHoldOutlastsAMomentaryProbe(t *testing.T) {
 	root := project(t)
 	os.MkdirAll(filepath.Dir(lockPath(root)), 0o755)
