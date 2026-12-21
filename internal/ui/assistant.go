@@ -40,7 +40,7 @@ var (
 	}
 )
 
-var errSessionEnded = errors.New("its tmux session ended: claude exited or failed to start, or the session was restarted or killed from outside this board")
+var errSessionEnded = errors.New("its tmux session ended: the assistant exited or failed to start, or the session was restarted or killed from outside this board")
 
 type assistantPane struct {
 	open            bool

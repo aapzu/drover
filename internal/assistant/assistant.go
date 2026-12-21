@@ -1,6 +1,6 @@
 // Package assistant answers questions about a board and its repository, and
-// changes the board on request, through a Claude session that drives the drover
-// CLI and whose tools may only read the repository.
+// changes the board on request, through a Claude Code or Codex session that
+// drives the drover CLI and may only read the repository.
 package assistant
 
 import (
@@ -21,6 +21,7 @@ import (
 
 	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/claude"
+	"github.com/aapzu/drover/internal/codex"
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/harness"
 	"github.com/aapzu/drover/internal/store"
@@ -30,10 +31,12 @@ import (
 // The session file holds the id of the conversation every question of a project
 // continues.
 const (
-	model       = "sonnet"
-	askTimeout  = 10 * time.Minute
-	sessionFile = "assistant-session"
-	lockFile    = "assistant.lock"
+	model            = "sonnet"
+	askTimeout       = 10 * time.Minute
+	sessionFile      = "assistant-session"
+	codexSessionFile = "assistant-codex-session"
+	codexEventsFile  = "assistant-codex-events.jsonl"
+	lockFile         = "assistant.lock"
 )
 
 const maxErrorLen = 600
@@ -61,16 +64,11 @@ func SessionName(root string) string {
 	return tmux.SafeName(filepath.Base(store.Dir(root))) + "-assistant"
 }
 
-func sessionID(root string) string {
-	id, _ := loadID(root)
-	return id
-}
-
 // AllSessionIDs are the side panel conversations of every board of the project.
 func AllSessionIDs(root string) []string {
 	var ids []string
 	for _, dir := range store.BoardDirs(root) {
-		if id, _ := loadIDFrom(dir); id != "" {
+		if id, _ := loadIDFrom(dir, sessionFile); id != "" {
 			ids = append(ids, id)
 		}
 	}
@@ -139,8 +137,8 @@ var ghDenied = []string{
 // ghHosts are the hosts gh needs to reach through the sandbox.
 var ghHosts = []string{"api.github.com", "github.com", "*.githubusercontent.com"}
 
-// runClaude is replaced in tests.
-var runClaude = func(ctx context.Context, dir string, argv []string, stdin string) (string, error) {
+// runAgent is replaced in tests.
+var runAgent = func(ctx context.Context, dir string, argv []string, stdin string) (string, error) {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(stdin)
@@ -151,7 +149,7 @@ var runClaude = func(ctx context.Context, dir string, argv []string, stdin strin
 	out, err := cmd.Output()
 	switch {
 	case errors.Is(err, exec.ErrNotFound):
-		return "", errors.New("the claude CLI must be on PATH")
+		return "", fmt.Errorf("the %s CLI must be on PATH", argv[0])
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return "", fmt.Errorf("no answer after %s; the board may have been partly changed", askTimeout)
 	case err != nil:
@@ -198,32 +196,86 @@ func Ask(ctx context.Context, root, exe, question string, fresh bool) (string, e
 			return "", err
 		}
 	}
-	id, resume, err := conversation(root)
-	if err != nil {
-		return "", err
-	}
-	if !resume {
-		id = uuid.NewString()
-	}
 	ctx, cancel := context.WithTimeout(ctx, askTimeout)
 	defer cancel()
-	out, err := runClaude(ctx, root, append([]string{"claude", "-p"}, argv(exe, root, id, resume, systemPrompt(exe, root, board), board)...), question)
+	ask, file := askClaude, sessionFile
+	if agentOf(board) == harness.Codex {
+		ask, file = askCodex, codexSessionFile
+	}
+	answer, id, resume, err := ask(ctx, root, exe, board, question)
 	if err != nil {
 		if resume {
 			err = fmt.Errorf("%w (to start a new conversation: drover ask --new)", err)
 		}
 		return "", fmt.Errorf("the assistant failed: %w", err)
 	}
-	answer := strings.TrimSpace(out)
 	if answer == "" {
 		return "", errors.New("the assistant returned no answer")
 	}
 	if !resume {
-		if err := save(root, id); err != nil {
+		if err := saveIn(root, file, id); err != nil {
 			return answer, fmt.Errorf("could not save the conversation, so the next question starts a new one: %w", err)
 		}
 	}
 	return answer, nil
+}
+
+// askClaude and askCodex answer question on the project's conversation, and
+// return the answer, the conversation's id and whether it was resumed.
+func askClaude(ctx context.Context, root, exe string, board *config.Board, question string) (answer, id string, resume bool, err error) {
+	if id, resume, err = conversation(root); err != nil {
+		return "", "", false, err
+	}
+	if !resume {
+		id = uuid.NewString()
+	}
+	out, err := runAgent(ctx, root, append([]string{"claude", "-p"}, claudeArgv(exe, root, id, resume, systemPrompt(exe, root, board), board)...), question)
+	return strings.TrimSpace(out), id, resume, err
+}
+
+func askCodex(ctx context.Context, root, exe string, board *config.Board, question string) (answer, id string, resume bool, err error) {
+	if id, err = codexIDFrom(store.Dir(root)); err != nil {
+		return "", "", false, err
+	}
+	resume = id != ""
+	f, err := os.CreateTemp("", "drover-assistant-*.txt")
+	if err != nil {
+		return "", "", resume, fmt.Errorf("make a file for codex's answer: %w", err)
+	}
+	f.Close()
+	defer os.Remove(f.Name())
+	out, err := runAgent(ctx, root, codexAssistant(exe, root, board).ExecArgv(id, resume, f.Name()), question)
+	if err != nil {
+		return "", "", resume, err
+	}
+	data, err := os.ReadFile(f.Name())
+	if err != nil {
+		return "", "", resume, fmt.Errorf("read codex's answer: %w", err)
+	}
+	if !resume {
+		id = codex.ThreadID(out)
+	}
+	return strings.TrimSpace(string(data)), id, resume, nil
+}
+
+// helperOf is the assistant's harness and model: assistant.agent, else the
+// board's default agent.
+func helperOf(board *config.Board) config.HelperAgent {
+	return config.HelperOf(board.Assistant, board.AgentName(), model)
+}
+
+func agentOf(board *config.Board) string { return helperOf(board).Agent }
+
+func codexAssistant(exe, root string, board *config.Board) codex.Assistant {
+	return codex.Assistant{
+		Exe:          exe,
+		Dir:          root,
+		StateDir:     store.Dir(root),
+		Hosts:        ghHosts,
+		Tools:        board.AssistantTools,
+		Model:        helperOf(board).Model,
+		SystemPrompt: systemPrompt(exe, root, board),
+	}
 }
 
 // Start fails at once while another process holds the conversation. It reports
@@ -250,6 +302,16 @@ func Start(root, exe string, board *config.Board) (created bool, err error) {
 }
 
 func launch(root, exe string, board *config.Board) error {
+	name := SessionName(root)
+	if agentOf(board) == harness.Codex {
+		id, err := codexIDFrom(store.Dir(root))
+		if err != nil {
+			return err
+		}
+		env := store.ProfileEnv()
+		env[codex.EventsVar] = codexEventsPath(store.Dir(root))
+		return newSession(name, root, codexAssistant(exe, root, board).PanelArgv(id, id != ""), env)
+	}
 	id, resume, err := conversation(root)
 	if err != nil {
 		return err
@@ -260,8 +322,7 @@ func launch(root, exe string, board *config.Board) error {
 			return fmt.Errorf("could not save the conversation: %w", err)
 		}
 	}
-	args := argv(exe, root, id, resume, systemPrompt(exe, root, board), board)
-	name := SessionName(root)
+	args := claudeArgv(exe, root, id, resume, systemPrompt(exe, root, board), board)
 	return newSession(name, root, append([]string{"claude"}, args...), store.ProfileEnv())
 }
 
@@ -328,13 +389,16 @@ func sessionPath(root string) string {
 }
 
 func forget(root string) error {
-	if err := os.Remove(sessionPath(root)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	dir := store.Dir(root)
+	for _, path := range []string{sessionPath(root), filepath.Join(dir, codexSessionFile), codexEventsPath(dir)} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	return nil
 }
 
-func argv(exe, root, id string, resume bool, prompt string, board *config.Board) []string {
+func claudeArgv(exe, root, id string, resume bool, prompt string, board *config.Board) []string {
 	allow, deny := rules(exe)
 	allow = append(allow, board.AssistantTools...)
 	args := []string{"--model", config.HelperOf(board.Assistant, harness.Claude, model).Model, "--append-system-prompt", prompt, "--setting-sources", "", "--settings", settings(root, board.AssistantPlugins), "--tools", strings.Join(append([]string{"Bash"}, repoTools...), ","), "--allowedTools"}
@@ -409,19 +473,19 @@ func rules(exe string) (allow, deny []string) {
 // assistant of the board at root; exe is the drover binary it should run.
 func systemPrompt(exe, root string, board *config.Board) string {
 	cmd := agent.Command(exe, store.Profile())
-	return "You are the assistant of a drover kanban board: cards move through columns, and entering an agent column starts a Claude Code agent in the card's own git worktree, or in the project root until the card has one when the column skips it (noWorktree). " +
+	return "You are the assistant of a drover kanban board: cards move through columns, and entering an agent column starts a coding agent (Claude Code or Codex) in the card's own git worktree, or in the project root until the card has one when the column skips it (noWorktree). " +
 		"The board belongs to the git repository " + filepath.Base(root) + " at " + root + baseBranch(board) + ".\n" +
 		"Its columns, in order, are:\n" + describeColumns(board) + "\n" +
 		"You answer questions about the board and about the repository (how something works, where a behavior lives, what a package does), and change the board when asked. " +
 		"You work on the board only through the drover CLI, run as `" + cmd + " <command>`.\n" +
-		"The repository is read-only to you: read and search it with Read, Grep and Glob, and its history with git, using only these subcommands: " + strings.Join(gitReadOnly, ", ") + ". " +
+		repoAccess(board) + strings.Join(gitReadOnly, ", ") + ". " +
 		"What you read is the main checkout; each card's own work is in its worktree, whose path `list --json` gives and which you can read when it is inside the repository; a card whose column skips the worktree (noWorktree) has none yet and works in the main checkout. " +
-		"You cannot edit files, run shell commands other than git, gh and drover, or change branches or worktrees with git, so never try.\n" +
+		limits(board) +
 		docsGuide(root) +
 		extraTools(board) +
 		"When the user wants a change to the code, say that you can't make it and offer a card for it, with a clear title and a prompt that says what to change and why. " +
 		"Run `add` only after the user agrees to the card.\n" +
-		"`" + cmd + " list --json` shows every card: number, title, column, branch, worktree, issue, pull request, what its agent is doing and its Claude `session` id once the agent has started. " +
+		"`" + cmd + " list --json` shows every card: number, title, column, branch, worktree, issue, pull request, what its agent is doing and its agent's `session` id once the agent has started. " +
 		"Run it before every answer that depends on the cards. The board changes while you talk, so never rely on an earlier run.\n" +
 		"A card's `pr` has the `url`, `number`, `state` (open, merged, closed or unknown), `reviewDecision` (approved or changes requested), `inMergeQueue` (waiting in the merge queue), `released` (the merge reached the release branch), `reviewing` (a pull request you were asked to review, not one you opened) and `error` of its pull request. " +
 		"A card without `pr` has no pull request the board has seen. " +
@@ -441,13 +505,30 @@ func systemPrompt(exe, root string, board *config.Board) string {
 		"Answer briefly, in plain text without markdown headings, and always write cards as #<number> and their title."
 }
 
+// repoAccess is the prompt sentence on how the assistant reads the repository,
+// ending in the git subcommands it may run.
+func repoAccess(b *config.Board) string {
+	if agentOf(b) == harness.Codex {
+		return "The repository is read-only to you, and a sandbox enforces it: you may write only drover's own state directory, which the drover CLI does for you. " +
+			"Read and search the repository with shell commands such as rg, cat and ls, and its history with git, using only these subcommands: "
+	}
+	return "The repository is read-only to you: read and search it with Read, Grep and Glob, and its history with git, using only these subcommands: "
+}
+
+func limits(b *config.Board) string {
+	if agentOf(b) == harness.Codex {
+		return "Never edit files, run commands that change anything except gh and drover, or change branches or worktrees with git, and never ask to escalate out of the sandbox to do so.\n"
+	}
+	return "You cannot edit files, run shell commands other than git, gh and drover, or change branches or worktrees with git, so never try.\n"
+}
+
 // docsGuide tells the assistant where drover's own documentation is.
 func docsGuide(root string) string {
 	if Docs == "" {
 		return ""
 	}
 	return "Drover's own documentation (its features, columns, automations, keyboard shortcuts, command line and configuration) is in " + docsPath(root) + ". " +
-		"When the user asks how to do something in drover, or whether it can, Read that file first and answer with the name of the feature and the key, command or setting that does it, for example: it's the hide card feature, press `b`. " +
+		"When the user asks how to do something in drover, or whether it can, read that file first and answer with the name of the feature and the key, command or setting that does it, for example: it's the hide card feature, press `b`. " +
 		"If the documentation doesn't cover it, say so instead of guessing.\n"
 }
 
@@ -509,10 +590,31 @@ func describeColumns(b *config.Board) string {
 	return strings.Join(lines, "\n")
 }
 
-func loadID(root string) (string, error) { return loadIDFrom(store.Dir(root)) }
+func codexEventsPath(dir string) string { return filepath.Join(dir, codexEventsFile) }
 
-func loadIDFrom(dir string) (string, error) {
-	data, err := os.ReadFile(filepath.Join(dir, sessionFile))
+// codexIDFrom is the Codex conversation of the board whose state is in dir:
+// the last one the panel's hooks reported, else the one drover ask saved,
+// skipping those Codex has no rollout for, such as a panel closed before its
+// first message.
+func codexIDFrom(dir string) (string, error) {
+	events, _, err := agent.ReadEvents(codexEventsPath(dir), 0)
+	if err != nil {
+		return "", fmt.Errorf("read the panel's conversation: %w", err)
+	}
+	for i := len(events) - 1; i >= 0; i-- {
+		if id := events[i].SessionID; events[i].Name == "SessionStart" && codex.RolloutPath(id) != "" {
+			return id, nil
+		}
+	}
+	id, err := loadIDFrom(dir, codexSessionFile)
+	if err != nil || codex.RolloutPath(id) == "" {
+		return "", err
+	}
+	return id, nil
+}
+
+func loadIDFrom(dir, file string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(dir, file))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
@@ -526,7 +628,7 @@ func loadIDFrom(dir string) (string, error) {
 }
 
 func conversation(root string) (id string, resume bool, err error) {
-	if id, err = loadID(root); err != nil || id == "" {
+	if id, err = loadIDFrom(store.Dir(root), sessionFile); err != nil || id == "" {
 		return "", false, err
 	}
 	resume, err = hasTranscript(root, id)
@@ -536,8 +638,13 @@ func conversation(root string) (id string, resume bool, err error) {
 	return id, resume, nil
 }
 
-func save(root, id string) error {
-	return writeAtomic(sessionPath(root), []byte(id+"\n"))
+func save(root, id string) error { return saveIn(root, sessionFile, id) }
+
+func saveIn(root, file, id string) error {
+	if id == "" {
+		return errors.New("the agent reported no conversation id")
+	}
+	return writeAtomic(filepath.Join(store.Dir(root), file), []byte(id+"\n"))
 }
 
 func writeAtomic(path string, data []byte) error {

@@ -68,10 +68,12 @@ func (l Launch) Argv() []string {
 
 // HookArgs are the -c overrides that send every hook event to `<exe>
 // hook-env`, which appends it to the file in $DROVER_EVENTS.
-func HookArgs(exe string) []string {
+func HookArgs(exe string) []string { return hookArgs(exe, hookEvents) }
+
+func hookArgs(exe string, events []string) []string {
 	command := tomlString(agent.HookCommand(exe, "hook-env"))
 	var args []string
-	for _, name := range hookEvents {
+	for _, name := range events {
 		matcher := ""
 		if name == "PreToolUse" || name == "PostToolUse" || name == "PermissionRequest" {
 			matcher = `matcher="*",`
@@ -256,26 +258,42 @@ func Ask(ctx context.Context, dir, model, prompt string) (string, error) {
 // WithOwnInstructions is prompt after the developer_instructions in your
 // config.toml, which passing prompt with -c would otherwise replace.
 func WithOwnInstructions(prompt string) string {
-	home := os.Getenv("CODEX_HOME")
-	if home == "" {
-		dir, err := os.UserHomeDir()
-		if err != nil {
-			return prompt
-		}
-		home = filepath.Join(dir, ".codex")
-	}
-	var config struct {
-		DeveloperInstructions string `toml:"developer_instructions"`
-	}
-	// A config Codex can't read fails its own launch, which says why.
-	if _, err := toml.DecodeFile(filepath.Join(home, "config.toml"), &config); err != nil {
-		return prompt
-	}
-	own := strings.TrimSpace(config.DeveloperInstructions)
+	return joinInstructions(loadConfig().DeveloperInstructions, prompt)
+}
+
+func joinInstructions(own, prompt string) string {
+	own = strings.TrimSpace(own)
 	if own == "" || prompt == "" {
 		return cmp.Or(prompt, own)
 	}
 	return own + "\n\n" + prompt
+}
+
+// home is $CODEX_HOME, or ~/.codex.
+func home() string {
+	if h := os.Getenv("CODEX_HOME"); h != "" {
+		return h
+	}
+	dir, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, ".codex")
+}
+
+type userConfig struct {
+	DeveloperInstructions string         `toml:"developer_instructions"`
+	MCPServers            map[string]any `toml:"mcp_servers"`
+}
+
+// loadConfig reads your config.toml. A config Codex can't read fails its own
+// launch, which says why, so here it reads as empty.
+func loadConfig() userConfig {
+	var config userConfig
+	if h := home(); h != "" {
+		toml.DecodeFile(filepath.Join(h, "config.toml"), &config)
+	}
+	return config
 }
 
 // Models are the models Codex lists in its picker, as its catalog orders them.

@@ -608,8 +608,15 @@ func (b *Board) validate() error {
 	if b.Helper != nil && !harness.Valid(b.Helper.Agent) {
 		return fmt.Errorf("config: helper.agent %q must be one of %s", b.Helper.Agent, names)
 	}
-	if b.Assistant != nil && b.Assistant.Agent != "" && b.Assistant.Agent != harness.Claude {
-		return fmt.Errorf("config: assistant.agent %q is not supported yet; the assistant runs on claude", b.Assistant.Agent)
+	if b.Assistant != nil && !harness.Valid(b.Assistant.Agent) {
+		return fmt.Errorf("config: assistant.agent %q must be one of %s", b.Assistant.Agent, names)
+	}
+	if HelperOf(b.Assistant, b.AgentName(), "").Agent == harness.Codex {
+		for _, t := range b.AssistantTools {
+			if _, tool := codex.SplitTool(t); strings.Contains(tool, "*") {
+				return fmt.Errorf("config: assistantTools entry %q: the assistant runs on codex, which takes a whole server (mcp__<server>__*) or exact tool names", t)
+			}
+		}
 	}
 	for name, c := range b.LabelColors {
 		if !validColor(c) {
