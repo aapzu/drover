@@ -454,8 +454,9 @@ type any other. `drover add --agent codex` does the same from the shell.
   asks before it works in a directory it doesn't know, such as a new worktree.
   Codex reports its session only with its first prompt, so drover types
   that prompt once Codex shows its prompt box. When a Codex card shows neither
-  within 20 seconds, drover tells you that it waits for you. In drover's sessions these hooks replace hooks for the same
-  events that you define inline in `config.toml`.
+  within 20 seconds, drover tells you that it waits for you. In drover's
+  sessions these hooks replace hooks for the same events that you define
+  inline in `config.toml`.
 - **Panes**: drover runs Codex without its workspace (`--disable
   tui_workspace`), so the agents list and the side panes don't open in a card.
 - **Instructions**: drover gives Codex its board prompt as
