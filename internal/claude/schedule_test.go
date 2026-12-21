@@ -8,11 +8,13 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/aapzu/drover/internal/agent"
 )
 
-func scheduleEvent(t *testing.T, line string) Event {
+func scheduleEvent(t *testing.T, line string) agent.Event {
 	t.Helper()
-	var e Event
+	var e agent.Event
 	if err := json.Unmarshal([]byte(line), &e); err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +66,7 @@ func TestScheduleCall(t *testing.T) {
 			ScheduleCall{}, false,
 		},
 	} {
-		got, ok := scheduleEvent(t, c.line).ScheduleCall(now)
+		got, ok := Schedule(scheduleEvent(t, c.line), now)
 		if ok != c.ok || !got.NextAt.Equal(c.want.NextAt) {
 			t.Errorf("%s: got %+v, %v; want %+v, %v", c.name, got, ok, c.want, c.ok)
 			continue
@@ -78,39 +80,23 @@ func TestScheduleCall(t *testing.T) {
 
 func TestScheduleCallToleratesWhatCodeClaudeSends(t *testing.T) {
 	now := time.Date(2026, 11, 16, 10, 0, 0, 0, time.UTC)
-	got, ok := scheduleEvent(t, `{"hook_event_name":"PostToolUse","tool_name":"CronCreate","tool_input":{"cron":"*/3 * * * *","prompt":"poll"},"tool_response":{"id":"c1","recurring":true}}`).ScheduleCall(now)
+	got, ok := Schedule(scheduleEvent(t, `{"hook_event_name":"PostToolUse","tool_name":"CronCreate","tool_input":{"cron":"*/3 * * * *","prompt":"poll"},"tool_response":{"id":"c1","recurring":true}}`), now)
 	if !ok || !got.NextAt.Equal(time.Date(2026, 11, 16, 10, 3, 0, 0, time.UTC)) {
 		t.Errorf("a cron without nextFireAt = %+v, %v; want the next match", got, ok)
 	}
-	got, ok = scheduleEvent(t, `{"hook_event_name":"PostToolUse","tool_name":"CronCreate","tool_input":{"cron":"nonsense","prompt":"poll"},"tool_response":{"id":"c1","recurring":true}}`).ScheduleCall(now)
+	got, ok = Schedule(scheduleEvent(t, `{"hook_event_name":"PostToolUse","tool_name":"CronCreate","tool_input":{"cron":"nonsense","prompt":"poll"},"tool_response":{"id":"c1","recurring":true}}`), now)
 	if !ok || !got.NextAt.Equal(now.Add(unknownRun)) {
 		t.Errorf("an unreadable cron = %+v, %v; want a guess", got, ok)
 	}
-	got, _ = scheduleEvent(t, `{"hook_event_name":"PostToolUse","tool_name":"ScheduleWakeup","tool_use_id":"tu1","tool_input":{"delaySeconds":90,"prompt":"p"},"tool_response":{"scheduledFor":1000}}`).ScheduleCall(now)
+	got, _ = Schedule(scheduleEvent(t, `{"hook_event_name":"PostToolUse","tool_name":"ScheduleWakeup","tool_use_id":"tu1","tool_input":{"delaySeconds":90,"prompt":"p"},"tool_response":{"scheduledFor":1000}}`), now)
 	if !got.NextAt.Equal(now.Add(90 * time.Second)) {
 		t.Errorf("a time in 1970 = %v, want the delay to be used", got.NextAt)
 	}
-	if _, ok := scheduleEvent(t, `{"hook_event_name":"PostToolUse","tool_name":"ScheduleWakeup","tool_input":{"delaySeconds":90,"prompt":"p"}}`).ScheduleCall(now); ok {
+	if _, ok := Schedule(scheduleEvent(t, `{"hook_event_name":"PostToolUse","tool_name":"ScheduleWakeup","tool_input":{"delaySeconds":90,"prompt":"p"}}`), now); ok {
 		t.Error("a wakeup without a tool use id was tracked")
 	}
-	if _, ok := scheduleEvent(t, `{"hook_event_name":"PostToolUse","tool_name":"CronDelete","tool_input":{},"tool_response":{}}`).ScheduleCall(now); ok {
+	if _, ok := Schedule(scheduleEvent(t, `{"hook_event_name":"PostToolUse","tool_name":"CronDelete","tool_input":{},"tool_response":{}}`), now); ok {
 		t.Error("a delete without an id was tracked")
-	}
-}
-
-func TestEventsWithOddToolInputsAreStillRead(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "events.jsonl")
-	lines := `{"hook_event_name":"PostToolUse","tool_name":"mcp__x__y","tool_input":{"id":123,"prompt":{"a":1},"reason":[1],"delaySeconds":"soon"}}` + "\n" +
-		`{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"gh pr create"},"tool_response":"https://github.com/a/b/pull/1"}` + "\n"
-	if err := os.WriteFile(path, []byte(lines), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	events, _, err := ReadEvents(path, 0)
-	if err != nil || len(events) != 2 {
-		t.Fatalf("read %d events, %v; want both", len(events), err)
-	}
-	if got := events[1].CreatedPRs(); len(got) != 1 {
-		t.Errorf("created PRs = %v", got)
 	}
 }
 

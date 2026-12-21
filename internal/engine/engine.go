@@ -28,6 +28,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/gitx"
@@ -418,7 +419,7 @@ func folderBoard(folder string) (profile string, ok bool) {
 // madeByABoard reports whether path is in a worktree that this or another of
 // the project's boards made.
 func (e *Engine) madeByABoard(path string) bool {
-	if claude.Within(filepath.Join(e.Root, config.DefaultWorktreesDir), path) {
+	if agent.Within(filepath.Join(e.Root, config.DefaultWorktreesDir), path) {
 		return true
 	}
 	folder, ok := worktreeSubfolder(e.worktreesDir(), path)
@@ -562,11 +563,11 @@ func (e *Engine) talkedTo(t *store.Task, key string) bool {
 	if s.Started {
 		return true
 	}
-	events, _, err := claude.ReadEvents(filepath.Join(e.sessionDir(t, key), "events.jsonl"), s.EventsOffset)
+	events, _, err := agent.ReadEvents(filepath.Join(e.sessionDir(t, key), "events.jsonl"), s.EventsOffset)
 	if err != nil {
 		return true
 	}
-	return slices.ContainsFunc(events, func(ev claude.Event) bool { return ev.Name == "UserPromptSubmit" })
+	return slices.ContainsFunc(events, func(ev agent.Event) bool { return ev.Name == "UserPromptSubmit" })
 }
 
 // reconcile marks sessions whose tmux session vanished while the TUI was
@@ -1150,7 +1151,7 @@ func (e *Engine) Restore(id string, midTurn bool) error {
 	if !midTurn {
 		return e.start(id, "")
 	}
-	return e.start(id, claude.ContinuePrompt)
+	return e.start(id, agent.ContinuePrompt)
 }
 
 func (e *Engine) start(id, message string) error {
@@ -1197,7 +1198,7 @@ func (e *Engine) TakeOver(id string) error {
 		l, _ := e.externalLive(owner)
 		pid := l.PID
 		if pid != 0 {
-			if err := claude.Terminate(pid); err != nil {
+			if err := agent.Terminate(pid); err != nil {
 				e.logf(t, "Stopping agent in another terminal (pid %d) failed: %v", pid, err)
 				return err
 			}
@@ -1751,21 +1752,21 @@ func (e *Engine) stopSessions(t *store.Task, keep string, status store.SessionSt
 	live := claude.Running()
 	for id, c := range candidates {
 		l, ok := live[id]
-		if !ok && claude.ProcessAlive(c.lastPID) {
+		if !ok && agent.ProcessAlive(c.lastPID) {
 			l, ok = claude.Live{PID: c.lastPID}, true
 		}
 		if !ok {
 			continue
 		}
 		if !l.Background() && !c.paneStopped {
-			e.logf(t, "Session %s still runs in another terminal (pid %d)", claude.ShortID(id), l.PID)
+			e.logf(t, "Session %s still runs in another terminal (pid %d)", agent.ShortID(id), l.PID)
 			left := fmt.Errorf("#%d still runs in another terminal (pid %d); exit it there", t.Number, l.PID)
 			e.notify("%v", left)
 			err = errors.Join(err, left)
 			continue
 		}
-		if termErr := claude.Terminate(l.PID); termErr != nil {
-			e.logf(t, "Stopping session %s failed: %v", claude.ShortID(id), termErr)
+		if termErr := agent.Terminate(l.PID); termErr != nil {
+			e.logf(t, "Stopping session %s failed: %v", agent.ShortID(id), termErr)
 			left := fmt.Errorf("#%d: stopping its agent (pid %d) failed: %w", t.Number, l.PID, termErr)
 			e.notify("%v", left)
 			err = errors.Join(err, left)
@@ -1773,7 +1774,7 @@ func (e *Engine) stopSessions(t *store.Task, keep string, status store.SessionSt
 		}
 		if !c.paneStopped {
 			e.with(func() { markStopped(c.s) })
-			e.logf(t, "Stopped background session %s", claude.ShortID(id))
+			e.logf(t, "Stopped background session %s", agent.ShortID(id))
 		}
 	}
 	return stopped, err
@@ -2187,9 +2188,9 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch harness.L
 		store.ProfileVar:     store.Profile(),
 	}
 	e.mu.Unlock()
-	launch.SystemPrompt = claude.BoardPrompt(e.exe, store.Profile())
+	launch.SystemPrompt = agent.BoardPrompt(e.exe, store.Profile())
 	if t.Quick {
-		launch.SystemPrompt = claude.QuickPrompt
+		launch.SystemPrompt = agent.QuickPrompt
 	}
 	maps.Copy(env, h.Env(launch))
 	tmux.Kill(name)

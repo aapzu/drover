@@ -19,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/harness"
@@ -387,10 +388,10 @@ func rules(exe string) (allow, deny []string) {
 		deny = append(deny, fmt.Sprintf("Bash(%s)", pattern))
 	}
 	deny = append(deny, "Edit", "Write", "NotebookEdit")
-	bins := []string{claude.ShellQuote(exe), exe}
+	bins := []string{agent.ShellQuote(exe), exe}
 	if p := store.Profile(); p != "" {
 		for _, bin := range bins[:2] {
-			for _, name := range []string{claude.ShellQuote(p), p} {
+			for _, name := range []string{agent.ShellQuote(p), p} {
 				bins = append(bins, bin+" --profile "+name)
 			}
 		}
@@ -407,7 +408,7 @@ func rules(exe string) (allow, deny []string) {
 // systemPrompt is the --append-system-prompt text that makes a Claude session the
 // assistant of the board at root; exe is the drover binary it should run.
 func systemPrompt(exe, root string, board *config.Board) string {
-	cmd := claude.Command(exe, store.Profile())
+	cmd := agent.Command(exe, store.Profile())
 	return "You are the assistant of a drover kanban board: cards move through columns, and entering an agent column starts a Claude Code agent in the card's own git worktree, or in the project root until the card has one when the column skips it (noWorktree). " +
 		"The board belongs to the git repository " + filepath.Base(root) + " at " + root + baseBranch(board) + ".\n" +
 		"Its columns, in order, are:\n" + describeColumns(board) + "\n" +

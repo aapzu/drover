@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/aapzu/drover/internal/claude"
+	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/store"
 )
@@ -80,7 +80,7 @@ func (e *Engine) alertTurnDone(taskID, key, reply string) {
 		return
 	}
 	if s := t.Sessions[key]; s != nil && idle(s) {
-		e.alert(t, alertTurnDone, "finished: "+claude.FirstLine(reply))
+		e.alert(t, alertTurnDone, "finished: "+agent.FirstLine(reply))
 	}
 }
 

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/robfig/cron/v3"
+
+	"github.com/aapzu/drover/internal/agent"
 )
 
 const unknownRun = time.Hour
@@ -28,10 +30,10 @@ type ScheduleCall struct {
 	NextAt  time.Time
 }
 
-// ScheduleCall decodes a PostToolUse event of a schedule tool. It reports false
+// Schedule decodes a PostToolUse event of a schedule tool. It reports false
 // for any other event and for a call that didn't create or delete a schedule.
 // now stands in for the first run when the response doesn't say when it is.
-func (e Event) ScheduleCall(now time.Time) (ScheduleCall, bool) {
+func Schedule(e agent.Event, now time.Time) (ScheduleCall, bool) {
 	if e.Name != "PostToolUse" {
 		return ScheduleCall{}, false
 	}
@@ -131,7 +133,7 @@ func TranscriptSchedules(path string, offset int64) ([]ScheduleCall, int64, erro
 	pending := map[string]pendingSchedule{}
 	userSince := false
 	pos := offset
-	end, err := readLines(path, offset, func(line []byte) {
+	end, err := agent.ReadLines(path, offset, func(line []byte) {
 		start := pos
 		pos += int64(len(line))
 		if len(pending) == 0 && !slices.ContainsFunc(scheduleTools, func(name []byte) bool { return bytes.Contains(line, name) }) {
@@ -189,8 +191,8 @@ func TranscriptSchedules(path string, offset int64) ([]ScheduleCall, int64, erro
 				if len(resp) == 0 {
 					resp = b.Content
 				}
-				ev := Event{Name: "PostToolUse", ToolName: p.name, ToolUseID: b.ToolUseID, ToolInput: p.input, ToolResponse: resp}
-				if c, ok := ev.ScheduleCall(now); ok {
+				ev := agent.Event{Name: "PostToolUse", ToolName: p.name, ToolUseID: b.ToolUseID, ToolInput: p.input, ToolResponse: resp}
+				if c, ok := Schedule(ev, now); ok {
 					c.At = now
 					calls = append(calls, c)
 				}

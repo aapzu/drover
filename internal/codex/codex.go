@@ -1,6 +1,6 @@
 // Package codex launches OpenAI's Codex CLI and reads what its sessions
 // record. Codex's hooks send the same payload as Claude Code's, so their
-// events go through the claude package's reader.
+// events go through the agent package's reader.
 package codex
 
 import (
@@ -18,7 +18,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/aapzu/drover/internal/claude"
+	"github.com/aapzu/drover/internal/agent"
 )
 
 // EventsVar names the file a session's hooks append to. The hook command
@@ -68,7 +68,7 @@ func (l Launch) Argv() []string {
 // HookArgs are the -c overrides that send every hook event to `<exe>
 // hook-env`, which appends it to the file in $DROVER_EVENTS.
 func HookArgs(exe string) []string {
-	command := tomlString(claude.HookCommand(exe, "hook-env"))
+	command := tomlString(agent.HookCommand(exe, "hook-env"))
 	var args []string
 	for _, name := range hookEvents {
 		matcher := ""
@@ -124,7 +124,7 @@ func tomlString(s string) string {
 // $DROVER_EVENTS names, or nothing when it is unset.
 func RecordEnvHook(stdin io.Reader) {
 	if path := os.Getenv(EventsVar); path != "" {
-		claude.RecordHook(path, stdin)
+		agent.RecordHook(path, stdin)
 	}
 }
 
@@ -241,7 +241,7 @@ func Ask(ctx context.Context, dir, model, prompt string) (string, error) {
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return "", fmt.Errorf("%w: %s", err, claude.FirstLine(lastLine(msg)))
+			return "", fmt.Errorf("%w: %s", err, agent.FirstLine(lastLine(msg)))
 		}
 		return "", err
 	}

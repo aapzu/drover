@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/harness"
@@ -130,7 +131,7 @@ func (e *Engine) Tick() {
 // consumeEvents applies new hook events to the session's activity and returns
 // work to run outside the state lock. Called with mu held.
 func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []func() {
-	events, offset, err := claude.ReadEvents(filepath.Join(e.sessionDir(t, key), "events.jsonl"), s.EventsOffset)
+	events, offset, err := agent.ReadEvents(filepath.Join(e.sessionDir(t, key), "events.jsonl"), s.EventsOffset)
 	if err != nil {
 		return nil
 	}
@@ -138,7 +139,7 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 	s.EventsOffset = offset
 	// A tool you interrupt fails with is_interrupt; checkInterrupted finds the
 	// interrupt only while UpdatedAt predates it.
-	events = slices.DeleteFunc(events, func(ev claude.Event) bool { return ev.IsInterrupt })
+	events = slices.DeleteFunc(events, func(ev agent.Event) bool { return ev.IsInterrupt })
 	if len(events) == 0 {
 		return nil
 	}
@@ -201,19 +202,19 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 			prompt := strings.TrimSpace(ev.Prompt)
 			typed := prompt != "" && !strings.HasPrefix(prompt, "/")
 			if t.Title == "" && typed {
-				t.Title, t.Prompt = claude.FirstLine(prompt), prompt
+				t.Title, t.Prompt = agent.FirstLine(prompt), prompt
 				if e.board.AutoName {
 					placeholder := t.Title
 					out = append(out, func() { e.autoName(taskID, prompt, placeholder) })
 				}
 			}
 			if !t.Quick {
-				if f := e.board.PRFlow; f != nil && f.Requested != "" && claude.AsksForPR(ev.Prompt) {
+				if f := e.board.PRFlow; f != nil && f.Requested != "" && agent.AsksForPR(ev.Prompt) {
 					out = append(out, func() { e.prRequested(taskID, visit) })
 				}
-				if urls := claude.ReviewedPRs(ev.Prompt); len(urls) > 0 {
+				if urls := agent.ReviewedPRs(ev.Prompt); len(urls) > 0 {
 					e.addPRs(t, urls, true)
-				} else if firstTurn && claude.IsReviewCommand(ev.Prompt) {
+				} else if firstTurn && agent.IsReviewCommand(ev.Prompt) {
 					out = append(out, func() { e.reviewRequested(taskID, visit) })
 				}
 			}
@@ -222,10 +223,10 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 			s.Activity = store.ActivityThinking
 		case "PostToolUse":
 			s.Activity = store.ActivityThinking
-			if c, ok := ev.ScheduleCall(time.Now()); ok {
+			if c, ok := claude.Schedule(ev, time.Now()); ok {
 				s.ApplySchedule(c)
 			}
-			if id, ok := ev.BackgroundAgent(); ok {
+			if id, ok := claude.BackgroundAgent(ev); ok {
 				s.Background = append(s.Background, id)
 			}
 			if ev.ToolName == "ExitPlanMode" {
@@ -283,11 +284,11 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 
 // stopTurn applies a Stop event: the agent finished its turn with ev's reply.
 // It returns work to run outside the state lock. Called with mu held.
-func (e *Engine) stopTurn(t *store.Task, key string, s *store.Session, ev claude.Event) []func() {
+func (e *Engine) stopTurn(t *store.Task, key string, s *store.Session, ev agent.Event) []func() {
 	taskID, visit := t.ID, t.Visit
 	s.Activity = store.ActivityIdle
 	s.Started = true
-	if ids, ok := ev.RunningBackgrounds(); ok {
+	if ids, ok := claude.RunningBackgrounds(ev); ok {
 		s.Background = ids
 	}
 	reply := ev.LastAssistantMessage
@@ -568,7 +569,7 @@ func (e *Engine) reconcileStop(t *store.Task, key string, s *store.Session) func
 				typing.(*sync.Mutex).Unlock()
 			}
 			task.AddLog("Claude Code reports the agent idle, but no hook event ended its turn; its hooks may be failing")
-			next = e.stopTurn(task, key, s, claude.Event{Name: "Stop", LastAssistantMessage: reply})
+			next = e.stopTurn(task, key, s, agent.Event{Name: "Stop", LastAssistantMessage: reply})
 			s.UpdatedAt = time.Now()
 		})
 		for _, fn := range next {
@@ -591,7 +592,7 @@ func (e *Engine) followBackground(t *store.Task, s *store.Session) func() {
 	if l, ok := claude.Running()[s.AgentSessionID]; ok {
 		s.PID = l.PID
 	}
-	t.AddLog(fmt.Sprintf("Conversation moved to background session %s", claude.ShortID(s.AgentSessionID)))
+	t.AddLog(fmt.Sprintf("Conversation moved to background session %s", agent.ShortID(s.AgentSessionID)))
 	name := s.Tmux
 	return func() { tmux.Stop(name) }
 }
@@ -642,7 +643,7 @@ func (e *Engine) rootAgent(t *store.Task, target config.Column) string {
 func (e *Engine) planGate(t *store.Task) string {
 	var dir string
 	e.with(func() { dir = e.sessionDir(t, store.MainSession) })
-	return claude.PlanGatePath(filepath.Join(dir, "events.jsonl"))
+	return agent.PlanGatePath(filepath.Join(dir, "events.jsonl"))
 }
 
 // gatePlanExit opens the plan gate when the plan is ready for review, so an
@@ -653,7 +654,7 @@ func (e *Engine) gatePlanExit(taskID string, visit int) {
 	if !ok || e.rootAgent(t, target) == "" {
 		return
 	}
-	if err := claude.OpenPlanGate(e.planGate(t)); err != nil {
+	if err := agent.OpenPlanGate(e.planGate(t)); err != nil {
 		e.logf(t, "Couldn't hold the agent for the plan exit, it is interrupted instead: %v", err)
 	}
 }
@@ -678,7 +679,7 @@ func (e *Engine) prebuildWorktree(taskID string, visit int) {
 func (e *Engine) planExit(taskID string, visit int) {
 	gate := e.planGate(e.taskByID(taskID))
 	defer func() {
-		if err := claude.ClosePlanGate(gate); err != nil {
+		if err := agent.ClosePlanGate(gate); err != nil {
 			e.logf(e.taskByID(taskID), "Couldn't release the agent held for the plan exit, it carries on by itself soon: %v", err)
 		}
 	}()
@@ -687,7 +688,7 @@ func (e *Engine) planExit(taskID string, visit int) {
 		return
 	}
 	name := e.rootAgent(t, target)
-	gated := name != "" && claude.PlanGateHeld(gate, planGateHeldWait)
+	gated := name != "" && agent.PlanGateHeld(gate, planGateHeldWait)
 	interrupted := name != "" && !gated
 	if interrupted {
 		if err := e.interrupt(name); err != nil {
