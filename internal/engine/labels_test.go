@@ -39,6 +39,9 @@ func TestNewSessionWithLabelsHandsThemToTheAgent(t *testing.T) {
 	})
 	mu.Lock()
 	defer mu.Unlock()
+	if got := env["DROVER_TASK_AGENT"]; got != "claude" {
+		t.Errorf("DROVER_TASK_AGENT = %q, want claude", got)
+	}
 	if got := env["DROVER_TASK_LABELS"]; got != "bug,UI" {
 		t.Errorf("DROVER_TASK_LABELS = %q, want bug,UI", got)
 	}

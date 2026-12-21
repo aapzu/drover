@@ -2182,6 +2182,7 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch harness.L
 	spawned, offset := s.SpawnedAt, s.EventsOffset
 	e.touch()
 	env := map[string]string{
+		"DROVER_TASK_AGENT":  h.Name(),
 		"DROVER_TASK_ID":     t.ID,
 		"DROVER_TASK_NUMBER": fmt.Sprint(t.Number),
 		"DROVER_TASK_TITLE":  t.Title,

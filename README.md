@@ -419,6 +419,9 @@ of new cards, and a card keeps the one it started on in every column, because a
 conversation can't move between them. `K` picks the agent and model of
 one card from a list: Codex's are the ones `codex debug models` lists, and you can
 type any other. `drover add --agent codex` does the same from the shell.
+Inside a card, `drover add` defaults to the running agent via
+`$DROVER_TASK_AGENT`. An explicit `--agent` takes precedence. Outside a
+card, the board's `defaultAgent` applies.
 
 ```json
 {
