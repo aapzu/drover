@@ -29,8 +29,8 @@ const assistantProfile = "drover-assistant"
 // offFeatures are the Codex tools the assistant has no use for.
 var offFeatures = []string{"apps", "plugins", "browser_use", "computer_use", "image_generation", "memories", "goals"}
 
-// PanelArgv runs the assistant's TUI. Only its SessionStart hook is passed:
-// the panel learns its conversation's id from it.
+// PanelArgv runs the assistant's TUI. It passes only the SessionStart hook,
+// which tells drover the panel's conversation.
 func (a Assistant) PanelArgv(id string, resume bool) []string {
 	argv := []string{"codex"}
 	if resume {
@@ -121,8 +121,8 @@ func mcpArgs(servers, tools []string) []string {
 	allowed := map[string][]string{}
 	whole := map[string]bool{}
 	for _, t := range tools {
-		server, tool, _ := strings.Cut(strings.TrimPrefix(t, "mcp__"), "__")
-		if tool == "" || tool == "*" {
+		server, tool := SplitTool(t)
+		if tool == "" {
 			whole[server] = true
 		} else {
 			allowed[server] = append(allowed[server], tool)
@@ -143,6 +143,16 @@ func mcpArgs(servers, tools []string) []string {
 		}
 	}
 	return args
+}
+
+// SplitTool splits an mcp__<server>__<tool> pattern; tool is "" for all of
+// the server's tools.
+func SplitTool(pattern string) (server, tool string) {
+	server, tool, _ = strings.Cut(strings.TrimPrefix(pattern, "mcp__"), "__")
+	if tool == "*" {
+		tool = ""
+	}
+	return server, tool
 }
 
 // ThreadID is the conversation id in the events `codex exec --json` printed.

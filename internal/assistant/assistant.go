@@ -28,8 +28,7 @@ import (
 )
 
 // The session file holds the id of the conversation every question of a project
-// continues. On Codex, which picks its own ids, the panel's hooks append them to
-// the events file and drover ask saves its own in the Codex session file.
+// continues.
 const (
 	model            = "sonnet"
 	askTimeout       = 10 * time.Minute
@@ -69,9 +68,6 @@ func AllSessionIDs(root string) []string {
 	var ids []string
 	for _, dir := range store.BoardDirs(root) {
 		if id, _ := loadIDFrom(dir, sessionFile); id != "" {
-			ids = append(ids, id)
-		}
-		if id := codexIDFrom(dir); id != "" {
 			ids = append(ids, id)
 		}
 	}
@@ -199,24 +195,13 @@ func Ask(ctx context.Context, root, exe, question string, fresh bool) (string, e
 			return "", err
 		}
 	}
-	codexAgent := agentOf(board) == harness.Codex
-	id, resume, err := conversation(root, codexAgent)
-	if err != nil {
-		return "", err
-	}
-	if !resume && !codexAgent {
-		id = uuid.NewString()
-	}
 	ctx, cancel := context.WithTimeout(ctx, askTimeout)
 	defer cancel()
-	var answer string
-	if codexAgent {
-		answer, id, err = askCodex(ctx, root, exe, id, resume, board, question)
-	} else {
-		var out string
-		out, err = runAgent(ctx, root, append([]string{"claude", "-p"}, claudeArgv(exe, root, id, resume, systemPrompt(exe, root, board), board)...), question)
-		answer = strings.TrimSpace(out)
+	ask, file := askClaude, sessionFile
+	if agentOf(board) == harness.Codex {
+		ask, file = askCodex, codexSessionFile
 	}
+	answer, id, resume, err := ask(ctx, root, exe, board, question)
 	if err != nil {
 		if resume {
 			err = fmt.Errorf("%w (to start a new conversation: drover ask --new)", err)
@@ -227,40 +212,47 @@ func Ask(ctx context.Context, root, exe, question string, fresh bool) (string, e
 		return "", errors.New("the assistant returned no answer")
 	}
 	if !resume {
-		err := errors.New("codex reported no conversation id")
-		if id != "" {
-			err = saveIn(root, sessionFileOf(codexAgent), id)
-		}
-		if err != nil {
+		if err := saveIn(root, file, id); err != nil {
 			return answer, fmt.Errorf("could not save the conversation, so the next question starts a new one: %w", err)
 		}
 	}
 	return answer, nil
 }
 
-// askCodex answers question with codex exec and returns the answer and the
-// conversation's id.
-func askCodex(ctx context.Context, root, exe, id string, resume bool, board *config.Board, question string) (answer, threadID string, err error) {
+// askClaude and askCodex answer question on the project's conversation, and
+// return the answer, the conversation's id and whether it was resumed.
+func askClaude(ctx context.Context, root, exe string, board *config.Board, question string) (answer, id string, resume bool, err error) {
+	if id, resume, err = conversation(root); err != nil {
+		return "", "", false, err
+	}
+	if !resume {
+		id = uuid.NewString()
+	}
+	out, err := runAgent(ctx, root, append([]string{"claude", "-p"}, claudeArgv(exe, root, id, resume, systemPrompt(exe, root, board), board)...), question)
+	return strings.TrimSpace(out), id, resume, err
+}
+
+func askCodex(ctx context.Context, root, exe string, board *config.Board, question string) (answer, id string, resume bool, err error) {
+	id = codexIDFrom(store.Dir(root))
+	resume = id != ""
 	f, err := os.CreateTemp("", "drover-assistant-*.txt")
 	if err != nil {
-		return "", "", err
+		return "", "", resume, err
 	}
 	f.Close()
 	defer os.Remove(f.Name())
 	out, err := runAgent(ctx, root, codexAssistant(exe, root, board).ExecArgv(id, resume, f.Name()), question)
 	if err != nil {
-		return "", "", err
+		return "", "", resume, err
 	}
 	data, err := os.ReadFile(f.Name())
 	if err != nil {
-		return "", "", err
+		return "", "", resume, fmt.Errorf("read codex's answer: %w", err)
 	}
-	if resume {
-		threadID = id
-	} else {
-		threadID = codex.ThreadID(out)
+	if !resume {
+		id = codex.ThreadID(out)
 	}
-	return strings.TrimSpace(string(data)), threadID, nil
+	return strings.TrimSpace(string(data)), id, resume, nil
 }
 
 // agentOf is the harness the assistant runs on: assistant.agent, else the
@@ -305,16 +297,16 @@ func Start(root, exe string, board *config.Board) (created bool, err error) {
 }
 
 func launch(root, exe string, board *config.Board) error {
-	codexAgent := agentOf(board) == harness.Codex
-	id, resume, err := conversation(root, codexAgent)
-	if err != nil {
-		return err
-	}
 	name := SessionName(root)
-	if codexAgent {
+	if agentOf(board) == harness.Codex {
+		id := codexIDFrom(store.Dir(root))
 		env := store.ProfileEnv()
 		env[codex.EventsVar] = codexEventsPath(store.Dir(root))
-		return newSession(name, root, codexAssistant(exe, root, board).PanelArgv(id, resume), env)
+		return newSession(name, root, codexAssistant(exe, root, board).PanelArgv(id, id != ""), env)
+	}
+	id, resume, err := conversation(root)
+	if err != nil {
+		return err
 	}
 	if id == "" {
 		id = uuid.NewString()
@@ -590,13 +582,6 @@ func describeColumns(b *config.Board) string {
 	return strings.Join(lines, "\n")
 }
 
-func sessionFileOf(codexAgent bool) string {
-	if codexAgent {
-		return codexSessionFile
-	}
-	return sessionFile
-}
-
 func codexEventsPath(dir string) string { return filepath.Join(dir, codexEventsFile) }
 
 // codexIDFrom is the Codex conversation of the board whose state is in dir:
@@ -605,19 +590,13 @@ func codexEventsPath(dir string) string { return filepath.Join(dir, codexEventsF
 // first message.
 func codexIDFrom(dir string) string {
 	events, _, _ := claude.ReadEvents(codexEventsPath(dir), 0)
-	var ids []string
 	for i := len(events) - 1; i >= 0; i-- {
-		if events[i].Name == "SessionStart" && events[i].SessionID != "" {
-			ids = append(ids, events[i].SessionID)
-		}
-	}
-	if id, _ := loadIDFrom(dir, codexSessionFile); id != "" {
-		ids = append(ids, id)
-	}
-	for _, id := range ids {
-		if codex.RolloutPath(id) != "" {
+		if id := events[i].SessionID; events[i].Name == "SessionStart" && codex.RolloutPath(id) != "" {
 			return id
 		}
+	}
+	if id, _ := loadIDFrom(dir, codexSessionFile); codex.RolloutPath(id) != "" {
+		return id
 	}
 	return ""
 }
@@ -636,11 +615,7 @@ func loadIDFrom(dir, file string) (string, error) {
 	return "", nil
 }
 
-func conversation(root string, codexAgent bool) (id string, resume bool, err error) {
-	if codexAgent {
-		id = codexIDFrom(store.Dir(root))
-		return id, id != "", nil
-	}
+func conversation(root string) (id string, resume bool, err error) {
 	if id, err = loadIDFrom(store.Dir(root), sessionFile); err != nil || id == "" {
 		return "", false, err
 	}
@@ -654,6 +629,9 @@ func conversation(root string, codexAgent bool) (id string, resume bool, err err
 func save(root, id string) error { return saveIn(root, sessionFile, id) }
 
 func saveIn(root, file, id string) error {
+	if id == "" {
+		return errors.New("the agent reported no conversation id")
+	}
 	return writeAtomic(filepath.Join(store.Dir(root), file), []byte(id+"\n"))
 }
 

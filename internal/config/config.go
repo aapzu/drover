@@ -613,7 +613,7 @@ func (b *Board) validate() error {
 	}
 	if HelperOf(b.Assistant, b.AgentName(), "").Agent == harness.Codex {
 		for _, t := range b.AssistantTools {
-			if _, tool, _ := strings.Cut(strings.TrimPrefix(t, "mcp__"), "__"); tool != "*" && strings.Contains(tool, "*") {
+			if _, tool := codex.SplitTool(t); strings.Contains(tool, "*") {
 				return fmt.Errorf("config: assistantTools entry %q: the assistant runs on codex, which takes a whole server (mcp__<server>__*) or exact tool names", t)
 			}
 		}

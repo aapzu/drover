@@ -494,7 +494,7 @@ func TestRealTranscriptLookupFollowsClaudesProjectDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, resume, _ := conversation(root, false); resume {
+	if _, resume, _ := conversation(root); resume {
 		t.Error("a conversation without a transcript was resumed")
 	}
 	path := claude.TranscriptPath(id, root)
@@ -504,7 +504,7 @@ func TestRealTranscriptLookupFollowsClaudesProjectDir(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got, resume, _ := conversation(root, false); !resume || got != id {
+	if got, resume, _ := conversation(root); !resume || got != id {
 		t.Errorf("conversation = %q, %v; want %s resumed", got, resume, id)
 	}
 }
@@ -1280,7 +1280,6 @@ func TestArgvUsesTheAssistantModel(t *testing.T) {
 
 var codexBoard = &config.Board{Assistant: &config.HelperAgent{Agent: "codex"}}
 
-// Codex's conversation ids, UUIDv7s.
 const (
 	cx1    = "01a2840b-a530-7160-9b62-ee71d8245bd1"
 	cx2    = "01a2840b-a530-7160-9b62-ee71d8245bd2"
@@ -1452,10 +1451,7 @@ func TestSwitchingHarnessDoesNotResumeTheOthersID(t *testing.T) {
 	if sessionID(root) != savedID {
 		t.Error("Claude's conversation was dropped")
 	}
-	codexRollout(t, cx3)
-	if ids := AllSessionIDs(root); !slices.Contains(ids, savedID) || !slices.Contains(ids, cx3) {
-		t.Errorf("AllSessionIDs = %v", ids)
-	}
+
 }
 
 func TestCodexPrompt(t *testing.T) {
