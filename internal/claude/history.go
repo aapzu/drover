@@ -102,14 +102,6 @@ func agentSessions() map[string]bool {
 	return out
 }
 
-// ShortID is the first 8 characters of a session id, for display.
-func ShortID(id string) string { return id[:min(8, len(id))] }
-
-// Within reports whether path is root or inside it.
-func Within(root, path string) bool {
-	return path == root || strings.HasPrefix(path, root+string(filepath.Separator))
-}
-
 // projectDirName is how Claude Code names a project's transcript directory:
 // every character other than a letter or digit becomes '-'.
 func projectDirName(path string) string {
@@ -202,7 +194,7 @@ func Discover(root string, skip map[string]bool, limit int) (found []Found, more
 			continue
 		}
 		f, ok := readTranscript(c.path)
-		if !ok || !Within(root, f.Cwd) {
+		if !ok || !agent.Within(root, f.Cwd) {
 			continue
 		}
 		f.SessionID, f.Updated = id, c.mod
@@ -213,7 +205,7 @@ func Discover(root string, skip map[string]bool, limit int) (found []Found, more
 	}
 
 	for id, l := range live {
-		if skip[id] || !Within(root, l.Cwd) {
+		if skip[id] || !agent.Within(root, l.Cwd) {
 			continue
 		}
 		f := byID[id]
@@ -222,7 +214,7 @@ func Discover(root string, skip map[string]bool, limit int) (found []Found, more
 			byID[id] = f
 		}
 		f.Running, f.PID, f.Busy = true, l.PID, l.Busy()
-		if l.Name != "" && l.Name != ShortID(id) {
+		if l.Name != "" && l.Name != agent.ShortID(id) {
 			f.Title = l.Name
 		}
 	}
@@ -233,7 +225,7 @@ func Discover(root string, skip map[string]bool, limit int) (found []Found, more
 			f.Title = agent.FirstLine(f.FirstPrompt)
 		}
 		if f.Title == "" {
-			f.Title = "Session " + ShortID(f.SessionID)
+			f.Title = "Session " + agent.ShortID(f.SessionID)
 		}
 		found = append(found, *f)
 	}

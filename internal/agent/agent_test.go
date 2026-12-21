@@ -448,3 +448,35 @@ func TestEventsWithOddToolInputsAreStillRead(t *testing.T) {
 		t.Errorf("created PRs = %v", got)
 	}
 }
+
+func TestWithin(t *testing.T) {
+	cases := []struct {
+		root, path string
+		want       bool
+	}{
+		{"/a/b", "/a/b", true},
+		{"/a/b", "/a/b/c", true},
+		{"/a/b", "/a/b/c/d", true},
+		{"/a/b", "/a/bc", false},
+		{"/a/b", "/a", false},
+		{"/a/b", "/x/a/b", false},
+	}
+	for _, c := range cases {
+		if got := Within(c.root, c.path); got != c.want {
+			t.Errorf("Within(%q, %q) = %v, want %v", c.root, c.path, got, c.want)
+		}
+	}
+}
+
+func TestShortID(t *testing.T) {
+	for in, want := range map[string]string{
+		"11111111-2222-3333": "11111111",
+		"12345678":           "12345678",
+		"abc":                "abc",
+		"":                   "",
+	} {
+		if got := ShortID(in); got != want {
+			t.Errorf("ShortID(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

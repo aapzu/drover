@@ -419,7 +419,7 @@ func folderBoard(folder string) (profile string, ok bool) {
 // madeByABoard reports whether path is in a worktree that this or another of
 // the project's boards made.
 func (e *Engine) madeByABoard(path string) bool {
-	if claude.Within(filepath.Join(e.Root, config.DefaultWorktreesDir), path) {
+	if agent.Within(filepath.Join(e.Root, config.DefaultWorktreesDir), path) {
 		return true
 	}
 	folder, ok := worktreeSubfolder(e.worktreesDir(), path)
@@ -1759,14 +1759,14 @@ func (e *Engine) stopSessions(t *store.Task, keep string, status store.SessionSt
 			continue
 		}
 		if !l.Background() && !c.paneStopped {
-			e.logf(t, "Session %s still runs in another terminal (pid %d)", claude.ShortID(id), l.PID)
+			e.logf(t, "Session %s still runs in another terminal (pid %d)", agent.ShortID(id), l.PID)
 			left := fmt.Errorf("#%d still runs in another terminal (pid %d); exit it there", t.Number, l.PID)
 			e.notify("%v", left)
 			err = errors.Join(err, left)
 			continue
 		}
 		if termErr := agent.Terminate(l.PID); termErr != nil {
-			e.logf(t, "Stopping session %s failed: %v", claude.ShortID(id), termErr)
+			e.logf(t, "Stopping session %s failed: %v", agent.ShortID(id), termErr)
 			left := fmt.Errorf("#%d: stopping its agent (pid %d) failed: %w", t.Number, l.PID, termErr)
 			e.notify("%v", left)
 			err = errors.Join(err, left)
@@ -1774,7 +1774,7 @@ func (e *Engine) stopSessions(t *store.Task, keep string, status store.SessionSt
 		}
 		if !c.paneStopped {
 			e.with(func() { markStopped(c.s) })
-			e.logf(t, "Stopped background session %s", claude.ShortID(id))
+			e.logf(t, "Stopped background session %s", agent.ShortID(id))
 		}
 	}
 	return stopped, err

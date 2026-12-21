@@ -140,7 +140,7 @@ func (e *Engine) ImportSessions(found []claude.Found) int {
 				}
 			}
 			t.Sessions = map[string]*store.Session{store.MainSession: s}
-			t.AddLog(fmt.Sprintf("Imported Claude session %s from %s", claude.ShortID(f.SessionID), f.Cwd))
+			t.AddLog(fmt.Sprintf("Imported Claude session %s from %s", agent.ShortID(f.SessionID), f.Cwd))
 			e.state.Tasks = append(e.state.Tasks, t)
 			imported = append(imported, t)
 		})

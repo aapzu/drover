@@ -592,7 +592,7 @@ func (e *Engine) followBackground(t *store.Task, s *store.Session) func() {
 	if l, ok := claude.Running()[s.AgentSessionID]; ok {
 		s.PID = l.PID
 	}
-	t.AddLog(fmt.Sprintf("Conversation moved to background session %s", claude.ShortID(s.AgentSessionID)))
+	t.AddLog(fmt.Sprintf("Conversation moved to background session %s", agent.ShortID(s.AgentSessionID)))
 	name := s.Tmux
 	return func() { tmux.Stop(name) }
 }

@@ -84,7 +84,6 @@ func TestWriteSettings(t *testing.T) {
 	}
 }
 
-// waitReturns reports whether waitPlanGate on gate returns within d.
 func TestLastAssistantText(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "t.jsonl")
 	os.WriteFile(path, []byte(strings.Join([]string{

@@ -30,10 +30,10 @@ func Command(exe, profile string) string {
 	return ShellQuote(exe) + " --profile " + ShellQuote(profile)
 }
 
-// BoardPrompt is the text passed through --append-system-prompt that tells an
-// agent it runs on a drover board and how to move its own card with the drover
-// binary at exe, on the board of profile. The card's number comes from
-// $DROVER_TASK_NUMBER, which Engine.startTmux sets in the agent's environment.
+// BoardPrompt is the system prompt that tells an agent it runs on a drover
+// board and how to move its own card with the drover binary at exe, on the
+// board of profile. The card's number comes from $DROVER_TASK_NUMBER, which
+// Engine.startTmux sets in the agent's environment.
 func BoardPrompt(exe, profile string) string {
 	cmd := Command(exe, profile)
 	return "You are running as an agent on a drover kanban board. Your task is a card on that board, numbered in $DROVER_TASK_NUMBER.\n" +
@@ -190,6 +190,14 @@ func Terminate(pid int) error {
 		}
 	}
 	return fmt.Errorf("pid %d did not exit", pid)
+}
+
+// ShortID is the first 8 characters of a session id, for display.
+func ShortID(id string) string { return id[:min(8, len(id))] }
+
+// Within reports whether path is root or inside it.
+func Within(root, path string) bool {
+	return path == root || strings.HasPrefix(path, root+string(filepath.Separator))
 }
 
 type Event struct {
@@ -372,7 +380,7 @@ func ReadLines(path string, offset int64, fn func([]byte)) (int64, error) {
 	}
 }
 
-// Asker answers a one-shot prompt in dir.
+// Asker answers a one-shot prompt in dir with its trimmed answer.
 type Asker func(ctx context.Context, dir, prompt string) (string, error)
 
 // EvalCondition asks ask whether condition holds for the agent's reply and
