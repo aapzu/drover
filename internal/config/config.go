@@ -608,8 +608,11 @@ func (b *Board) validate() error {
 	if b.Helper != nil && !harness.Valid(b.Helper.Agent) {
 		return fmt.Errorf("config: helper.agent %q must be one of %s", b.Helper.Agent, names)
 	}
-	if b.Assistant != nil && b.Assistant.Agent != "" && b.Assistant.Agent != harness.Claude {
-		return fmt.Errorf("config: assistant.agent %q is not supported yet; the assistant runs on claude", b.Assistant.Agent)
+	if b.Assistant != nil && !harness.Valid(b.Assistant.Agent) {
+		return fmt.Errorf("config: assistant.agent %q must be one of %s", b.Assistant.Agent, names)
+	}
+	if len(b.AssistantPlugins) > 0 && HelperOf(b.Assistant, b.AgentName(), "").Agent == harness.Codex {
+		return errors.New("config: assistantPlugins are Claude Code plugins, but the assistant runs on codex; give it MCP tools with assistantTools instead")
 	}
 	for name, c := range b.LabelColors {
 		if !validColor(c) {

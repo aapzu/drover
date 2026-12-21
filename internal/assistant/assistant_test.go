@@ -63,13 +63,18 @@ type call struct {
 func fakeClaude(t *testing.T, out string, err error) *[]call {
 	t.Helper()
 	var calls []call
-	orig := runClaude
-	t.Cleanup(func() { runClaude = orig })
-	runClaude = func(_ context.Context, dir string, argv []string, stdin string) (string, error) {
+	orig := runAgent
+	t.Cleanup(func() { runAgent = orig })
+	runAgent = func(_ context.Context, dir string, argv []string, stdin string) (string, error) {
 		calls = append(calls, call{argv, stdin, dir})
 		return out, err
 	}
 	return &calls
+}
+
+func sessionID(root string) string {
+	id, _ := loadIDFrom(store.Dir(root), sessionFile)
+	return id
 }
 
 func flagValue(argv []string, flag string) string {
@@ -163,7 +168,7 @@ func TestAskForgetsAFailedFirstQuestion(t *testing.T) {
 	if _, err := Ask(context.Background(), root, "/bin/drover", "q", false); err == nil {
 		t.Fatal("expected the failure to surface")
 	}
-	runClaude = func(_ context.Context, dir string, argv []string, stdin string) (string, error) {
+	runAgent = func(_ context.Context, dir string, argv []string, stdin string) (string, error) {
 		*calls = append(*calls, call{argv, stdin, dir})
 		return "ok", nil
 	}
@@ -210,7 +215,7 @@ func TestPromptPointsAtTheDocs(t *testing.T) {
 	}
 	withDocs(t, "# drover")
 	got := systemPrompt("/bin/drover", root, &config.Board{})
-	for _, want := range []string{docsPath(root), "Read that file first"} {
+	for _, want := range []string{docsPath(root), "read that file first"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, got)
 		}
@@ -312,10 +317,10 @@ func TestAskReadsTheBoardFromTheRepoAndGivesClaudeADeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 	var deadline time.Time
-	orig := runClaude
-	t.Cleanup(func() { runClaude = orig })
+	orig := runAgent
+	t.Cleanup(func() { runAgent = orig })
 	var got []string
-	runClaude = func(ctx context.Context, dir string, argv []string, stdin string) (string, error) {
+	runAgent = func(ctx context.Context, dir string, argv []string, stdin string) (string, error) {
 		got = argv
 		deadline, _ = ctx.Deadline()
 		return "ok", nil
@@ -373,10 +378,10 @@ func TestQuestionsTakeTurns(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	root := t.TempDir()
-	orig := runClaude
-	t.Cleanup(func() { runClaude = orig })
+	orig := runAgent
+	t.Cleanup(func() { runAgent = orig })
 	entered, release := make(chan []string, 2), make(chan struct{})
-	runClaude = func(_ context.Context, _ string, argv []string, _ string) (string, error) {
+	runAgent = func(_ context.Context, _ string, argv []string, _ string) (string, error) {
 		entered <- argv
 		<-release
 		return "ok", nil
@@ -417,7 +422,7 @@ func TestQuestionsTakeTurns(t *testing.T) {
 }
 
 func TestRunClaudeExplainsFailures(t *testing.T) {
-	run := runClaude
+	run := runAgent
 	for name, tc := range map[string]struct {
 		argv []string
 		want string
@@ -489,7 +494,7 @@ func TestRealTranscriptLookupFollowsClaudesProjectDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, resume, _ := conversation(root); resume {
+	if _, resume, _ := conversation(root, false); resume {
 		t.Error("a conversation without a transcript was resumed")
 	}
 	path := claude.TranscriptPath(id, root)
@@ -499,7 +504,7 @@ func TestRealTranscriptLookupFollowsClaudesProjectDir(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got, resume, _ := conversation(root); !resume || got != id {
+	if got, resume, _ := conversation(root, false); !resume || got != id {
 		t.Errorf("conversation = %q, %v; want %s resumed", got, resume, id)
 	}
 }
@@ -1109,9 +1114,9 @@ func TestAskExplainsAFailureWithoutBlowingUpTheMessage(t *testing.T) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	orig := runClaude
-	t.Cleanup(func() { runClaude = orig })
-	runClaude = func(ctx context.Context, dir string, argv []string, stdin string) (string, error) {
+	orig := runAgent
+	t.Cleanup(func() { runAgent = orig })
+	runAgent = func(ctx context.Context, dir string, argv []string, stdin string) (string, error) {
 		argv = []string{"sh", "-c", "printf a >&2; i=0; while [ $i -lt 400 ]; do printf 'é' >&2; i=$((i+1)); done; exit 1"}
 		return orig(ctx, dir, argv, stdin)
 	}
@@ -1164,9 +1169,9 @@ func TestStopStillEndsTheSessionWhenTheLockFails(t *testing.T) {
 
 func TestAskGivesUpOnACancelledContext(t *testing.T) {
 	root := newRoot(t)
-	orig := runClaude
-	t.Cleanup(func() { runClaude = orig })
-	runClaude = func(ctx context.Context, _ string, _ []string, _ string) (string, error) { return "", ctx.Err() }
+	orig := runAgent
+	t.Cleanup(func() { runAgent = orig })
+	runAgent = func(ctx context.Context, _ string, _ []string, _ string) (string, error) { return "", ctx.Err() }
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := Ask(ctx, root, "/bin/drover", "q", false); !errors.Is(err, context.Canceled) {
@@ -1264,11 +1269,196 @@ func requireAllowed(t *testing.T, allow, deny []string, commands ...string) {
 
 func TestArgvUsesTheAssistantModel(t *testing.T) {
 	root := newRoot(t)
-	if got := flagValue(argv("/bin/drover", root, "id", false, "", &config.Board{}), "--model"); got != model {
+	if got := flagValue(claudeArgv("/bin/drover", root, "id", false, "", &config.Board{}), "--model"); got != model {
 		t.Errorf("default model %q, want %q", got, model)
 	}
 	board := &config.Board{Assistant: &config.HelperAgent{Model: "opus"}}
-	if got := flagValue(argv("/bin/drover", root, "id", false, "", board), "--model"); got != "opus" {
+	if got := flagValue(claudeArgv("/bin/drover", root, "id", false, "", board), "--model"); got != "opus" {
 		t.Errorf("model %q, want opus", got)
+	}
+}
+
+var codexBoard = &config.Board{Assistant: &config.HelperAgent{Agent: "codex"}}
+
+// Codex's conversation ids, UUIDv7s.
+const (
+	cx1    = "01a2840b-a530-7160-9b62-ee71d8245bd1"
+	cx2    = "01a2840b-a530-7160-9b62-ee71d8245bd2"
+	cx3    = "01a2840b-a530-7160-9b62-ee71d8245bd3"
+	cx7    = "01a2840b-a530-7160-9b62-ee71d8245bd7"
+	cxGone = "01a2840b-a530-7160-9b62-ee71d8245bd0"
+)
+
+// codexRoot is a project root whose board runs the assistant on Codex, with a
+// CODEX_HOME of its own.
+func codexRoot(t *testing.T) string {
+	t.Helper()
+	root := newRoot(t)
+	t.Setenv("CODEX_HOME", t.TempDir())
+	if err := os.MkdirAll(store.Dir(root), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config.ProjectPath(root), []byte(`{"assistant":{"agent":"codex"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// codexRollout makes the rollout Codex keeps for conversation id.
+func codexRollout(t *testing.T, id string) {
+	t.Helper()
+	dir := filepath.Join(os.Getenv("CODEX_HOME"), "sessions", "2026", "12", "21")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rollout-2026-12-21T10-00-00-"+id+".jsonl"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fakeCodexExec answers every codex exec with answer, reporting thread as new.
+func fakeCodexExec(t *testing.T, answer, thread string) *[]call {
+	t.Helper()
+	var calls []call
+	orig := runAgent
+	t.Cleanup(func() { runAgent = orig })
+	runAgent = func(_ context.Context, dir string, argv []string, stdin string) (string, error) {
+		calls = append(calls, call{argv, stdin, dir})
+		if err := os.WriteFile(flagValue(argv, "-o"), []byte(answer+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if thread == "" {
+			return `{"type":"turn.completed"}`, nil
+		}
+		return `{"type":"thread.started","thread_id":"` + thread + `"}` + "\n", nil
+	}
+	return &calls
+}
+
+func TestCodexPanelResumesWhatItsHooksReported(t *testing.T) {
+	root := codexRoot(t)
+	p := fakePanel(t)
+	if _, err := Start(root, "/bin/drover", codexBoard); err != nil {
+		t.Fatal(err)
+	}
+	argv, events := p.calls[0], codexEventsPath(store.Dir(root))
+	if argv[0] != "codex" || slices.Contains(argv, "resume") || p.envs[0]["DROVER_EVENTS"] != events {
+		t.Fatalf("first panel: %v, env %v", argv, p.envs[0])
+	}
+	if p.dirs[0] != root {
+		t.Errorf("the panel runs in %s, want the repo", p.dirs[0])
+	}
+	os.WriteFile(events, []byte(`{"hook_event_name":"SessionStart","session_id":"`+cx1+`"}`+"\n"), 0o644)
+	codexRollout(t, cx1)
+	p.live = false
+	if _, err := Start(root, "/bin/drover", codexBoard); err != nil {
+		t.Fatal(err)
+	}
+	if argv := p.calls[1]; argv[1] != "resume" || argv[len(argv)-1] != cx1 {
+		t.Errorf("reopened panel: %v", argv)
+	}
+}
+
+func TestCodexPanelStartsOverWithoutARollout(t *testing.T) {
+	root := codexRoot(t)
+	os.WriteFile(codexEventsPath(store.Dir(root)), []byte(`{"hook_event_name":"SessionStart","session_id":"`+cxGone+`"}`+"\n"), 0o644)
+	p := fakePanel(t)
+	if _, err := Start(root, "/bin/drover", codexBoard); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(p.calls[0], "resume") || slices.Contains(p.calls[0], cxGone) {
+		t.Errorf("a conversation Codex lost is resumed: %v", p.calls[0])
+	}
+}
+
+func TestCodexAsk(t *testing.T) {
+	root := codexRoot(t)
+	calls := fakeCodexExec(t, "  two cards  ", cx7)
+	got, err := Ask(context.Background(), root, "/bin/drover", "what's on the board?", false)
+	if err != nil || got != "two cards" {
+		t.Fatalf("Ask = %q, %v", got, err)
+	}
+	first := (*calls)[0]
+	if !slices.Equal(first.argv[:3], []string{"codex", "exec", "--json"}) || first.stdin != "what's on the board?" || first.dir != root {
+		t.Errorf("first question: %+v", first)
+	}
+	if id, _ := loadIDFrom(store.Dir(root), codexSessionFile); id != cx7 {
+		t.Errorf("saved %q, want the thread codex started", id)
+	}
+	if sessionID(root) != "" {
+		t.Error("a Codex id went to the Claude session file")
+	}
+	codexRollout(t, cx7)
+	if _, err := Ask(context.Background(), root, "/bin/drover", "and now?", false); err != nil {
+		t.Fatal(err)
+	}
+	if argv := (*calls)[1].argv; argv[2] != "resume" || !slices.Equal(argv[len(argv)-2:], []string{cx7, "-"}) {
+		t.Errorf("second question: %v", argv)
+	}
+}
+
+func TestCodexAskWithoutThreadID(t *testing.T) {
+	root := codexRoot(t)
+	fakeCodexExec(t, "fine", "")
+	got, err := Ask(context.Background(), root, "/bin/drover", "q", false)
+	if got != "fine" || err == nil || !strings.Contains(err.Error(), "next question starts a new one") {
+		t.Errorf("Ask = %q, %v; want the answer and a warning", got, err)
+	}
+}
+
+func TestCodexAskNewForgetsThePanelsConversation(t *testing.T) {
+	root := codexRoot(t)
+	events := codexEventsPath(store.Dir(root))
+	os.WriteFile(events, []byte(`{"hook_event_name":"SessionStart","session_id":"`+cx1+`"}`+"\n"), 0o644)
+	codexRollout(t, cx1)
+	calls := fakeCodexExec(t, "ok", cx2)
+	if _, err := Ask(context.Background(), root, "/bin/drover", "q", true); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains((*calls)[0].argv, "resume") {
+		t.Errorf("--new resumed: %v", (*calls)[0].argv)
+	}
+	if _, err := os.Stat(events); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the panel's events survive --new: %v", err)
+	}
+	if got := codexIDFrom(store.Dir(root)); got != cx2 {
+		t.Errorf("conversation %q, want cx2", got)
+	}
+}
+
+func TestSwitchingHarnessDoesNotResumeTheOthersID(t *testing.T) {
+	root := codexRoot(t)
+	seedID(t, root)
+	calls := fakeCodexExec(t, "ok", cx3)
+	if _, err := Ask(context.Background(), root, "/bin/drover", "q", false); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains((*calls)[0].argv, savedID) {
+		t.Errorf("codex resumed Claude's conversation: %v", (*calls)[0].argv)
+	}
+	if sessionID(root) != savedID {
+		t.Error("Claude's conversation was dropped")
+	}
+	if ids := AllSessionIDs(root); !slices.Contains(ids, savedID) || !slices.Contains(ids, cx3) {
+		t.Errorf("AllSessionIDs = %v", ids)
+	}
+}
+
+func TestCodexPrompt(t *testing.T) {
+	got := systemPrompt("/bin/drover", "/work/my-app", codexBoard)
+	if strings.Contains(got, "Read, Grep and Glob") || !strings.Contains(got, "a sandbox enforces it") {
+		t.Errorf("the Codex prompt names Claude's tools or not its sandbox:\n%s", got)
+	}
+	if claudePrompt := systemPrompt("/bin/drover", "/work/my-app", &config.Board{}); !strings.Contains(claudePrompt, "Read, Grep and Glob") {
+		t.Errorf("the Claude prompt lost its tools:\n%s", claudePrompt)
+	}
+}
+
+func TestAssistantFollowsDefaultAgent(t *testing.T) {
+	if got := agentOf(&config.Board{DefaultAgent: "codex"}); got != "codex" {
+		t.Errorf("defaultAgent codex: %q", got)
+	}
+	if got := agentOf(&config.Board{DefaultAgent: "codex", Assistant: &config.HelperAgent{Agent: "claude"}}); got != "claude" {
+		t.Errorf("assistant.agent wins: %q", got)
 	}
 }
