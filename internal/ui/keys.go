@@ -7,6 +7,8 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/aapzu/drover/internal/harness"
 )
 
 const (
@@ -83,13 +85,19 @@ func (f *motionFilter) flush() tea.Msg {
 }
 
 // FilterKeys turns the shift+enter sequences Bubble Tea doesn't parse into a
-// key press. Live mode and the assistant forward it as alt+enter, which Claude
-// reads as a newline; everywhere else it stays a plain enter.
+// newline shortcut for the running agent, or plain enter on the board.
 func FilterKeys(model tea.Model, msg tea.Msg) tea.Msg {
 	if !isShiftEnter(msg) {
 		return msg
 	}
 	m, _ := model.(Model)
+	if m.mode == modeLive {
+		if t := m.current(); t != nil {
+			if s := m.sessionFor(t); s != nil && s.Agent == harness.Codex {
+				return tea.KeyMsg{Type: tea.KeyCtrlJ}
+			}
+		}
+	}
 	return tea.KeyMsg{Type: tea.KeyEnter, Alt: m.mode == modeLive || m.mode == modeAssistant}
 }
 
