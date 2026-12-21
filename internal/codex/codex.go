@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -299,4 +300,45 @@ func Models(ctx context.Context) ([]string, error) {
 		}
 	}
 	return models, nil
+}
+
+// What StartScreen finds Codex asking before its first hook event.
+const (
+	ScreenFolder = "folder"
+	ScreenHooks  = "hooks"
+)
+
+// StartScreen reports which question Codex's screen asks before the session
+// starts: whether to trust the folder, with the directory it would trust, or
+// whether to trust new hooks. Wrapped lines are joined, and ~ is expanded.
+func StartScreen(screen string) (kind, root string) {
+	var lines []string
+	for line := range strings.Lines(screen) {
+		lines = append(lines, strings.TrimSpace(line))
+	}
+	joined := strings.Join(lines, "")
+	for _, question := range folderQuestions {
+		m := question.FindStringSubmatch(joined)
+		if m == nil {
+			continue
+		}
+		root = m[1]
+		if rest, ok := strings.CutPrefix(root, "~/"); ok {
+			if home, err := os.UserHomeDir(); err == nil {
+				root = filepath.Join(home, rest)
+			}
+		}
+		return ScreenFolder, root
+	}
+	if strings.Contains(joined, "Hooks need review") {
+		return ScreenHooks, ""
+	}
+	return "", ""
+}
+
+// folderQuestions find the folder Codex asks to trust: the repository root
+// after its note, or else the folder itself.
+var folderQuestions = []*regexp.Regexp{
+	regexp.MustCompile(`repository ?root:(.*?)Trust ?this ?folder\?`),
+	regexp.MustCompile(`Folder ?access(.*?)(?:Note:.*?)?Trust ?this ?folder\?`),
 }

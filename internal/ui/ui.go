@@ -22,6 +22,7 @@ import (
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/engine"
 	"github.com/aapzu/drover/internal/gitx"
+	"github.com/aapzu/drover/internal/harness"
 	"github.com/aapzu/drover/internal/store"
 	"github.com/aapzu/drover/internal/tmux"
 )
@@ -219,6 +220,7 @@ type Model struct {
 	// result, appeared. Keys within confirmGrace of it are ignored, so a key
 	// meant for the board, like y, can't answer it.
 	confirmShown time.Time
+	askedTrust   map[string]bool
 
 	level reviewLevelState
 
@@ -1185,6 +1187,34 @@ func (m *Model) applySnap(snap engine.Snapshot) {
 		m.mode = modeBoard
 	}
 	m.pruneMarks()
+	m.askTrust()
+}
+
+// askTrust offers, once for each folder, to answer the agents that ask to
+// trust it before they start.
+func (m *Model) askTrust() {
+	if m.mode != modeBoard {
+		return
+	}
+	for _, t := range m.snap.Tasks {
+		for _, s := range t.Sessions {
+			root := s.BlockedRoot
+			if s.Status != store.StatusRunning || s.Blocked != harness.TrustFolder || root == "" || m.askedTrust[root] {
+				continue
+			}
+			if m.askedTrust == nil {
+				m.askedTrust = map[string]bool{}
+			}
+			m.askedTrust[root] = true
+			name := harness.For(s.Agent).Name()
+			name = strings.ToUpper(name[:1]) + name[1:]
+			eng := m.eng
+			m.askOnItsOwn(fmt.Sprintf("#%d: %s asks to trust %s before it starts. Trust it for every card here? (y/N)", t.Number, name, root), true, func(m *Model) tea.Cmd {
+				return taskOp(eng, m.busy, t, "trusting", nil, func() error { return eng.TrustFolder(root) })
+			})
+			return
+		}
+	}
 }
 
 // scrollbackFor asks for extra history so the anchored view can grow before the
