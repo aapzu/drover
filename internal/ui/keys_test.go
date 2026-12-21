@@ -8,6 +8,9 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/aapzu/drover/internal/harness"
+	"github.com/aapzu/drover/internal/store"
 )
 
 type csiMsg []byte
@@ -38,6 +41,22 @@ func TestFilterKeysShiftEnter(t *testing.T) {
 		got, ok := FilterKeys(m, csiMsg(c.seq)).(tea.KeyMsg)
 		if !ok || got.Type != tea.KeyEnter || got.Alt != c.alt {
 			t.Errorf("%s: got %#v", c.name, got)
+		}
+	}
+}
+
+func TestLiveShiftEnterSendsAgentNewline(t *testing.T) {
+	for _, tc := range []struct{ agent, want string }{
+		{harness.Codex, "C-j"},
+		{harness.Claude, "M-Enter"},
+	} {
+		for _, seq := range []string{"\x1b[27;2;13~", "\x1b[13;2u"} {
+			m := liveModel()
+			m.current().Sessions = map[string]*store.Session{store.MainSession: {Agent: tc.agent, Status: store.StatusRunning}}
+			m, _ = update(m, FilterKeys(m, csiMsg(seq)))
+			if job, ok := sentJob(m); !ok || job.key != tc.want {
+				t.Errorf("%s %q sent %+v, want %s", tc.agent, seq, job, tc.want)
+			}
 		}
 	}
 }
