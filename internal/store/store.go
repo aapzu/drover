@@ -182,6 +182,18 @@ type Session struct {
 // HasBackground reports whether the session's background tasks are still running.
 func (s *Session) HasBackground() bool { return len(s.Background) > 0 }
 
+// EndBackground forgets the background tasks ids, which finished. The agent
+// is idle again when the subagent it waited on is one of them.
+func (s *Session) EndBackground(ids ...string) {
+	s.Background = slices.DeleteFunc(s.Background, func(id string) bool { return slices.Contains(ids, id) })
+	if s.AskingAgent != "" && slices.Contains(ids, s.AskingAgent) {
+		s.Activity, s.AskingAgent = ActivityIdle, ""
+	}
+}
+
+// ForgetBackground forgets every background task.
+func (s *Session) ForgetBackground() { s.Background, s.AskingAgent = nil, "" }
+
 // MidTurn reports whether the agent is in a turn: working or asking for
 // permission.
 func (s *Session) MidTurn() bool {

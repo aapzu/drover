@@ -140,6 +140,11 @@ type rolloutLine struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"content"`
+		Item struct {
+			Type          string `json:"type"`
+			Kind          string `json:"kind"`
+			AgentThreadID string `json:"agent_thread_id"`
+		} `json:"item"`
 	} `json:"payload"`
 }
 
@@ -227,16 +232,7 @@ func BackgroundDone(path string, offset int64) ([]string, int64, error) {
 		if !bytes.Contains(line, []byte(`"SubAgentActivity"`)) {
 			return
 		}
-		var l struct {
-			Payload struct {
-				Type string `json:"type"`
-				Item struct {
-					Type          string `json:"type"`
-					Kind          string `json:"kind"`
-					AgentThreadID string `json:"agent_thread_id"`
-				} `json:"item"`
-			} `json:"payload"`
-		}
+		var l rolloutLine
 		if json.Unmarshal(line, &l) != nil || l.Payload.Type != "item_completed" {
 			return
 		}

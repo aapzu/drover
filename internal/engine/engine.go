@@ -1495,9 +1495,8 @@ func (e *Engine) restarts(s *store.Session, owner *store.Task, col config.Column
 func dropBackground(t *store.Task, s *store.Session) {
 	if n := len(s.Background); n > 0 {
 		t.AddLog(fmt.Sprintf("Stopped the agent with %d background task(s) still running; they were lost", n))
-		s.Background = nil
 	}
-	s.AskingAgent = ""
+	s.ForgetBackground()
 }
 
 // resumeMode is the --permission-mode to launch with. Left unset, a resumed

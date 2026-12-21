@@ -161,7 +161,7 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 			s.Activity, s.AskingAgent = store.ActivityIdle, ""
 		}
 		// A subagent that works on after its parent's turn ended doesn't make the
-		// agent busy.
+		// agent busy; every write of Activity for a tool event checks this.
 		working := ev.AgentID == "" || s.Activity != store.ActivityIdle && s.AskingAgent == ""
 		switch ev.Name {
 		case "SessionStart":
@@ -176,12 +176,11 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 			s.Forked = ev.Source == "fork"
 			if ev.Source == "startup" || ev.Source == "resume" {
 				s.Resumed = ev.Source == "resume"
-				s.Background = nil
 			}
 			// The finish of a task started before /clear is recorded in the old
 			// transcript, which the background scan no longer reads.
-			if ev.Source == "clear" {
-				s.Background = nil
+			if ev.Source == "startup" || ev.Source == "resume" || ev.Source == "clear" {
+				s.ForgetBackground()
 			}
 			// /clear, /compact and forks continue under a new id; resume that one.
 			if ev.SessionID != "" && ev.SessionID != s.AgentSessionID {
@@ -277,7 +276,7 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 				s.Background = append(s.Background, ev.AgentID)
 			}
 		case "SubagentStop":
-			s.Background = slices.DeleteFunc(s.Background, func(id string) bool { return id == ev.AgentID })
+			s.EndBackground(ev.AgentID)
 		case "Notification":
 			// One after Stop, such as the auto-mode setup proposal, blocks nothing.
 			if ev.NotificationType == "permission_prompt" && s.Activity == store.ActivityThinking {
@@ -411,17 +410,13 @@ func (e *Engine) backgroundScans() []func() {
 				e.mu.Lock()
 				defer e.mu.Unlock()
 				if task := e.find(taskID); task != nil && task.Sessions[key] == s {
-					kept := slices.DeleteFunc(s.Background, func(id string) bool { return slices.Contains(done, id) })
+					running := len(s.Background)
+					s.EndBackground(done...)
 					// Only a finished task is worth a save; the offset can wait for one.
-					if len(kept) != len(s.Background) {
+					if len(s.Background) != running {
 						e.touch()
 					}
-					s.Background = kept
 					s.BackgroundScanPath, s.BackgroundScan = path, next
-					if s.AskingAgent != "" && slices.Contains(done, s.AskingAgent) {
-						s.Activity, s.AskingAgent = store.ActivityIdle, ""
-						e.touch()
-					}
 				}
 			})
 		}
@@ -621,7 +616,7 @@ func (e *Engine) followBackground(t *store.Task, s *store.Session) func() {
 	s.Status = store.StatusExternal
 	s.Activity = store.ActivityIdle
 	s.Pending = nil
-	s.Background = nil
+	s.ForgetBackground()
 	s.PID = 0
 	if l, ok := claude.Running()[s.AgentSessionID]; ok {
 		s.PID = l.PID
