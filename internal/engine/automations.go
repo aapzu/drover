@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/aapzu/drover/internal/claude"
+	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/harness"
 	"github.com/aapzu/drover/internal/store"
@@ -194,7 +194,7 @@ func (e *Engine) shouldRun(t *store.Task, row config.Automation, gc groupContext
 		if dir == "" {
 			dir = e.Root
 		}
-		ok, answer, err := claude.EvalCondition(e.stopping, e.ask, dir, row.Condition, gc.reply)
+		ok, answer, err := agent.EvalCondition(e.stopping, e.ask, dir, row.Condition, gc.reply)
 		if err != nil {
 			e.skipErrored(t, row, "condition", err)
 			return false
@@ -335,7 +335,7 @@ func (e *Engine) render(t *store.Task, tpl string, gc groupContext, shell bool) 
 			return m
 		}
 		if shell {
-			return claude.ShellQuote(v)
+			return agent.ShellQuote(v)
 		}
 		return v
 	})
@@ -399,7 +399,7 @@ func (e *Engine) summarize(taskID, key, reply string, turn int) {
 	if strings.TrimSpace(reply) == "" {
 		return
 	}
-	summary, asksYou, err := claude.Summarize(e.stopping, e.ask, e.Root, truncateReply(reply))
+	summary, asksYou, err := agent.Summarize(e.stopping, e.ask, e.Root, truncateReply(reply))
 	if err == nil && summary == "" {
 		err = errors.New("empty answer")
 	}
@@ -436,7 +436,7 @@ func (e *Engine) SuggestTitle(prompt string) string {
 	if err != nil {
 		return ""
 	}
-	return strings.TrimRight(strings.Trim(claude.FirstLine(answer), "\"'` *"), ".")
+	return strings.TrimRight(strings.Trim(agent.FirstLine(answer), "\"'` *"), ".")
 }
 
 // autoName replaces the placeholder title of a new session's card with a

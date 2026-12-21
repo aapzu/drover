@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -204,24 +203,6 @@ func TestTagValue(t *testing.T) {
 	}
 }
 
-func TestFirstLine(t *testing.T) {
-	long := strings.Repeat("x", 100)
-	cases := []struct{ name, in, want string }{
-		{"single line", "hello", "hello"},
-		{"takes the first line", "one\ntwo", "one"},
-		{"trims first", "\n  one\ntwo\n", "one"},
-		{"exactly 80", long[:80], long[:80]},
-		{"truncates", long, long[:77] + "…"},
-		{"truncates whole characters", strings.Repeat("ä", 100), strings.Repeat("ä", 77) + "…"},
-		{"empty", "", ""},
-	}
-	for _, c := range cases {
-		if got := FirstLine(c.in); got != c.want {
-			t.Errorf("%s: FirstLine = %q, want %q", c.name, got, c.want)
-		}
-	}
-}
-
 func TestWithin(t *testing.T) {
 	cases := []struct {
 		root, path string
@@ -251,37 +232,6 @@ func TestShortID(t *testing.T) {
 		if got := ShortID(in); got != want {
 			t.Errorf("ShortID(%q) = %q, want %q", in, got, want)
 		}
-	}
-}
-
-func TestProcessAliveAndTerminate(t *testing.T) {
-	if ProcessAlive(0) || ProcessAlive(-1) {
-		t.Error("a non-positive pid is not alive")
-	}
-	if !ProcessAlive(os.Getpid()) {
-		t.Error("the test process is alive")
-	}
-
-	cmd := exec.Command("sleep", "60")
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	reaped := make(chan struct{})
-	go func() { cmd.Wait(); close(reaped) }()
-	t.Cleanup(func() { cmd.Process.Kill() })
-
-	if !ProcessAlive(cmd.Process.Pid) {
-		t.Fatal("the sleep process is not alive")
-	}
-	if err := Terminate(cmd.Process.Pid); err != nil {
-		t.Fatal(err)
-	}
-	<-reaped
-	if ProcessAlive(cmd.Process.Pid) {
-		t.Error("the process survived Terminate")
-	}
-	if err := Terminate(cmd.Process.Pid); err != nil {
-		t.Errorf("terminating a gone process: %v", err)
 	}
 }
 
