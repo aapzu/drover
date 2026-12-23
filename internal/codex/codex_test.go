@@ -49,8 +49,8 @@ func TestArgvResume(t *testing.T) {
 func TestModeArgs(t *testing.T) {
 	want := map[string][]string{
 		"plan":              {"-s", "read-only", "-a", "on-request"},
-		"default":           {"-s", "workspace-write", "-a", "untrusted"},
-		"acceptEdits":       {"-s", "workspace-write", "-a", "on-request"},
+		"default":           {"-s", "workspace-write", "-a", "on-request", "-c", `approvals_reviewer="user"`},
+		"acceptEdits":       {"-s", "workspace-write", "-a", "on-request", "-c", `approvals_reviewer="user"`},
 		"auto":              {"-s", "workspace-write", "-a", "on-request", "-c", `approvals_reviewer="auto_review"`},
 		"dontAsk":           {"-s", "workspace-write", "-a", "never"},
 		"bypassPermissions": {"--dangerously-bypass-approvals-and-sandbox"},
@@ -66,7 +66,7 @@ func TestModeArgs(t *testing.T) {
 	if modeArgs("") != nil {
 		t.Error("no mode leaves Codex's own config")
 	}
-	if got := modeArgs("someNewMode"); !slices.Equal(got, []string{"-s", "read-only", "-a", "untrusted"}) {
+	if got := modeArgs("someNewMode"); !slices.Equal(got, []string{"-s", "read-only", "-a", "on-request", "-c", `approvals_reviewer="user"`}) {
 		t.Errorf("an unknown mode gets %q, want the strictest sandbox", got)
 	}
 }
