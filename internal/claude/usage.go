@@ -75,11 +75,9 @@ func addUsage(u *agent.Usage, line []byte) {
 		return
 	}
 	m, n := entry.Message, entry.Message.Usage
-	cost := 0.0
-	if p, ok := priceOf(m.Model); ok {
-		cost = (float64(n.Input)*p.input + float64(n.CacheWrite)*p.input*1.25 +
-			float64(n.CacheRead)*p.read + float64(n.Output)*p.output) / 1e6
-	}
+	p, _ := priceOf(m.Model)
+	cost := (float64(n.Input)*p.input + float64(n.CacheWrite)*p.input*1.25 +
+		float64(n.CacheRead)*p.read + float64(n.Output)*p.output) / 1e6
 	if m.ID != "" && m.ID == u.LastID {
 		u.Cost -= u.LastCost
 	}
@@ -87,5 +85,5 @@ func addUsage(u *agent.Usage, line []byte) {
 	u.LastID, u.LastCost, u.Through = m.ID, cost, entry.Timestamp
 	u.Model = m.Model
 	u.Context = n.Input + n.CacheWrite + n.CacheRead
-	u.Window = ContextWindow(m.Model)
+	u.Window = p.window
 }

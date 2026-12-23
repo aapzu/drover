@@ -8,8 +8,7 @@ import (
 )
 
 // ScanUsage reads the model and how full its context is from the rollout after
-// offset into u and returns the new offset. It leaves the cost alone: a rollout
-// has none.
+// offset into u and returns the new offset.
 func ScanUsage(path string, offset int64, u *agent.Usage) (int64, error) {
 	return agent.ReadLines(path, offset, func(line []byte) {
 		if bytes.Contains(line, []byte(`"turn_context"`)) || bytes.Contains(line, []byte(`"token_count"`)) {

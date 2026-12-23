@@ -34,6 +34,23 @@ func TestUsageViewListsCostsAndTotal(t *testing.T) {
 	}
 }
 
+func TestUsageViewListsACardWithoutACost(t *testing.T) {
+	m := realModel(t, "codex")
+	m.snap.Tasks[0].Sessions = map[string]*store.Session{
+		store.MainSession: {Usage: agent.Usage{Model: "gpt-5.6-sol", Context: 129_200, Window: 258_400}},
+	}
+	for _, line := range strings.Split(ansi.Strip(m.renderUsage()), "\n") {
+		if !strings.Contains(line, "#1") {
+			continue
+		}
+		if !strings.Contains(line, "gpt-5.6-sol") || !strings.Contains(line, "50%") || strings.Contains(line, "$") {
+			t.Errorf("row = %q, want the model and context without a cost", line)
+		}
+		return
+	}
+	t.Error("usage view misses a card that has a context but no cost")
+}
+
 func TestCardShowsCostWhenToggled(t *testing.T) {
 	m := realModel(t, "a", "b")
 	m.snap.Tasks[0].Sessions = map[string]*store.Session{
