@@ -469,11 +469,11 @@ func (s importState) itemLines(i, inner int) []string {
 			}
 		}
 		label = sess.Title
-		detail = state + "  "
+		where := sess.Branch
 		if name := harness.For(sess.Agent).Name(); name != harness.Claude {
-			detail += dim.Render(name + " · ")
+			where = strings.TrimSuffix(name+" · "+where, " · ")
 		}
-		detail += dim.Render(sess.Branch)
+		detail = state + dim.Render("  "+where)
 	} else if is := it.issue; is != nil {
 		label = bold.Render(is.Key) + " " + is.Title
 		detail = dim.Render(strings.TrimSpace(is.State + "  " + is.Branch))
