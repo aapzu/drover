@@ -166,7 +166,7 @@ func TestRunning(t *testing.T) {
 
 func TestMidTurn(t *testing.T) {
 	t.Setenv("CODEX_HOME", t.TempDir())
-	filler := strings.Repeat(`{"type":"response_item","payload":{}}`+"\n", turnTail/30)
+	filler := strings.Repeat(`{"type":"response_item","payload":{}}`+"\n", rolloutTail/30)
 	for name, tt := range map[string]struct {
 		lines []string
 		want  bool

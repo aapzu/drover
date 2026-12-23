@@ -1859,7 +1859,9 @@ func (e *Engine) activate(card *store.Task, col, from config.Column, message str
 	// An agent that names its own session and hasn't yet may be waiting for
 	// you to trust its hooks; it can't be resumed until it reports.
 	unreported := changed && !harness.For(sess.Agent).PresetID() && sess.AgentSessionID == ""
-	busy := changed && sess.Activity != store.ActivityIdle && (sess.Activity != store.ActivityStarting || unreported)
+	// A plan waiting for your approval ends the turn, so the agent can switch
+	// at once.
+	busy := changed && sess.Activity != store.ActivityIdle && !sess.PlanReview && (sess.Activity != store.ActivityStarting || unreported)
 	interrupt := busy && !unreported && mode == "plan" && sess.PermissionMode != "plan" && !sess.RespawnPending
 	waits := changed && !busy && !later && e.restarts(sess, t, col, mode, worktree) && waitsForBackground(sess, mode)
 	name := ""
@@ -2205,6 +2207,7 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch harness.L
 	h := harness.For(s.Agent)
 	s.Cwd = worktree
 	s.ClearSchedules()
+	s.PlanReview = false
 	s.ScheduleScan, s.ScheduleScanPath = 0, ""
 	s.SpawnedAt = time.Now()
 	s.Resumed = launch.Resume
@@ -2245,10 +2248,101 @@ func (e *Engine) startTmux(t *store.Task, key, worktree string, launch harness.L
 	}
 	e.logf(t, "%s agent (%s)", verb, describeLaunch(h.Name(), launch))
 	if !h.PresetID() {
+		plan := launch.PermissionMode == "plan"
 		e.work.Go(func() { e.awaitSessionStart(t, s, spawned, offset) })
+		e.work.Go(func() { e.awaitPrompt(t, key, s, spawned, name, h, plan) })
 	}
 	e.syncIssueStarted(t)
 	return nil
+}
+
+// promptPoll is how often awaitPrompt reads the agent's screen.
+var promptPoll = 300 * time.Millisecond
+
+// promptSettle is how long the agent's prompt must stay on screen before
+// awaitPrompt types into it: Codex shows its prompt a moment before it asks
+// you to trust new hooks.
+var promptSettle = 3 * time.Second
+
+// awaitPrompt readies an agent spawned at spawned whose harness reports its
+// session only with its first prompt, as Codex does, once its screen shows an
+// empty prompt for promptSettle. It puts the agent in plan mode, or out of the
+// plan mode a resumed conversation keeps, and then types in what waits for it.
+func (e *Engine) awaitPrompt(t *store.Task, key string, s *store.Session, spawned time.Time, name string, h harness.Harness, plan bool) {
+	starting := func() bool {
+		return s.Status == store.StatusRunning && s.SpawnedAt.Equal(spawned) && s.Activity == store.ActivityStarting
+	}
+	tick := time.NewTicker(promptPoll)
+	defer tick.Stop()
+	var since time.Time
+	for {
+		e.mu.Lock()
+		ok := starting()
+		e.mu.Unlock()
+		if !ok {
+			return
+		}
+		composing := false
+		if screen, err := tmux.Screen(name); err == nil {
+			composing, _ = h.ReadScreen(screen)
+		}
+		if !composing {
+			since = time.Time{}
+		} else if since.IsZero() {
+			since = time.Now()
+		} else if time.Since(since) >= promptSettle {
+			break
+		}
+		select {
+		case <-e.stopping.Done():
+			return
+		case <-tick.C:
+		}
+	}
+	if h.PlanCommand() != "" {
+		if err := e.matchPlanMode(name, h, plan); err != nil {
+			e.logf(t, "Couldn't match the agent's plan mode to the column's: %v", err)
+			e.with(func() { e.alert(t, alertNeedsYou, "needs you: couldn't switch the agent's plan mode") })
+		}
+	}
+	var next func()
+	e.with(func() {
+		if starting() {
+			next = e.ready(t.ID, key, s)
+		}
+	})
+	if next != nil {
+		next()
+	}
+}
+
+// matchPlanMode puts the agent in plan mode with its plan command, or out of
+// it with Shift+Tab, as you would, unless its screen already shows the mode.
+func (e *Engine) matchPlanMode(name string, h harness.Harness, plan bool) error {
+	defer e.lockTyping(name)()
+	for range 3 {
+		screen, err := tmux.Screen(name)
+		if err != nil {
+			return err
+		}
+		composing, planning := h.ReadScreen(screen)
+		if planning == plan {
+			return nil
+		}
+		if !composing {
+			return errors.New("it shows something other than its prompt")
+		}
+		if plan {
+			err = tmux.SendText(name, h.PlanCommand())
+		} else {
+			err = tmux.SendKey(name, "BTab")
+		}
+		if err != nil {
+			return err
+		}
+		tmux.WaitStable(name, time.Second)
+	}
+	return errors.New("its screen doesn't show it")
 }
 
 // sessionAgent is the harness a spawn of owner's session s runs: the one its
@@ -2308,6 +2402,10 @@ func (e *Engine) awaitSessionStart(t *store.Task, s *store.Session, spawned time
 					wait = min(2*wait, 8*startScreenPoll)
 				} else if time.Since(quietSince) >= sessionStartWait {
 					stop = true
+					if s.Activity == store.ActivityIdle {
+						// awaitPrompt found it waiting for its first prompt.
+						return
+					}
 					t.AddLog("The agent hasn't reported anything. It may be asking you something: attach and answer it. " +
 						"If it still reports nothing, check that its hooks can run `drover hook-env` (the board's binary, or drover on PATH)")
 					e.alert(t, alertNeedsYou, "needs you: the agent hasn't started")
