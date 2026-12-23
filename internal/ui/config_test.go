@@ -541,9 +541,9 @@ func TestConfigListKeysStopAtBothEnds(t *testing.T) {
 	for range len(configOptions) + 3 {
 		m = pressConfig(t, m, key("j"))
 	}
-	last := len(configOptions)
+	last := len(configOptions) + 1
 	if m.configSel != last {
-		t.Fatalf("selection %d after going down past the end, want the Columns… link at %d", m.configSel, last)
+		t.Fatalf("selection %d after going down past the end, want the Labels… link at %d", m.configSel, last)
 	}
 	m = pressConfig(t, m, special(tea.KeyDown))
 	if m = pressConfig(t, m, key("k")); m.configSel != last-1 {
@@ -875,7 +875,7 @@ func TestConfigColumnsRowOpensTheColumnEditor(t *testing.T) {
 	m := configModel(t, newRoot(t))
 	m.mode = modeConfig
 	m.configSrc = configSources(m.eng.Root)
-	for range len(configOptions) + 5 {
+	for range len(configOptions) {
 		m = pressConfig(t, m, key("j"))
 	}
 	if !m.onColumnsRow() {
@@ -896,7 +896,7 @@ func TestConfigColumnsRowOpensTheColumnEditor(t *testing.T) {
 func TestConfigSearchHidesTheColumnsLink(t *testing.T) {
 	m := configModel(t, newRoot(t))
 	m.mode = modeConfig
-	for range len(configOptions) + 1 {
+	for range len(configOptions) {
 		m = pressConfig(t, m, key("j"))
 	}
 	if !m.onColumnsRow() {

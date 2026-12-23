@@ -36,3 +36,21 @@ func TestCloneCopiesTheLabels(t *testing.T) {
 		t.Error("the clone shares its labels with the card")
 	}
 }
+
+func TestRenameLabel(t *testing.T) {
+	for _, tt := range []struct {
+		from, to string
+		want     []string
+	}{
+		{"BUG", "defect", []string{"defect", "ui"}},
+		{"bug", "Bug", []string{"Bug", "ui"}},
+		{"bug", "UI", []string{"UI"}},
+		{"missing", "x", []string{"bug", "ui"}},
+	} {
+		task := &Task{Labels: []string{"bug", "ui"}}
+		changed := task.RenameLabel(tt.from, tt.to)
+		if !slices.Equal(task.Labels, tt.want) || changed != (tt.from != "missing") {
+			t.Errorf("%s to %s: labels %q changed %v, want %q", tt.from, tt.to, task.Labels, changed, tt.want)
+		}
+	}
+}

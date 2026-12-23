@@ -528,7 +528,8 @@ func (b *Board) ArchiveAfter() time.Duration {
 
 var hexColor = regexp.MustCompile(`^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
 
-func validColor(c string) bool {
+// ValidColor reports whether c is #rgb, #rrggbb or an ANSI number 0-255.
+func ValidColor(c string) bool {
 	if n, err := strconv.Atoi(c); err == nil {
 		return n >= 0 && n <= 255
 	}
@@ -545,7 +546,7 @@ func mergeLabelColors(base, layer map[string]string) (map[string]string, error) 
 	maps.Copy(out, base)
 	var seen []string
 	for name, c := range layer {
-		key := labelColorKey(name)
+		key := store.NormalizeLabel(name)
 		switch {
 		case key == "":
 			return nil, errors.New("labelColors has a blank label name")
@@ -561,17 +562,13 @@ func mergeLabelColors(base, layer map[string]string) (map[string]string, error) 
 
 // LabelColor is the color labelColors pins for label, or "" when it pins none.
 func (b *Board) LabelColor(label string) string {
-	label = labelColorKey(label)
+	label = store.NormalizeLabel(label)
 	for name, c := range b.LabelColors {
 		if strings.EqualFold(name, label) {
 			return c
 		}
 	}
 	return ""
-}
-
-func labelColorKey(label string) string {
-	return strings.Join(store.NormalizeLabels([]string{label}), "")
 }
 
 func (b *Board) validate() error {
@@ -619,7 +616,7 @@ func (b *Board) validate() error {
 		}
 	}
 	for name, c := range b.LabelColors {
-		if !validColor(c) {
+		if !ValidColor(c) {
 			return fmt.Errorf("config: labelColors entry %q has color %q, which must be #rgb, #rrggbb or an ANSI number 0-255", name, c)
 		}
 	}

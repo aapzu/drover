@@ -52,6 +52,7 @@ const (
 	modeQuick
 	modeNewModel
 	modeLabels
+	modeLabelSettings
 )
 
 type tickMsg time.Time
@@ -199,6 +200,8 @@ type Model struct {
 	configSrc     []string
 
 	configFilterInput textinput.Model
+
+	labelSet labelSettings
 
 	columnSel     int
 	columnOpen    bool
@@ -1132,6 +1135,8 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateDetail(msg)
 		case modeConfig:
 			return m.updateConfig(msg)
+		case modeLabelSettings:
+			return m.updateLabelSettings(msg)
 		case modeColumns:
 			return m.updateColumns(msg)
 		case modeSchedules:

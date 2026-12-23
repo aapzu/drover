@@ -18,6 +18,10 @@ const labelKey = "#"
 
 var labelColors = []lipgloss.Color{"#60a5fa", "#34d399", "#f87171", "#a78bfa", "#fbbf24", "#2dd4bf", "#e879f9", "#94a3b8"}
 
+// labelSwatches are the colors the label settings offer. The extra ones stay out
+// of labelColors, whose length decides every label's automatic color.
+var labelSwatches = slices.Concat(labelColors, []lipgloss.Color{"#fb923c", "#f472b6"})
+
 // labelColor is the color labelColors in the config pins for label, or one
 // picked from its name.
 func (m Model) labelColor(label string) lipgloss.Color {
@@ -29,10 +33,14 @@ func (m Model) labelColor(label string) lipgloss.Color {
 	return labelColors[h.Sum32()%uint32(len(labelColors))]
 }
 
+func labelChip(label string, color lipgloss.Color) string {
+	return lipgloss.NewStyle().Background(color).Foreground(lipgloss.Color("#111827")).Render(" " + label + " ")
+}
+
 func (m Model) labelChips(labels []string) string {
 	chips := make([]string, len(labels))
 	for i, l := range labels {
-		chips[i] = lipgloss.NewStyle().Background(m.labelColor(l)).Foreground(lipgloss.Color("#111827")).Render(" " + l + " ")
+		chips[i] = labelChip(l, m.labelColor(l))
 	}
 	return strings.Join(chips, " ")
 }
@@ -72,7 +80,7 @@ func newLabelInput() textinput.Model {
 // labelRows are the labels the picker lists for its filter, followed by the
 // filter itself when no label has that name.
 func (m Model) labelRows() []string {
-	query := strings.Join(store.NormalizeLabels([]string{m.labelInput.Value()}), "")
+	query := store.NormalizeLabel(m.labelInput.Value())
 	var rows []string
 	for _, l := range m.boardLabels() {
 		if containsAllWords(l, query) {
