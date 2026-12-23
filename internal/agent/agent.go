@@ -30,13 +30,21 @@ func Command(exe, profile string) string {
 	return ShellQuote(exe) + " --profile " + ShellQuote(profile)
 }
 
+const (
+	boardIntro     = "You are running as an agent on a drover kanban board"
+	quickIntro     = "You are running as a quick task in drover"
+	AssistantIntro = "You are the assistant of a drover kanban board"
+)
+
+var Intros = []string{boardIntro, quickIntro, AssistantIntro}
+
 // BoardPrompt is the system prompt that tells an agent it runs on a drover
 // board and how to move its own card with the drover binary at exe, on the
 // board of profile. The card's number comes from $DROVER_TASK_NUMBER, which
 // Engine.startTmux sets in the agent's environment.
 func BoardPrompt(exe, profile string) string {
 	cmd := Command(exe, profile)
-	return "You are running as an agent on a drover kanban board. Your task is a card on that board, numbered in $DROVER_TASK_NUMBER.\n" +
+	return boardIntro + ". Your task is a card on that board, numbered in $DROVER_TASK_NUMBER.\n" +
 		"To move your card, for example when the user asks you to, run `" + cmd + " move $DROVER_TASK_NUMBER <column>`. Columns are ids or names; an unknown one is refused with the list of valid ones. " +
 		"A move can change your model or permission mode, and into a column that runs no agent it stops you; both apply once your turn ends and your background tasks finish. " +
 		"Moving to Done refuses while the worktree has uncommitted changes; tell the user instead of passing --force.\n" +
@@ -46,7 +54,7 @@ func BoardPrompt(exe, profile string) string {
 		"`" + cmd + " label $DROVER_TASK_NUMBER` prints the current ones, and `" + cmd + " label $DROVER_TASK_NUMBER +name -name` adds and removes them. Change labels only when asked, or when the board's own instructions say so."
 }
 
-const QuickPrompt = "You are running as a quick task in drover: a session with no kanban card, no columns and no lifecycle. " +
+const QuickPrompt = quickIntro + ": a session with no kanban card, no columns and no lifecycle. " +
 	"Don't open a pull request and don't run `drover move`; the user decides what happens to your changes."
 
 // ContinuePrompt resumes an agent whose turn was cut off when its terminal

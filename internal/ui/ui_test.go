@@ -314,7 +314,7 @@ func TestEveryModeRendersWithinTheTerminal(t *testing.T) {
 		{"move", modeMove, func(m Model) Model { m.modalTask = m.current().ID; return m }, "Move #2 to…"},
 		{"palette", modePalette, func(m Model) Model { m.openPalette(); return m }, "Search"},
 		{"filter", modeFilter, func(m Model) Model { m.filterInput.Focus(); return m }, "Filter ›"},
-		{"import", modeImport, func(m Model) Model { m.imp.items = nil; return m }, "Claude sessions"},
+		{"import", modeImport, func(m Model) Model { m.imp.items = nil; return m }, "Sessions"},
 		{"config", modeConfig, func(m Model) Model { m.configSrc = configSources(m.eng.Root); return m }, "Settings"},
 		{"detail", modeDetail, func(m Model) Model { m.detail.SetContent(m.renderDetail(m.current())); return m }, "#2 second"},
 		{"columns", modeColumns, func(m Model) Model { m = m.openColumns(); return m }, "Columns"},

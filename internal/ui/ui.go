@@ -1910,7 +1910,7 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case scheduleKey:
 		m.openSchedules()
 	case "I":
-		cmd := m.openImport(sourceClaude)
+		cmd := m.openImport(sourceSessions)
 		return m, cmd
 	case "A":
 		cards, _ := m.shownTargets(t)
