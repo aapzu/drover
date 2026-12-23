@@ -3,6 +3,7 @@
 package harness
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/codex"
 )
@@ -64,10 +66,17 @@ type Harness interface {
 	MovesTranscript() bool
 	LastAssistantText(transcript string) string
 	Interrupted(transcript string, after time.Time) bool
-	// ListsRunning reports whether Running lists the harness's live sessions;
-	// otherwise it returns nil.
+	// ListsRunning reports whether Running is the agent's own, cheap list of
+	// its live sessions. Codex's is worked out from its processes, may miss
+	// some or guess, and is too slow to ask for with a lock held.
 	ListsRunning() bool
 	Running() map[string]claude.Live
+	// Alive reports whether pid still runs the agent, as far as can be told.
+	Alive(pid int) bool
+	// Discover lists the conversations started in root or below it that aren't
+	// in skip: running ones first, then the last limit past ones. more reports
+	// whether older ones were left out.
+	Discover(root string, skip map[string]bool, limit int) (found []claude.Found, more bool)
 	// Schedules reports whether the agent can schedule its own runs, which
 	// drover finds in its transcript.
 	Schedules() bool
@@ -142,7 +151,13 @@ func (claudeHarness) Interrupted(path string, after time.Time) bool {
 
 func (claudeHarness) ListsRunning() bool              { return true }
 func (claudeHarness) Running() map[string]claude.Live { return claude.Running() }
-func (claudeHarness) Schedules() bool                 { return true }
+func (claudeHarness) Alive(pid int) bool              { return agent.ProcessAlive(pid) }
+
+func (claudeHarness) Discover(root string, skip map[string]bool, limit int) ([]claude.Found, bool) {
+	return claude.Discover(root, skip, limit)
+}
+
+func (claudeHarness) Schedules() bool { return true }
 
 func (claudeHarness) Ask(ctx context.Context, dir, model, prompt string) (string, error) {
 	return claude.Ask(ctx, dir, model, prompt)
@@ -185,8 +200,14 @@ func (codexHarness) SwitchesMode() bool    { return false }
 func (codexHarness) ReportsMode() bool     { return false }
 func (codexHarness) MovesTranscript() bool { return false }
 
-// Transcript is the rollout Codex's hooks reported; every event names it.
-func (codexHarness) Transcript(reported, _, _ string) string { return reported }
+// Transcript is the rollout Codex's hooks reported; every event names it. An
+// imported session that moved on to another id has only the id.
+func (codexHarness) Transcript(reported, id, _ string) string {
+	if reported == "" || id == "" || strings.Contains(filepath.Base(reported), id) {
+		return reported
+	}
+	return cmp.Or(codex.RolloutPath(id), reported)
+}
 
 func (codexHarness) LastAssistantText(path string) string { return codex.LastAssistantText(path) }
 
@@ -195,8 +216,14 @@ func (codexHarness) Interrupted(path string, after time.Time) bool {
 }
 
 func (codexHarness) ListsRunning() bool              { return false }
-func (codexHarness) Running() map[string]claude.Live { return nil }
-func (codexHarness) Schedules() bool                 { return false }
+func (codexHarness) Running() map[string]claude.Live { return codex.Running() }
+func (codexHarness) Alive(pid int) bool              { return codex.TerminalAlive(pid) }
+
+func (codexHarness) Discover(root string, skip map[string]bool, limit int) ([]claude.Found, bool) {
+	return codex.Discover(root, skip, limit)
+}
+
+func (codexHarness) Schedules() bool { return false }
 
 func (codexHarness) Ask(ctx context.Context, dir, model, prompt string) (string, error) {
 	return codex.Ask(ctx, dir, model, prompt)
@@ -228,6 +255,11 @@ func (unknownHarness) Interrupted(string, time.Time) bool      { return false }
 func (unknownHarness) ListsRunning() bool                      { return false }
 func (unknownHarness) Running() map[string]claude.Live         { return nil }
 func (unknownHarness) Schedules() bool                         { return false }
+func (unknownHarness) Alive(pid int) bool                      { return agent.ProcessAlive(pid) }
+
+func (unknownHarness) Discover(string, map[string]bool, int) ([]claude.Found, bool) {
+	return nil, false
+}
 
 func (h unknownHarness) Ask(context.Context, string, string, string) (string, error) {
 	return "", h.Prepare(Launch{})

@@ -177,29 +177,31 @@ func LastAssistantText(path string) string {
 	return ""
 }
 
-// interruptTail is how much of the rollout's end Interrupted reads; the last
-// turn event is near it.
-const interruptTail = 64 << 10
+// turnTail is how much of the rollout's end lastTurnEvent reads; the last turn
+// event is usually in it.
+const turnTail = 64 << 10
 
-// Interrupted reports whether the rollout's last turn event is an abort
-// recorded after the given time. Codex fires no Stop hook for it.
-func Interrupted(path string, after time.Time) bool {
+// lastTurnEvent returns the last turn event near the end of the rollout at
+// path and its timestamp. kind is "" when there is none; long reports that the
+// rollout goes on before what was read. ok is false when the rollout can't be
+// read or its last line is still being written.
+func lastTurnEvent(path string) (kind, at string, long, ok bool) {
 	f, err := os.Open(path)
 	if err != nil {
-		return false
+		return "", "", false, false
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return false
+		return "", "", false, false
 	}
-	start := max(0, info.Size()-interruptTail)
+	start := max(0, info.Size()-turnTail)
 	data := make([]byte, info.Size()-start)
 	if _, err := f.ReadAt(data, start); err != nil && err != io.EOF {
-		return false
+		return "", "", false, false
 	}
-	if !bytes.Contains(data, []byte("turn_aborted")) || !bytes.HasSuffix(data, []byte("\n")) {
-		return false
+	if !bytes.HasSuffix(data, []byte("\n")) {
+		return "", "", false, false
 	}
 	lines := bytes.Split(bytes.TrimSuffix(data, []byte("\n")), []byte("\n"))
 	for i := len(lines) - 1; i >= 0; i-- {
@@ -211,14 +213,36 @@ func Interrupted(path string, after time.Time) bool {
 			continue
 		}
 		switch l.Payload.Type {
-		case "turn_aborted":
-			at, err := time.Parse(time.RFC3339, l.Timestamp)
-			return err != nil || at.After(after)
-		case "task_started", "task_complete", "user_message", "agent_message":
-			return false
+		case "turn_aborted", "task_started", "task_complete", "user_message", "agent_message":
+			return l.Payload.Type, l.Timestamp, start > 0, true
 		}
 	}
-	return false
+	return "", "", start > 0, true
+}
+
+// Interrupted reports whether the rollout's last turn event is an abort
+// recorded after the given time. Codex fires no Stop hook for it.
+func Interrupted(path string, after time.Time) bool {
+	kind, timestamp, _, _ := lastTurnEvent(path)
+	if kind != "turn_aborted" {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339, timestamp)
+	return err != nil || at.After(after)
+}
+
+// midTurn reports whether the agent is working. A turn's end is the last thing
+// written, so a long rollout without a turn event near its end is in one, and
+// so is one with a line half written.
+func midTurn(path string) bool {
+	kind, _, long, ok := lastTurnEvent(path)
+	switch kind {
+	case "turn_aborted", "task_complete":
+		return false
+	case "":
+		return long || !ok
+	}
+	return true
 }
 
 func lastLine(s string) string { return s[strings.LastIndexByte(s, '\n')+1:] }

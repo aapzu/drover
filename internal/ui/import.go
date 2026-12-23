@@ -15,12 +15,13 @@ import (
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/engine"
+	"github.com/aapzu/drover/internal/harness"
 )
 
 var activeTab = lipgloss.NewStyle().Bold(true).Background(accent).Foreground(lipgloss.Color("#ffffff")).Padding(0, 1)
 
 const (
-	sourceClaude = iota
+	sourceSessions = iota
 	sourceIssues
 	sourceReviews
 	sources
@@ -98,7 +99,7 @@ func (m *Model) openImport(source int) tea.Cmd {
 	m.imp.source = source
 	m.imp.items, m.imp.cursor, m.imp.err, m.imp.keyEntry = nil, 0, "", false
 	m.imp.limit, m.imp.more = importPageSize, false
-	if source == sourceClaude {
+	if source == sourceSessions {
 		return m.loadSessions()
 	}
 	m.imp.loading = true
@@ -348,7 +349,7 @@ func (m Model) updateImport(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case "m":
-		if imp.source == sourceClaude && imp.more && !imp.loading {
+		if imp.source == sourceSessions && imp.more && !imp.loading {
 			imp.limit += importPageSize
 			cmd := m.loadSessions()
 			return m, cmd
@@ -468,7 +469,11 @@ func (s importState) itemLines(i, inner int) []string {
 			}
 		}
 		label = sess.Title
-		detail = state + dim.Render("  "+sess.Branch)
+		detail = state + "  "
+		if name := harness.For(sess.Agent).Name(); name != harness.Claude {
+			detail += dim.Render(name + " · ")
+		}
+		detail += dim.Render(sess.Branch)
 	} else if is := it.issue; is != nil {
 		label = bold.Render(is.Key) + " " + is.Title
 		detail = dim.Render(strings.TrimSpace(is.State + "  " + is.Branch))
@@ -528,7 +533,7 @@ func (m Model) renderImport(height int) string {
 		return dim.Render(" " + name + " ")
 	}
 	head := []string{
-		tab("Claude sessions", imp.source == sourceClaude) + "  " + tab(m.eng.TrackerName(), imp.source == sourceIssues) + "  " + tab("Reviews", imp.source == sourceReviews),
+		tab("Sessions", imp.source == sourceSessions) + "  " + tab(m.eng.TrackerName(), imp.source == sourceIssues) + "  " + tab("Reviews", imp.source == sourceReviews),
 		"",
 	}
 	switch {
@@ -536,8 +541,8 @@ func (m Model) renderImport(height int) string {
 		head = append(head, thinking.Render(spinner[m.frame%len(spinner)]+" loading…"))
 	case imp.err != "":
 		head = append(head, needsYou.Render(ansi.Wordwrap(imp.err, inner, " ")))
-	case len(imp.items) == 0 && imp.source == sourceClaude:
-		head = append(head, dim.Render("No running agents or `claude agents` sessions for this repository that aren't on the board yet."))
+	case len(imp.items) == 0 && imp.source == sourceSessions:
+		head = append(head, dim.Render("No running agents, `claude agents` sessions or Codex sessions for this repository that aren't on the board yet."))
 	case len(imp.items) == 0 && imp.source == sourceReviews:
 		head = append(head, dim.Render("No open PRs to review that aren't on the board yet. Press / to fetch one by URL."))
 	case len(imp.items) == 0 && imp.onBoard > 0:
@@ -569,7 +574,7 @@ func (m Model) renderImport(height int) string {
 		hint = "space select · a all · / fetch by URL · enter import · tab switch · esc close"
 	}
 	tail = append(tail, "", dim.Render(hint))
-	if imp.source == sourceClaude {
+	if imp.source == sourceSessions {
 		tail = append(tail, dim.Render("Running agents keep running where they are; the card mirrors them until they exit."))
 	}
 	if imp.source == sourceReviews {

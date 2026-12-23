@@ -19,6 +19,7 @@ import (
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/gh"
 	"github.com/aapzu/drover/internal/gitx"
+	"github.com/aapzu/drover/internal/harness"
 	"github.com/aapzu/drover/internal/linear"
 	"github.com/aapzu/drover/internal/store"
 )
@@ -43,9 +44,9 @@ func externalSession(t *store.Task) *store.Session {
 	return nil
 }
 
-// DiscoverSessions lists Claude Code conversations for this project that are
-// not on the board yet, running ones first, then limit past ones. more reports
-// whether older ones were left out.
+// DiscoverSessions lists each harness's conversations for this project that
+// are not on the board yet: running ones first, then up to limit past ones per
+// harness. more reports whether older ones were left out.
 func (e *Engine) DiscoverSessions(limit int) (found []claude.Found, more bool) {
 	skip := map[string]bool{}
 	e.mu.Lock()
@@ -71,12 +72,17 @@ func (e *Engine) DiscoverSessions(limit int) (found []claude.Found, more bool) {
 	for _, id := range assistant.AllSessionIDs(e.Root) {
 		skip[id] = true
 	}
-	all, more := claude.Discover(e.Root, skip, limit)
-	for _, f := range all {
-		if !e.madeByABoard(f.Cwd) {
-			found = append(found, f)
+	for _, name := range harness.Names {
+		all, older := harness.For(name).Discover(e.Root, skip, limit)
+		more = more || older
+		for _, f := range all {
+			if !e.madeByABoard(f.Cwd) {
+				f.Agent = name
+				found = append(found, f)
+			}
 		}
 	}
+	claude.SortFound(found)
 	return found, more
 }
 
@@ -99,7 +105,8 @@ func (e *Engine) ImportSessions(found []claude.Found) int {
 		if current := gitx.CurrentBranch(f.Cwd); current != "" {
 			branch = current
 		}
-		reply := claude.LastAssistantText(f.TranscriptPath)
+		h := harness.For(f.Agent)
+		reply := h.LastAssistantText(f.TranscriptPath)
 		e.with(func() {
 			for t := range e.state.All() {
 				for _, s := range t.Sessions {
@@ -114,6 +121,7 @@ func (e *Engine) ImportSessions(found []claude.Found) int {
 				Number:       e.state.NextNumber,
 				Title:        f.Title,
 				Prompt:       f.FirstPrompt,
+				Agent:        f.Agent,
 				ColumnID:     importColumn(e.board, f.Running).ID,
 				Branch:       branch,
 				WorktreePath: f.Cwd,
@@ -124,6 +132,7 @@ func (e *Engine) ImportSessions(found []claude.Found) int {
 			s := &store.Session{
 				Key:            store.MainSession,
 				AgentSessionID: f.SessionID,
+				Agent:          f.Agent,
 				Tmux:           e.tmuxName(t),
 				Status:         store.StatusSuspended,
 				Activity:       store.ActivityIdle,
@@ -140,7 +149,7 @@ func (e *Engine) ImportSessions(found []claude.Found) int {
 				}
 			}
 			t.Sessions = map[string]*store.Session{store.MainSession: s}
-			t.AddLog(fmt.Sprintf("Imported Claude session %s from %s", agent.ShortID(f.SessionID), f.Cwd))
+			t.AddLog(fmt.Sprintf("Imported %s session %s from %s", sessionName(h.Name()), agent.ShortID(f.SessionID), f.Cwd))
 			e.state.Tasks = append(e.state.Tasks, t)
 			imported = append(imported, t)
 		})
@@ -154,33 +163,62 @@ func (e *Engine) ImportSessions(found []claude.Found) int {
 	return len(imported) + e.scanTranscripts(scans)
 }
 
+// sessionName is what the log calls a session of harness name.
+func sessionName(name string) string {
+	if name == harness.Codex {
+		return "Codex"
+	}
+	return "Claude"
+}
+
 // externalCheck refuses to start an imported or handed-off conversation that
 // is running in another terminal. Sessions the board runs itself are skipped.
 // Call without mu held.
 func (e *Engine) externalCheck(t *store.Task) error {
+	guarded := func(s *store.Session) bool {
+		return (s.Imported || s.HandedOff) && s.Status != store.StatusRunning && s.Status != store.StatusQueued
+	}
+	live := map[string]map[string]claude.Live{}
+	alive := map[int]harness.Harness{}
 	e.mu.Lock()
-	imported := false
 	for _, s := range t.Sessions {
-		imported = imported || s.Imported || s.HandedOff
+		if guarded(s) {
+			live[s.Agent] = nil
+			if s.Status == store.StatusExternal {
+				alive[s.PID] = harness.For(s.Agent)
+			}
+		}
 	}
 	e.mu.Unlock()
-	if !imported {
+	if len(live) == 0 {
 		return nil
 	}
-	live := claude.Running()
+	for name := range live {
+		live[name] = harness.For(name).Running()
+	}
+	for pid, h := range alive {
+		if !h.Alive(pid) {
+			delete(alive, pid)
+		}
+	}
 	var err error
 	e.with(func() {
 		for _, s := range t.Sessions {
-			if !(s.Imported || s.HandedOff) || s.Status == store.StatusRunning || s.Status == store.StatusQueued {
+			if !guarded(s) {
 				continue
 			}
-			if l, ok := live[s.AgentSessionID]; ok {
+			l, ok := live[s.Agent][s.AgentSessionID]
+			// A guess doesn't make a conversation the board let go of external.
+			if ok && l.Guess && s.Status != store.StatusExternal {
+				continue
+			}
+			if ok {
 				if s.Status != store.StatusExternal {
 					t.AddLog(fmt.Sprintf("Session is running in another terminal (pid %d)", l.PID))
 				}
 				s.Status, s.PID = store.StatusExternal, l.PID
 				err = &ExternalError{ID: t.ID, Number: t.Number, PID: l.PID}
-			} else if s.Status == store.StatusExternal && agent.ProcessAlive(s.PID) {
+			} else if s.Status == store.StatusExternal && alive[s.PID] != nil {
 				err = &ExternalError{ID: t.ID, Number: t.Number, PID: s.PID}
 			}
 		}
@@ -188,30 +226,76 @@ func (e *Engine) externalCheck(t *store.Task) error {
 	return err
 }
 
-// pollExternal mirrors imported agents' status from Claude Code's registry and
-// releases them to the board once their process is gone. Called with mu held;
-// transcript reads are returned as follow-ups to run after unlocking.
+// pollExternal mirrors imported agents' status from their harness and releases
+// them to the board once their process is gone. Called with mu held;
+// transcript reads, and asking a harness that keeps no list of its running
+// sessions, are returned as follow-ups to run after unlocking.
 func (e *Engine) pollExternal() []func() {
-	var any bool
+	agents := map[string]bool{}
 	for _, t := range e.state.Tasks {
-		if externalSession(t) != nil {
-			any = true
-			break
+		if s := externalSession(t); s != nil {
+			agents[s.Agent] = true
 		}
 	}
-	if !any {
-		return nil
+	var out []func()
+	for name := range agents {
+		h := harness.For(name)
+		if h.ListsRunning() {
+			out = append(out, e.mirrorExternal(name, h.Running(), h.Alive)...)
+			continue
+		}
+		if !e.pollingExternal.CompareAndSwap(false, true) {
+			continue
+		}
+		out = append(out, func() {
+			defer e.pollingExternal.Store(false)
+			live := h.Running()
+			alive := map[int]bool{}
+			for _, pid := range e.externalPIDs(name) {
+				alive[pid] = h.Alive(pid)
+			}
+			var followUps []func()
+			e.with(func() {
+				followUps = e.mirrorExternal(name, live, func(pid int) bool {
+					up, checked := alive[pid]
+					return up || !checked
+				})
+			})
+			for _, fn := range followUps {
+				fn()
+			}
+		})
 	}
-	live := claude.Running()
+	return out
+}
+
+func (e *Engine) externalPIDs(agentName string) []int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var pids []int
+	for _, t := range e.state.Tasks {
+		if s := externalSession(t); s != nil && s.Agent == agentName {
+			pids = append(pids, s.PID)
+		}
+	}
+	return pids
+}
+
+// mirrorExternal applies live to the external sessions of the harness
+// agentName. Called with mu held; transcript reads are returned as follow-ups.
+func (e *Engine) mirrorExternal(agentName string, live map[string]claude.Live, alive func(pid int) bool) []func() {
+	h := harness.For(agentName)
 	byPID := map[int]claude.Live{}
 	for _, l := range live {
-		byPID[l.PID] = l
+		if !l.Guess {
+			byPID[l.PID] = l
+		}
 	}
 	var out []func()
 	refreshReply := func(s *store.Session) {
 		path := s.TranscriptPath
 		out = append(out, func() {
-			reply := claude.LastAssistantText(path)
+			reply := h.LastAssistantText(path)
 			e.with(func() {
 				s.LastReply, s.Summary = reply, ""
 				s.ClearAsksYou()
@@ -220,7 +304,7 @@ func (e *Engine) pollExternal() []func() {
 	}
 	for _, t := range e.state.Tasks {
 		s := externalSession(t)
-		if s == nil {
+		if s == nil || s.Agent != agentName {
 			continue
 		}
 		l, ok := live[s.AgentSessionID]
@@ -228,6 +312,9 @@ func (e *Engine) pollExternal() []func() {
 			if l, ok = byPID[s.PID]; ok {
 				// /clear keeps the process but starts a new conversation id.
 				s.AgentSessionID = l.SessionID
+				if s.TranscriptPath != "" {
+					s.TranscriptPath = h.Transcript(s.TranscriptPath, l.SessionID, l.Cwd)
+				}
 				e.touch()
 			}
 		} else if s.PID != l.PID {
@@ -235,10 +322,10 @@ func (e *Engine) pollExternal() []func() {
 			e.touch()
 		}
 		if !ok {
-			// The registry is Claude Code's internal file and may be mid-write,
-			// or not list a just-backgrounded session yet; only a vanished
-			// process means the agent really exited.
-			if agent.ProcessAlive(s.PID) || (s.PID == 0 && time.Since(s.UpdatedAt) < 30*time.Second) {
+			// The list may be mid-write, a guess gone wrong, or not have a
+			// just-backgrounded session yet; only a vanished process means the
+			// agent really exited.
+			if alive(s.PID) || (s.PID == 0 && time.Since(s.UpdatedAt) < 30*time.Second) {
 				continue
 			}
 			s.Status, s.Activity = store.StatusSuspended, store.ActivityIdle

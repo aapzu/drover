@@ -59,12 +59,12 @@ cd your-repo
 drover
 ```
 
-Then bring in the Claude Code work you already have:
+Then bring in the work you already have:
 
-1. Press `I` to import your Claude Code agents and sessions. Running agents
+1. Press `I` to import your Claude Code and Codex sessions. Running agents
    become cards in the first agent column, and past sessions land in the first
    column, ready to resume. See
-   [Importing Claude Code agents](#importing-claude-code-agents). `tab`
+   [Importing agents and sessions](#importing-agents-and-sessions). `tab`
    switches to [Linear](#linear) or [GitHub](#github-issues) issues and
    [PRs to review](#importing-prs-to-review).
 2. Or press `n` to start a new card with an agent, or `ctrl+n` to start one
@@ -473,7 +473,7 @@ card, the board's `defaultAgent` applies.
   harness, so set `assistant.agent` with it. See
   [the Codex assistant](#the-assistant-on-codex).
 
-Not on Codex yet: importing Codex sessions, token usage, holding a plan until its
+Not on Codex yet: token usage, holding a plan until its
 worktree is ready and background tasks. A Codex card never
 [polls](#polling-agents): Codex has no tool to schedule its own runs, and its
 scheduled tasks run in the Codex app. drover also can't tell when you resume a
@@ -819,15 +819,17 @@ starts without waiting for it; its agent installs dependencies itself if it
 needs them. `root` runs them in the main checkout, which starts faster but
 shares your uncommitted changes.
 
-## Importing Claude Code agents
+## Importing agents and sessions
 
-`I` lists Claude Code conversations started in this repo or any directory
+`I` lists Claude Code and Codex conversations started in this repo or any directory
 below it, such as worktrees. Sessions are grouped by directory, directories
 with running agents first. Within a directory, running agents come first and
-are preselected, then past sessions, newest first. Only past sessions that
-`claude agents` still lists are shown; terminal sessions it never tracked and
-agents you dismissed there are hidden. The list loads the 40 newest past
-sessions; `m` loads 40 more while older ones remain.
+are preselected, then past sessions, newest first. Only past Claude Code
+sessions that `claude agents` still lists are shown; terminal sessions it never
+tracked and agents you dismissed there are hidden. Codex sessions are shown
+until you archive them, without the ones subagents or `codex exec` started. The
+list loads the 40 newest past sessions of each; `m` loads 40 more while older
+ones remain.
 
 `space` on a directory header selects its sessions, or clears them if all are
 selected. `a` does the same for every loaded session.
@@ -836,8 +838,13 @@ selected. `a` does the same for every loaded session.
   agent's working or idle status, and the preview shows its latest reply.
   While it runs in its own terminal, the board won't start a second copy of
   it, and moves to Done are refused. Once you exit it there, press
-  `r` and the board resumes the conversation with `claude --resume` in the
-  agent's original directory.
+  `r` and the board resumes the conversation with `claude --resume` or
+  `codex resume` in the agent's original directory.
+- **Running Codex sessions** are a best guess, since Codex keeps no list of
+  them. A terminal started with `codex resume <id>` is known; any other is
+  matched to the newest session written in its directory since it started. When
+  several could match, only the newest is shown as running, and the board won't
+  stop the terminal for you: quit it yourself.
 - **Past sessions** land in the first column. Press `enter` or `r` on one, or
   move it into an agent column, to resume it.
 - **Sessions that opened several PRs** are split into a card per PR as they

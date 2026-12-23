@@ -53,6 +53,8 @@ type Engine struct {
 	repoURL   string
 	linear    *linear.Client
 	lastPoll  time.Time
+	// pollingExternal is set while a pollExternal follow-up runs.
+	pollingExternal atomic.Bool
 
 	lastPRPoll       time.Time
 	lastReleaseFetch time.Time
@@ -1195,7 +1197,10 @@ func (e *Engine) TakeOver(id string) error {
 		if e.externalCheck(owner) == nil {
 			return e.activate(t, col, col, "", false, true)
 		}
-		l, _ := e.externalLive(owner)
+		l, err := e.takeable(owner)
+		if err != nil {
+			return err
+		}
 		pid := l.PID
 		if pid != 0 {
 			if err := agent.Terminate(pid); err != nil {
@@ -1215,17 +1220,32 @@ func (e *Engine) TakeOver(id string) error {
 	return fmt.Errorf("#%d keeps restarting in another terminal; exit it there", t.Number)
 }
 
-// externalLive is the registry entry for t's external conversation. A pid the
-// board stored is not trusted: it may belong to another process by now.
-func (e *Engine) externalLive(t *store.Task) (claude.Live, bool) {
-	live := claude.Running()
+// takeable is externalLive for stopping the process. It refuses when the
+// process may be running another conversation.
+func (e *Engine) takeable(t *store.Task) (claude.Live, error) {
+	l, ok := e.externalLive(t)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if s := externalSession(t); s != nil {
-		l, ok := live[s.AgentSessionID]
-		return l, ok
+	s := externalSession(t)
+	if s != nil && (l.Guess || !ok && !harness.For(s.Agent).ListsRunning()) {
+		return claude.Live{}, fmt.Errorf("can't tell which %s terminal in %s runs #%d; quit it there", sessionName(s.Agent), t.WorktreePath, t.Number)
 	}
-	return claude.Live{}, false
+	return l, nil
+}
+
+// externalLive is the running process of t's external conversation. A pid the
+// board stored is not trusted: it may belong to another process by now.
+func (e *Engine) externalLive(t *store.Task) (claude.Live, bool) {
+	e.mu.Lock()
+	s := externalSession(t)
+	if s == nil {
+		e.mu.Unlock()
+		return claude.Live{}, false
+	}
+	h, id := harness.For(s.Agent), s.AgentSessionID
+	e.mu.Unlock()
+	l, ok := h.Running()[id]
+	return l, ok
 }
 
 // startColumn returns the column t's agent would run in. A card in Done is
@@ -1749,10 +1769,20 @@ func (e *Engine) stopSessions(t *store.Task, keep string, status store.SessionSt
 		return stopped, nil
 	}
 
-	live := claude.Running()
+	running := map[string]map[string]claude.Live{}
 	for id, c := range candidates {
+		h := harness.For(c.s.Agent)
+		// Only Claude Code moves a conversation to a background process.
+		if !h.ListsRunning() && c.lastPID == 0 {
+			continue
+		}
+		live, asked := running[h.Name()]
+		if !asked {
+			live = h.Running()
+			running[h.Name()] = live
+		}
 		l, ok := live[id]
-		if !ok && agent.ProcessAlive(c.lastPID) {
+		if !ok && h.Alive(c.lastPID) {
 			l, ok = claude.Live{PID: c.lastPID}, true
 		}
 		if !ok {
@@ -2545,7 +2575,7 @@ func (e *Engine) ExternalAttach(id string) (*exec.Cmd, bool) {
 		return nil, false
 	}
 	l, ok := e.externalLive(owner)
-	if !ok {
+	if !ok || l.Guess {
 		return nil, false
 	}
 	if l.Background() {
