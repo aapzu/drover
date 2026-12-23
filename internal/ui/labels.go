@@ -80,7 +80,7 @@ func newLabelInput() textinput.Model {
 // labelRows are the labels the picker lists for its filter, followed by the
 // filter itself when no label has that name.
 func (m Model) labelRows() []string {
-	query := strings.Join(store.NormalizeLabels([]string{m.labelInput.Value()}), "")
+	query := store.NormalizeLabel(m.labelInput.Value())
 	var rows []string
 	for _, l := range m.boardLabels() {
 		if containsAllWords(l, query) {

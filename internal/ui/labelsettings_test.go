@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -54,8 +55,8 @@ func TestLabelSettingsOpenAndClose(t *testing.T) {
 	if m = pressAll(m, special(tea.KeyEsc)); m.mode != modeConfig {
 		t.Errorf("esc went to mode %v, want the settings", m.mode)
 	}
-	next, _ := paletteActions[labelsCommand](realModel(t, "a"))
-	if m = next.(Model); m.mode != modeLabelSettings {
+	m = pressAll(realModel(t, "a"), special(tea.KeyCtrlK), key("remove labels and their colors"), enter)
+	if m.mode != modeLabelSettings {
 		t.Fatalf("the palette opened mode %v", m.mode)
 	}
 	if m = pressAll(m, special(tea.KeyEsc)); m.mode != modeBoard {
@@ -147,4 +148,70 @@ func TestLabelSettingsScroll(t *testing.T) {
 		t.Errorf("the last label is out of view:\n%s", view)
 	}
 	fits(t, "labels", m.View(), 80, 24)
+}
+
+func TestLabelSettingsLeaveTheCardsAloneWhenTheConfigIsBroken(t *testing.T) {
+	m := labelModel(t, "bug")
+	m = pressAll(m, enter, down, down, key("#f00"), enter)
+	if err := os.WriteFile(config.Global.Path(m.eng.Root), []byte(`{"labelColors":{"bug":"#f00"},}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	renamed := pressAll(m, enter, key("gy"), enter, key("y"))
+	if got := renamed.current().Labels; !slices.Equal(got, []string{"bug"}) || !strings.HasPrefix(renamed.flash, "Error") {
+		t.Errorf("rename: labels %q flash %q", got, renamed.flash)
+	}
+	removed := pressAll(m, key("x"), key("y"))
+	if got := removed.current().Labels; !slices.Equal(got, []string{"bug"}) || !strings.HasPrefix(removed.flash, "Error") {
+		t.Errorf("remove: labels %q flash %q", got, removed.flash)
+	}
+}
+
+func TestLabelSettingsKeepALongName(t *testing.T) {
+	long := strings.Repeat("x", 60)
+	m := pressAll(labelModel(t, long), enter, enter)
+	if m.labelSet.confirm != "" || !slices.Equal(m.current().Labels, []string{long}) {
+		t.Errorf("saving without edits changed the name: %q %q", m.labelSet.confirm, m.current().Labels)
+	}
+}
+
+func TestLabelSettingsRenameAndRecolorAPinnedLabel(t *testing.T) {
+	m := labelModel(t, "bug")
+	m = pressAll(m, enter, down, down, key("#f00"), enter)
+	m = pressAll(m, enter, key("gy"), down, down, special(tea.KeyCtrlU), key("#0f0"), enter)
+	if view := labelView(m); !strings.Contains(view, "Rename bug to buggy on 1 card? It is in the global config") {
+		t.Errorf("no global config note:\n%s", view)
+	}
+	m = pressAll(m, key("y"))
+	if got := m.snap.Board.LabelColors; len(got) != 1 || got["buggy"] != "#0f0" {
+		t.Errorf("labelColors %v, want only buggy as #0f0", got)
+	}
+}
+
+func TestLabelSettingsCheckTheNewName(t *testing.T) {
+	m := labelModel(t, "bug", "ui")
+	m = pressAll(m, enter, special(tea.KeyCtrlU), key("UI"), enter)
+	if !m.labelSet.editing || m.labelSet.confirm != "" || !strings.Contains(m.flash, "already") {
+		t.Errorf("a rename onto another label was accepted: flash %q", m.flash)
+	}
+	m = pressAll(m, special(tea.KeyCtrlU), key("Bug"), enter, key("y"))
+	if got := m.boardLabels(); !slices.Equal(got, []string{"Bug", "ui"}) {
+		t.Errorf("labels %q after changing the case", got)
+	}
+}
+
+func TestLabelSettingsSaveAPinnedLabelWhereItIsDefined(t *testing.T) {
+	m := labelModel(t)
+	m = pressAll(m, key("a"), key("bug"), special(tea.KeyTab), enter)
+	m = pressAll(m, enter, special(tea.KeyTab), down, special(tea.KeyRight), enter)
+	if config.SetsLabel(m.eng.Root, config.Global, "bug") || m.snap.Board.LabelColor("bug") != string(labelSwatches[1]) {
+		t.Errorf("the recolor didn't stay in the project config: %v", m.snap.Board.LabelColors)
+	}
+}
+
+func TestLabelSettingsCountArchivedCards(t *testing.T) {
+	m := labelModel(t, "bug")
+	m.current().Archived = true
+	if got := m.labelUseText("bug"); got != "1 card (1 archived)" {
+		t.Errorf("use %q", got)
+	}
 }

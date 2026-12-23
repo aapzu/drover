@@ -149,6 +149,9 @@ func TestRenameAndRemoveLabelReachArchivedCardsWithoutTouchingSnapshots(t *testi
 	check("rename", e.Snapshot().Tasks, "defect", "ui")
 	e.RemoveLabel("DEFECT")
 	check("remove", e.Snapshot().Tasks, "ui")
+	if len(e.state.Archive) != 1 {
+		t.Error("the archived card went back to the active ones")
+	}
 
 	again, err := New(root)
 	if err != nil {

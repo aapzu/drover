@@ -502,3 +502,53 @@ func TestSetLabelColorRestoresTheFileOnABadColor(t *testing.T) {
 		t.Errorf("the file changed: %s", got)
 	}
 }
+
+func TestLabelEditsChangeBothLayersOrNeither(t *testing.T) {
+	edits := map[string]func(dir string) error{
+		"rename": func(dir string) error { return RenameLabel(dir, "bug", "defect") },
+		"remove": func(dir string) error { return RemoveLabel(dir, "bug") },
+	}
+	for name, edit := range edits {
+		t.Run(name+" with a malformed file", func(t *testing.T) {
+			dir := testRoot(t)
+			project := `{"labelColors":{"bug":"#0f0"}}`
+			writeLayer(t, dir, Project, project)
+			writeLayer(t, dir, Global, `{"labelColors":{"bug":"#f00"},}`)
+			if err := edit(dir); err == nil {
+				t.Error("no error for a file that can't be parsed")
+			}
+			if got := readLayer(dir, Project); got != project {
+				t.Errorf("the project config changed: %s", got)
+			}
+		})
+		t.Run(name+" with a read-only directory", func(t *testing.T) {
+			dir := testRoot(t)
+			project := `{"labelColors":{"bug":"#0f0"}}`
+			writeLayer(t, dir, Project, project)
+			ro := filepath.Join(t.TempDir(), "dotfiles")
+			if err := os.Mkdir(ro, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(ro, "config.json")
+			if err := os.WriteFile(target, []byte(`{"labelColors":{"bug":"#f00"}}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Dir(Global.Path(dir)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, Global.Path(dir)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(ro, 0o555); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Chmod(ro, 0o755) })
+			if err := edit(dir); err == nil {
+				t.Skip("the directory is writable, as for root")
+			}
+			if got := readLayer(dir, Project); got != project {
+				t.Errorf("the project config wasn't restored: %s", got)
+			}
+		})
+	}
+}

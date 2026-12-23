@@ -152,12 +152,18 @@ func configValue(opt configOption, b *config.Board) string {
 
 // sourceLayer is the layer that sets opt's value; false when it is the default.
 func sourceLayer(root string, opt configOption) (config.Layer, bool) {
+	return firstLayer(func(layer config.Layer) bool { return config.Sets(root, layer, opt.path) })
+}
+
+// firstLayer is the winning layer among those that set a value; Global and
+// false when none does.
+func firstLayer(sets func(config.Layer) bool) (config.Layer, bool) {
 	for _, layer := range []config.Layer{config.Project, config.Global} {
-		if config.Sets(root, layer, opt.path) {
+		if sets(layer) {
 			return layer, true
 		}
 	}
-	return 0, false
+	return config.Global, false
 }
 
 // configSource labels where opt's value comes from: project, global or default.

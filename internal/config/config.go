@@ -546,7 +546,7 @@ func mergeLabelColors(base, layer map[string]string) (map[string]string, error) 
 	maps.Copy(out, base)
 	var seen []string
 	for name, c := range layer {
-		key := labelColorKey(name)
+		key := store.NormalizeLabel(name)
 		switch {
 		case key == "":
 			return nil, errors.New("labelColors has a blank label name")
@@ -562,17 +562,13 @@ func mergeLabelColors(base, layer map[string]string) (map[string]string, error) 
 
 // LabelColor is the color labelColors pins for label, or "" when it pins none.
 func (b *Board) LabelColor(label string) string {
-	label = labelColorKey(label)
+	label = store.NormalizeLabel(label)
 	for name, c := range b.LabelColors {
 		if strings.EqualFold(name, label) {
 			return c
 		}
 	}
 	return ""
-}
-
-func labelColorKey(label string) string {
-	return strings.Join(store.NormalizeLabels([]string{label}), "")
 }
 
 func (b *Board) validate() error {

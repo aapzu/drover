@@ -24,51 +24,39 @@ const (
 )
 
 type labelSettings struct {
-	from mode
-	// sel is the selected label's name, so a snapshot that reorders the list
-	// keeps the same label selected.
+	from    mode
 	sel     string
-	sources map[string]string
+	sources map[string]config.Layer
 
-	editing bool
-	// label is the one being edited, or "" while adding.
+	editing     bool
 	label       string
 	name, color textinput.Model
 	field       int
 	layer       config.Layer
 	pinned      bool
+	shared      string
 
-	// confirm is the question a y answers yes to, with the action it runs.
 	confirm   string
 	onConfirm func(Model) Model
 }
 
 func (m Model) openLabelSettings() Model {
-	from := modeBoard
-	if m.mode == modeConfig {
-		from = modeConfig
-	}
+	m.labelSet = labelSettings{from: m.mode, sources: m.labelSources()}
 	m.mode = modeLabelSettings
-	m.labelSet = labelSettings{from: from, sources: m.labelSources()}
 	return m
 }
 
 func labelLayer(root, label string) (config.Layer, bool) {
-	for _, layer := range []config.Layer{config.Project, config.Global} {
-		if config.SetsLabel(root, layer, label) {
-			return layer, true
-		}
-	}
-	return config.Global, false
+	return firstLayer(func(layer config.Layer) bool { return config.SetsLabel(root, layer, label) })
 }
 
 // labelSources says which config pins each label's color. It runs when the view
 // opens and after each save, so rendering doesn't read the files.
-func (m Model) labelSources() map[string]string {
-	sources := map[string]string{}
+func (m Model) labelSources() map[string]config.Layer {
+	sources := map[string]config.Layer{}
 	for _, l := range m.boardLabels() {
 		if layer, ok := labelLayer(m.eng.Root, l); ok {
-			sources[strings.ToLower(l)] = layer.String()
+			sources[strings.ToLower(l)] = layer
 		}
 	}
 	return sources
@@ -101,7 +89,7 @@ func (m Model) labelUseText(label string) string {
 
 // sharedLabelNote warns that other repos see a change to a globally set label.
 func (m Model) sharedLabelNote(label string) string {
-	if label == "" || !config.SetsLabel(m.eng.Root, config.Global, label) {
+	if !config.SetsLabel(m.eng.Root, config.Global, label) {
 		return ""
 	}
 	return " It is in the global config, which other repos use too; their cards aren't changed."
@@ -155,9 +143,10 @@ func (m Model) editLabel(label string) (tea.Model, tea.Cmd) {
 	s := &m.labelSet
 	s.editing, s.label, s.field = true, label, labelFieldName
 	s.layer, s.pinned = labelLayer(m.eng.Root, label)
+	s.shared = m.sharedLabelNote(label)
 	s.name, s.color = textinput.New(), textinput.New()
 	s.name.Prompt, s.color.Prompt = "", ""
-	s.name.CharLimit, s.color.CharLimit = 50, 20
+	s.name.CharLimit, s.color.CharLimit = max(50, len([]rune(label))), 20
 	s.name.Width, s.color.Width = 40, 20
 	s.name.SetValue(label)
 	color := m.snap.Board.LabelColor(label)
@@ -259,7 +248,7 @@ func parseLabelColor(text string) (string, error) {
 // submitLabel saves the form, asking first when it renames a label in use.
 func (m Model) submitLabel() Model {
 	s := &m.labelSet
-	name := strings.Join(store.NormalizeLabels([]string{s.name.Value()}), "")
+	name := store.NormalizeLabel(s.name.Value())
 	if name == "" {
 		m.setFlash("The label needs a name")
 		return m
@@ -269,7 +258,6 @@ func (m Model) submitLabel() Model {
 		return m
 	}
 	var color string
-	// A label without a pinned color can stay that way.
 	if s.color.Value() != "" || s.label == "" || s.pinned {
 		var err error
 		if color, err = parseLabelColor(s.color.Value()); err != nil {
@@ -277,8 +265,8 @@ func (m Model) submitLabel() Model {
 			return m
 		}
 	}
-	if use := m.labelUseText(s.label); s.label != "" && name != s.label && use != "" {
-		s.confirm = fmt.Sprintf("⚠ Rename %s to %s on %s?%s", s.label, name, use, m.sharedLabelNote(s.label))
+	if use := m.labelUseText(s.label); name != s.label && use != "" {
+		s.confirm = fmt.Sprintf("⚠ Rename %s to %s on %s?%s", s.label, name, use, s.shared)
 		s.onConfirm = func(m Model) Model { return m.saveLabel(name, color) }
 		return m
 	}
@@ -295,15 +283,12 @@ func (m Model) saveLabel(name, color string) Model {
 	}
 	if color != "" && color != m.snap.Board.LabelColor(label) {
 		if err := config.SetLabelColor(m.eng.Root, s.layer, label, color); err != nil {
-			m.setFlash("Error: " + err.Error())
-			return m
+			return m.labelError(err)
 		}
 	}
 	if name != label {
 		if err := config.RenameLabel(m.eng.Root, label, name); err != nil {
-			m.reloadLabels()
-			m.setFlash("Error: " + err.Error())
-			return m
+			return m.labelError(err)
 		}
 		m.eng.RenameLabel(label, name)
 	}
@@ -326,9 +311,7 @@ func (m *Model) askRemoveLabel(label string) {
 
 func (m Model) removeLabel(label string) Model {
 	if err := config.RemoveLabel(m.eng.Root, label); err != nil {
-		m.reloadLabels()
-		m.setFlash("Error: " + err.Error())
-		return m
+		return m.labelError(err)
 	}
 	m.eng.RemoveLabel(label)
 	labels := m.boardLabels()
@@ -339,6 +322,12 @@ func (m Model) removeLabel(label string) Model {
 	}
 	m.reloadLabels()
 	m.setFlash("Removed label " + label)
+	return m
+}
+
+func (m Model) labelError(err error) Model {
+	m.reloadLabels()
+	m.setFlash("Error: " + err.Error())
 	return m
 }
 
@@ -379,9 +368,9 @@ func (m Model) renderLabelSettings() string {
 		if i == cur {
 			prefix = "▸ "
 		}
-		source, ok := s.sources[strings.ToLower(l)]
-		if !ok {
-			source = "automatic"
+		source := "automatic"
+		if layer, ok := s.sources[strings.ToLower(l)]; ok {
+			source = layer.String()
 		}
 		color := m.labelColor(l)
 		chip := labelChip(ansi.Truncate(l, 26, "…"), color)
@@ -404,11 +393,8 @@ func (m Model) renderLabelForm(width int) string {
 		title = "Labels › " + s.label
 	}
 	lines := []string{bold.Render(ansi.Truncate(title, width, "…")), ""}
-	if use := m.labelUseText(s.label); s.label != "" && use != "" {
-		warning := fmt.Sprintf("⚠ In use on %s. Changes apply to all of them.", use)
-		if s.sources[strings.ToLower(s.label)] == config.Global.String() {
-			warning += " Other repos use its global color too."
-		}
+	if use := m.labelUseText(s.label); use != "" {
+		warning := fmt.Sprintf("⚠ In use on %s. Changes apply to all of them.%s", use, s.shared)
 		lines = append(lines, lipgloss.NewStyle().Foreground(lipgloss.Color("#fbbf24")).Width(width).Render(warning), "")
 	}
 	field := func(i int, name, value string) {

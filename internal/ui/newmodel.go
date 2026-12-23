@@ -164,7 +164,7 @@ func boardModels(b *config.Board, agent string) []string {
 // match what you typed, then what you typed when no label has that name.
 func (m Model) labelSuggestions() []string {
 	c := m.newCard
-	query := strings.Join(store.NormalizeLabels([]string{c.labelInput.Value()}), "")
+	query := store.NormalizeLabel(c.labelInput.Value())
 	var rows []string
 	for _, l := range m.boardLabels() {
 		if !store.HasLabel(c.labels, l) && containsAllWords(l, query) {

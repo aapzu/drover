@@ -893,18 +893,11 @@ func (e *Engine) RemoveLabel(label string) {
 
 func (e *Engine) eachLabelled(label string, change func(*store.Task) bool) {
 	e.with(func() {
-		var ids []string
-		for t := range e.state.All() {
-			if store.HasLabel(t.Labels, label) {
-				ids = append(ids, t.ID)
-			}
-		}
-		// find thaws archived cards, which snapshots share, so change gets a copy.
-		for _, id := range ids {
-			if t := e.find(id); t != nil && change(t) {
+		e.state.EachLabelled(label, func(t *store.Task) {
+			if change(t) {
 				t.AddLog(labelsLog(t.Labels))
 			}
-		}
+		})
 	})
 }
 

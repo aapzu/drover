@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/aapzu/drover/internal/store"
 )
 
 // Layer is one of the two config files a setting can live in.
@@ -146,90 +149,110 @@ const labelColorsKey = "labelColors"
 // SetsLabel reports whether the layer's file pins a color for label, ignoring
 // case.
 func SetsLabel(root string, layer Layer, label string) bool {
-	data, err := os.ReadFile(layer.Path(root))
-	if err != nil {
-		return false
+	key, err := labelKey(root, layer, label)
+	return err == nil && key != ""
+}
+
+// labelKey is label as the layer's labelColors spells it, or "" when the layer
+// doesn't pin it.
+func labelKey(root string, layer Layer, label string) (string, error) {
+	file := layer.Path(root)
+	data, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
+		return "", err
 	}
 	members, err := parseObject(data)
 	if err != nil {
-		return false
+		return "", fmt.Errorf("%s: %w", file, err)
 	}
 	i := findMember(members, labelColorsKey)
 	if i < 0 {
-		return false
+		return "", nil
 	}
 	colors, err := parseObject(members[i].val)
-	return err == nil && findLabel(colors, label) >= 0
+	if err != nil {
+		return "", fmt.Errorf("%s: %s: %w", file, labelColorsKey, err)
+	}
+	for _, c := range colors {
+		if strings.EqualFold(store.NormalizeLabel(c.key), store.NormalizeLabel(label)) {
+			return c.key, nil
+		}
+	}
+	return "", nil
 }
 
 // SetLabelColor pins label's color in the layer's file, replacing an entry
 // that spells the label in another case.
 func SetLabelColor(root string, layer Layer, label, color string) error {
-	raw, err := encodeValue(color)
+	key, err := labelKey(root, layer, label)
 	if err != nil {
 		return err
 	}
-	return editLabels(root, layer, func(colors []member) []member {
-		return upsert(colors, findLabel(colors, label), labelColorKey(label), raw)
-	})
+	return Set(root, layer, []string{labelColorsKey, cmp.Or(key, store.NormalizeLabel(label))}, color)
 }
 
-// RenameLabel renames label's entry in every layer that pins its color.
+// RenameLabel renames label's entry in both layers, or in neither when one
+// can't be changed.
 func RenameLabel(root, label, name string) error {
-	return editLabel(root, label, func(colors []member, i int) []member {
-		colors[i].key = labelColorKey(name)
-		return colors
+	return editLabel(root, label, func(layer Layer, key string) error {
+		return modify(root, layer, func(members []member) ([]member, error) {
+			i := findMember(members, labelColorsKey)
+			if i < 0 {
+				return members, nil
+			}
+			colors, err := parseObject(members[i].val)
+			if err != nil {
+				return nil, err
+			}
+			if j := findMember(colors, key); j >= 0 {
+				colors[j].key = store.NormalizeLabel(name)
+			}
+			members[i].val, err = encodeObject(colors)
+			return members, err
+		})
 	})
 }
 
-// RemoveLabel removes label's entry from every layer that pins its color.
+// RemoveLabel removes label's entry from both layers, or from neither when one
+// can't be changed.
 func RemoveLabel(root, label string) error {
-	return editLabel(root, label, removeMember)
+	return editLabel(root, label, func(layer Layer, key string) error {
+		return Unset(root, layer, []string{labelColorsKey, key})
+	})
 }
 
-// editLabel applies change to label's entry in every layer that has one.
-func editLabel(root, label string, change func(colors []member, i int) []member) error {
-	for _, layer := range []Layer{Project, Global} {
-		if !SetsLabel(root, layer, label) {
-			continue
+func editLabel(root, label string, change func(layer Layer, key string) error) error {
+	global, err := labelKey(root, Global, label)
+	if err != nil {
+		return err
+	}
+	project, err := labelKey(root, Project, label)
+	if err != nil {
+		return err
+	}
+	if global == "" && project == "" {
+		return nil
+	}
+	if project == "" {
+		return change(Global, global)
+	}
+	file := Project.Path(root)
+	old, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	if err := change(Project, project); err != nil || global == "" {
+		return err
+	}
+	if err := change(Global, global); err != nil {
+		if undo := writeFile(file, old); undo != nil {
+			return fmt.Errorf("%w (and restoring %s failed: %v)", err, file, undo)
 		}
-		err := editLabels(root, layer, func(colors []member) []member {
-			if i := findLabel(colors, label); i >= 0 {
-				return change(colors, i)
-			}
-			return colors
-		})
-		if err != nil {
-			return err
-		}
+		return err
 	}
 	return nil
-}
-
-func editLabels(root string, layer Layer, change func([]member) []member) error {
-	return modify(root, layer, func(members []member) ([]member, error) {
-		i := findMember(members, labelColorsKey)
-		var colors []member
-		if i >= 0 {
-			var err error
-			if colors, err = parseObject(members[i].val); err != nil {
-				return nil, fmt.Errorf("%s: %w", labelColorsKey, err)
-			}
-		}
-		if colors = change(colors); len(colors) == 0 {
-			return removeMember(members, i), nil
-		}
-		obj, err := encodeObject(colors)
-		if err != nil {
-			return nil, err
-		}
-		return upsert(members, i, labelColorsKey, obj), nil
-	})
-}
-
-func findLabel(colors []member, label string) int {
-	label = labelColorKey(label)
-	return slices.IndexFunc(colors, func(m member) bool { return strings.EqualFold(labelColorKey(m.key), label) })
 }
 
 // WriteDefaultBoard copies the built-in board into the layer's file, unless it
