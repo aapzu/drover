@@ -27,7 +27,10 @@ type Turn struct {
 
 // LastTurn reads the rollout at path. Settings that several modes share read as
 // shown, the mode the card has, when that is one of them.
-func LastTurn(path, shown string) Turn { return lastTurn(tail(path, turnTail), shown) }
+func LastTurn(path, shown string) Turn {
+	lines, _ := tail(path, turnTail)
+	return lastTurn(lines, shown)
+}
 
 // turnTail is how much of the rollout's end LastTurn reads: a long turn's tool
 // output can put its start far back.
