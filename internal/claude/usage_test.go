@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/aapzu/drover/internal/agent"
 )
 
 const opus = "claude-opus-5"
@@ -19,8 +21,8 @@ func usageLine(typ, id, model, at string, in, write, read, out int) string {
 // state costs as multiples of it instead of repeating the price list.
 func millionInputs(t *testing.T) float64 {
 	t.Helper()
-	var u Usage
-	u.add([]byte(usageLine("assistant", "unit", opus, "t0", 1_000_000, 0, 0, 0)))
+	var u agent.Usage
+	addUsage(&u, []byte(usageLine("assistant", "unit", opus, "t0", 1_000_000, 0, 0, 0)))
 	if u.Cost <= 0 {
 		t.Fatalf("%s has no price", opus)
 	}
@@ -35,7 +37,7 @@ func TestScanUsageReadsOnlyWhatIsNew(t *testing.T) {
 	line := func(id string, in int) string { return usageLine("assistant", id, opus, "", in, 0, 0, 0) + "\n" }
 	os.WriteFile(path, []byte(`{"type":"user","message":{"content":"hi"}}`+"\n"+line("a", 1_000_000)), 0o644)
 
-	var u Usage
+	var u agent.Usage
 	offset, err := ScanUsage(path, 0, &u)
 	if err != nil || !near(u.Cost, unit) {
 		t.Fatalf("first scan: cost %v (want %v), err %v", u.Cost, unit, err)
@@ -62,7 +64,7 @@ func TestScanUsageSkipsHistoryAForkCopies(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "old.jsonl"), []byte(old), 0o644)
 	os.WriteFile(filepath.Join(dir, "fork.jsonl"), []byte(old+line("b", "2026-10-21T11:00:00.000Z")), 0o644)
 
-	var u Usage
+	var u agent.Usage
 	for _, name := range []string{"old.jsonl", "fork.jsonl"} {
 		if _, err := ScanUsage(filepath.Join(dir, name), 0, &u); err != nil {
 			t.Fatal(err)
@@ -101,41 +103,41 @@ func TestUsageAdd(t *testing.T) {
 	unit := millionInputs(t)
 	cases := []struct {
 		name        string
-		start       Usage
+		start       agent.Usage
 		lines       []string
 		cost        float64
 		context     int
 		model, last string
 	}{
-		{"cache writes cost 1.25x input", Usage{},
+		{"cache writes cost 1.25x input", agent.Usage{},
 			[]string{usageLine("assistant", "a", opus, "t1", 0, 1_000_000, 0, 0)}, 1.25 * unit, 1_000_000, opus, "a"},
-		{"user lines are ignored", Usage{}, []string{usageLine("user", "a", opus, "t1", 1_000_000, 0, 0, 0)}, 0, 0, "", ""},
-		{"synthetic messages are ignored", Usage{}, []string{usageLine("assistant", "a", "<synthetic>", "t1", 1_000_000, 0, 0, 0)}, 0, 0, "", ""},
-		{"malformed line is ignored", Usage{}, []string{"{not json"}, 0, 0, "", ""},
-		{"a repeated message id replaces the earlier line", Usage{},
+		{"user lines are ignored", agent.Usage{}, []string{usageLine("user", "a", opus, "t1", 1_000_000, 0, 0, 0)}, 0, 0, "", ""},
+		{"synthetic messages are ignored", agent.Usage{}, []string{usageLine("assistant", "a", "<synthetic>", "t1", 1_000_000, 0, 0, 0)}, 0, 0, "", ""},
+		{"malformed line is ignored", agent.Usage{}, []string{"{not json"}, 0, 0, "", ""},
+		{"a repeated message id replaces the earlier line", agent.Usage{},
 			[]string{usageLine("assistant", "a", opus, "t1", 1_000_000, 0, 0, 0), usageLine("assistant", "a", opus, "t2", 2_000_000, 0, 0, 0)}, 2 * unit, 2_000_000, opus, "a"},
-		{"a different message id adds", Usage{},
+		{"a different message id adds", agent.Usage{},
 			[]string{usageLine("assistant", "a", opus, "t1", 1_000_000, 0, 0, 0), usageLine("assistant", "b", opus, "t2", 1_000_000, 0, 0, 0)}, 2 * unit, 1_000_000, opus, "b"},
-		{"lines older than Through are skipped", Usage{Through: "t5", Cost: 1},
+		{"lines older than Through are skipped", agent.Usage{Through: "t5", Cost: 1},
 			[]string{usageLine("assistant", "a", opus, "t4", 1_000_000, 0, 0, 0)}, 1, 0, "", ""},
-		{"an unknown model costs nothing but sets the context", Usage{},
+		{"an unknown model costs nothing but sets the context", agent.Usage{Window: 258_400},
 			[]string{usageLine("assistant", "a", "claude-unknown-9", "t1", 100, 0, 0, 100)}, 0, 100, "claude-unknown-9", "a"},
 	}
 	for _, c := range cases {
 		u := c.start
 		for _, l := range c.lines {
-			u.add([]byte(l))
+			addUsage(&u, []byte(l))
 		}
-		if !near(u.Cost, c.cost) || u.Context != c.context || u.Model != c.model || u.LastID != c.last {
-			t.Errorf("%s: usage = %+v, want cost %v, context %d, model %q, last %q", c.name, u, c.cost, c.context, c.model, c.last)
+		if !near(u.Cost, c.cost) || u.Context != c.context || u.Window != ContextWindow(c.model) || u.Model != c.model || u.LastID != c.last {
+			t.Errorf("%s: usage = %+v, want cost %v, context %d of %d, model %q, last %q", c.name, u, c.cost, c.context, ContextWindow(c.model), c.model, c.last)
 		}
 	}
 }
 
 func TestUsageCostsOrderByTokenKind(t *testing.T) {
 	cost := func(in, write, read, out int) float64 {
-		var u Usage
-		u.add([]byte(usageLine("assistant", "a", opus, "t1", in, write, read, out)))
+		var u agent.Usage
+		addUsage(&u, []byte(usageLine("assistant", "a", opus, "t1", in, write, read, out)))
 		return u.Cost
 	}
 	const n = 1_000_000
@@ -145,8 +147,8 @@ func TestUsageCostsOrderByTokenKind(t *testing.T) {
 }
 
 func TestUsageContextIsEveryKindOfInput(t *testing.T) {
-	var u Usage
-	u.add([]byte(usageLine("assistant", "a", opus, "t1", 1, 20, 300, 4000)))
+	var u agent.Usage
+	addUsage(&u, []byte(usageLine("assistant", "a", opus, "t1", 1, 20, 300, 4000)))
 	if u.Context != 321 {
 		t.Errorf("Context = %d, want the input, cache write and cache read tokens (321), not the output", u.Context)
 	}

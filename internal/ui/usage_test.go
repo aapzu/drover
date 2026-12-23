@@ -6,17 +6,17 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/aapzu/drover/internal/claude"
+	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/store"
 )
 
 func TestUsageViewListsCostsAndTotal(t *testing.T) {
 	m := realModel(t, "cheap", "pricey", "idle")
-	withUsage := func(u claude.Usage) map[string]*store.Session {
+	withUsage := func(u agent.Usage) map[string]*store.Session {
 		return map[string]*store.Session{store.MainSession: {Usage: u}}
 	}
-	m.snap.Tasks[0].Sessions = withUsage(claude.Usage{Model: "claude-opus-5-5", Context: 420_000, Cost: 1.2})
-	m.snap.Tasks[1].Sessions = withUsage(claude.Usage{Model: "claude-opus-5-5", Context: 100_000, Cost: 3.5})
+	m.snap.Tasks[0].Sessions = withUsage(agent.Usage{Model: "claude-opus-5-5", Context: 420_000, Cost: 1.2})
+	m.snap.Tasks[1].Sessions = withUsage(agent.Usage{Model: "claude-opus-5-5", Context: 100_000, Cost: 3.5})
 
 	m.snap.Tasks[2].GroupID = m.snap.Tasks[0].ID
 
@@ -38,7 +38,7 @@ func TestCardShowsCostWhenToggled(t *testing.T) {
 	m := realModel(t, "a", "b")
 	m.snap.Tasks[0].Sessions = map[string]*store.Session{
 		store.MainSession: {
-			Usage:     claude.Usage{Model: "claude-opus-5-5", Context: 420_000, Cost: 1.2},
+			Usage:     agent.Usage{Model: "claude-opus-5-5", Context: 420_000, Cost: 1.2},
 			Summary:   "owner summary",
 			LastReply: "owner reply",
 		},

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/codex"
 )
@@ -64,6 +65,9 @@ type Harness interface {
 	MovesTranscript() bool
 	LastAssistantText(transcript string) string
 	Interrupted(transcript string, after time.Time) bool
+	// ScanUsage updates u from the transcript after offset and returns the
+	// new offset.
+	ScanUsage(transcript string, offset int64, u *agent.Usage) (int64, error)
 	// ListsRunning reports whether Running lists the harness's live sessions;
 	// otherwise it returns nil.
 	ListsRunning() bool
@@ -140,6 +144,10 @@ func (claudeHarness) Interrupted(path string, after time.Time) bool {
 	return claude.Interrupted(path, after)
 }
 
+func (claudeHarness) ScanUsage(path string, offset int64, u *agent.Usage) (int64, error) {
+	return claude.ScanUsage(path, offset, u)
+}
+
 func (claudeHarness) ListsRunning() bool              { return true }
 func (claudeHarness) Running() map[string]claude.Live { return claude.Running() }
 func (claudeHarness) Schedules() bool                 { return true }
@@ -194,6 +202,10 @@ func (codexHarness) Interrupted(path string, after time.Time) bool {
 	return codex.Interrupted(path, after)
 }
 
+func (codexHarness) ScanUsage(path string, offset int64, u *agent.Usage) (int64, error) {
+	return codex.ScanUsage(path, offset, u)
+}
+
 func (codexHarness) ListsRunning() bool              { return false }
 func (codexHarness) Running() map[string]claude.Live { return nil }
 func (codexHarness) Schedules() bool                 { return false }
@@ -228,6 +240,10 @@ func (unknownHarness) Interrupted(string, time.Time) bool      { return false }
 func (unknownHarness) ListsRunning() bool                      { return false }
 func (unknownHarness) Running() map[string]claude.Live         { return nil }
 func (unknownHarness) Schedules() bool                         { return false }
+
+func (unknownHarness) ScanUsage(_ string, offset int64, _ *agent.Usage) (int64, error) {
+	return offset, nil
+}
 
 func (h unknownHarness) Ask(context.Context, string, string, string) (string, error) {
 	return "", h.Prepare(Launch{})

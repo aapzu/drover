@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/harness"
 	"github.com/aapzu/drover/internal/store"
 	"github.com/aapzu/drover/internal/tmux"
@@ -26,9 +27,11 @@ emit() { printf '%s\n' "$1" >> "$DROVER_EVENTS"; }
 turn() {
   emit "{\"hook_event_name\":\"UserPromptSubmit\",\"permission_mode\":\"$pm\"}"
   sleep 0.2
+  printf '%s\n' '{"type":"turn_context","payload":{"model":"gpt-5.6-sol"}}' '{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":1000},"model_context_window":4000}}}' >> "$rollout"
   emit "{\"hook_event_name\":\"Stop\",\"permission_mode\":\"$pm\",\"last_assistant_message\":\"Codex did it.\"}"
 }
 source=startup; sid=cx-1; prompt=""
+rollout="$(dirname "$FAKE_LOG")/rollout-cx-1.jsonl"
 [ "$1" = resume ] && source=resume
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -39,7 +42,7 @@ done
 [ "$source" = resume ] && sid=$last
 gate="$(dirname "$FAKE_LOG")/codex-gate"
 if [ -e "$gate.on" ]; then while [ ! -e "$gate" ]; do sleep 0.05; done; fi
-emit "{\"hook_event_name\":\"SessionStart\",\"source\":\"$source\",\"session_id\":\"$sid\",\"permission_mode\":\"$pm\"}"
+emit "{\"hook_event_name\":\"SessionStart\",\"source\":\"$source\",\"session_id\":\"$sid\",\"transcript_path\":\"$rollout\",\"permission_mode\":\"$pm\"}"
 stty -icanon
 [ -n "$prompt" ] && turn "$prompt"
 while IFS= read -r line; do
@@ -90,6 +93,9 @@ func TestCodexCardStartsAndResumesOnCodex(t *testing.T) {
 	waitFor(t, e, "the turn to end with Codex's reply", func(t *store.Task) bool {
 		s := t.Sessions[store.MainSession]
 		return s.Started && s.Activity == store.ActivityIdle && s.LastReply == "Codex did it."
+	})
+	waitFor(t, e, "the turn's usage", func(t *store.Task) bool {
+		return t.Sessions[store.MainSession].Usage == agent.Usage{Model: "gpt-5.6-sol", Context: 1000, Window: 4000}
 	})
 
 	if err := e.Move(task.ID, "exec", MoveOptions{}); err != nil {

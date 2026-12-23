@@ -300,12 +300,12 @@ func (e *Engine) scanUsage(taskID, key string) {
 		e.mu.Unlock()
 		return
 	}
-	offset, usage := s.UsageScan, s.Usage
+	h, offset, usage := harness.For(s.Agent), s.UsageScan, s.Usage
 	if filepath.Base(s.UsageScanPath) != filepath.Base(path) {
 		offset = 0
 	}
 	e.mu.Unlock()
-	next, err := claude.ScanUsage(path, offset, &usage)
+	next, err := h.ScanUsage(path, offset, &usage)
 	if err != nil {
 		return
 	}
