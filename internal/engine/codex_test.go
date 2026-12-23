@@ -222,7 +222,7 @@ func TestCodexLeavesPlanForColumnWithoutMode(t *testing.T) {
 	}
 	waitForAll(t, e, "Codex to leave plan", func([]*store.Task) bool { return len(launches(log)) >= 2 })
 	resumed := launches(log)[1]
-	for _, want := range []string{"\nresume\n", "-s\nworkspace-write\n", "-a\nuntrusted\n", "\ncx-1\n"} {
+	for _, want := range []string{"\nresume\n", "-s\nworkspace-write\n", "-a\non-request\n", "\ncx-1\n"} {
 		if !strings.Contains(resumed, want) {
 			t.Errorf("resume lacks %q:\n%s", want, resumed)
 		}

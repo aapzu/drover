@@ -53,6 +53,8 @@ type Engine struct {
 	repoURL   string
 	linear    *linear.Client
 	lastPoll  time.Time
+	// pollingExternal is set while a pollExternal follow-up runs.
+	pollingExternal atomic.Bool
 
 	lastPRPoll       time.Time
 	lastReleaseFetch time.Time
@@ -1215,7 +1217,10 @@ func (e *Engine) TakeOver(id string) error {
 		if e.externalCheck(owner) == nil {
 			return e.activate(t, col, col, "", false, true)
 		}
-		l, _ := e.externalLive(owner)
+		l, err := e.takeable(owner)
+		if err != nil {
+			return err
+		}
 		pid := l.PID
 		if pid != 0 {
 			if err := agent.Terminate(pid); err != nil {
@@ -1235,17 +1240,32 @@ func (e *Engine) TakeOver(id string) error {
 	return fmt.Errorf("#%d keeps restarting in another terminal; exit it there", t.Number)
 }
 
-// externalLive is the registry entry for t's external conversation. A pid the
-// board stored is not trusted: it may belong to another process by now.
-func (e *Engine) externalLive(t *store.Task) (claude.Live, bool) {
-	live := claude.Running()
+// takeable is externalLive for stopping the process. It refuses when the
+// process may be running another conversation.
+func (e *Engine) takeable(t *store.Task) (claude.Live, error) {
+	l, ok := e.externalLive(t)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if s := externalSession(t); s != nil {
-		l, ok := live[s.AgentSessionID]
-		return l, ok
+	s := externalSession(t)
+	if s != nil && (l.Guess || !ok && !harness.For(s.Agent).ListsRunning()) {
+		return claude.Live{}, fmt.Errorf("can't tell which %s terminal in %s runs #%d; quit it there", sessionName(s.Agent), t.WorktreePath, t.Number)
 	}
-	return claude.Live{}, false
+	return l, nil
+}
+
+// externalLive is the running process of t's external conversation. A pid the
+// board stored is not trusted: it may belong to another process by now.
+func (e *Engine) externalLive(t *store.Task) (claude.Live, bool) {
+	e.mu.Lock()
+	s := externalSession(t)
+	if s == nil {
+		e.mu.Unlock()
+		return claude.Live{}, false
+	}
+	h, id := harness.For(s.Agent), s.AgentSessionID
+	e.mu.Unlock()
+	l, ok := h.Running()[id]
+	return l, ok
 }
 
 // startColumn returns the column t's agent would run in. A card in Done is
@@ -1505,10 +1525,13 @@ func restarts(s *store.Session, want config.AgentSettings, mode, worktree string
 	return s.MovedFrom(worktree) || s.Model != want.Model || s.Effort != want.Effort || mode == ""
 }
 
-// restarts is restarts for owner's session s in col, which a harness that
-// can't switch modes in place always needs.
+// restarts is restarts for owner's session s in col, which a mode its harness
+// can't switch to in place always needs, as does an agent whose screen asks
+// about its plan or that awaitPrompt is still readying for another mode.
 func (e *Engine) restarts(s *store.Session, owner *store.Task, col config.Column, mode, worktree string) bool {
-	return !harness.For(s.Agent).SwitchesMode() || restarts(s, e.agentSettings(owner, col, s.Agent), mode, worktree)
+	h := harness.For(s.Agent)
+	readying := !h.PresetID() && s.Activity == store.ActivityStarting
+	return readying || s.PlanReview || !h.SwitchesMode(mode) || restarts(s, e.agentSettings(owner, col, s.Agent), mode, worktree)
 }
 
 // dropBackground forgets s's background tasks, which stopping it kills, and
@@ -1530,9 +1553,9 @@ func resumeMode(want string, s *store.Session, fresh bool) string {
 		return want
 	case s.PermissionMode == "plan":
 		return "default"
-	case !harness.For(s.Agent).ReportsMode():
-		// Codex restores a read-only sandbox on resume, but its hooks
-		// cannot tell us which permissions to keep for other modes.
+	case !harness.For(s.Agent).ReportsMode() && !s.ModeInherited:
+		// The mode of the column a Codex card left doesn't come along; one you
+		// picked in Codex does.
 		return ""
 	default:
 		return s.PermissionMode
@@ -1543,9 +1566,19 @@ func resumeMode(want string, s *store.Session, fresh bool) string {
 // can and by resuming it in a new process otherwise.
 func (e *Engine) switchSettings(t *store.Task, key string, col config.Column, worktree string) error {
 	e.mu.Lock()
+	restart := e.restarts(t.Sessions[key], t, col, e.board.PermissionMode(col), worktree)
+	e.mu.Unlock()
+	if !restart && e.retune(t, key, col) {
+		return nil
+	}
+	return e.restartAgent(t, key, col, worktree)
+}
+
+// restartAgent resumes a live agent in a new process with col's settings.
+func (e *Engine) restartAgent(t *store.Task, key string, col config.Column, worktree string) error {
+	e.mu.Lock()
 	s := t.Sessions[key]
 	name, lost := s.Tmux, s.HasBackground()
-	restart := e.restarts(s, t, col, e.board.PermissionMode(col), worktree)
 	if h := harness.For(s.Agent); !h.PresetID() && s.AgentSessionID == "" {
 		// Without an id to resume, a new process would replace the
 		// conversation with a blank one.
@@ -1555,9 +1588,6 @@ func (e *Engine) switchSettings(t *store.Task, key string, col config.Column, wo
 		return nil
 	}
 	e.mu.Unlock()
-	if !restart && e.retune(t, key, col) {
-		return nil
-	}
 	if lost {
 		e.with(func() { dropBackground(t, s) })
 	}
@@ -1571,14 +1601,17 @@ func (e *Engine) switchSettings(t *store.Task, key string, col config.Column, wo
 func (e *Engine) retune(t *store.Task, key string, col config.Column) bool {
 	e.mu.Lock()
 	s := t.Sessions[key]
-	name, mode := s.Tmux, s.PermissionMode
+	name, mode, h := s.Tmux, s.PermissionMode, harness.For(s.Agent)
 	want := e.board.PermissionMode(col)
 	e.mu.Unlock()
 
 	defer e.lockTyping(name)()
 	var err error
 	if mode != want {
-		err = switchMode(name, want)
+		err = h.SwitchMode(name, want)
+		if err == nil && h.PlanCommand() != "" {
+			err = matchPlanMode(name, h, want == "plan")
+		}
 	}
 	e.with(func() {
 		if err == nil {
@@ -1589,31 +1622,6 @@ func (e *Engine) retune(t *store.Task, key string, col config.Column) bool {
 		}
 	})
 	return err == nil
-}
-
-// switchMode puts the agent in mode: /plan for plan mode, otherwise
-// Shift+Tab until the screen shows it, as you would.
-func switchMode(name, mode string) error {
-	if mode == "plan" {
-		if err := tmux.SendText(name, "/plan"); err != nil {
-			return err
-		}
-	}
-	seen := ""
-	for range 6 {
-		time.Sleep(300 * time.Millisecond)
-		screen, err := tmux.Screen(name)
-		if err != nil {
-			return err
-		}
-		if seen = claude.ScreenMode(screen); seen == mode {
-			return nil
-		}
-		if err := tmux.SendKey(name, "BTab"); err != nil {
-			return err
-		}
-	}
-	return fmt.Errorf("the screen shows %q", cmp.Or(seen, "no mode"))
 }
 
 func (e *Engine) removeWorktree(t *store.Task) error {
@@ -1773,10 +1781,20 @@ func (e *Engine) stopSessions(t *store.Task, keep string, status store.SessionSt
 		return stopped, nil
 	}
 
-	live := claude.Running()
+	running := map[string]map[string]claude.Live{}
 	for id, c := range candidates {
+		h := harness.For(c.s.Agent)
+		// Only Claude Code moves a conversation to a background process.
+		if !h.ListsRunning() && c.lastPID == 0 {
+			continue
+		}
+		live, asked := running[h.Name()]
+		if !asked {
+			live = h.Running()
+			running[h.Name()] = live
+		}
 		l, ok := live[id]
-		if !ok && agent.ProcessAlive(c.lastPID) {
+		if !ok && h.Alive(c.lastPID) {
 			l, ok = claude.Live{PID: c.lastPID}, true
 		}
 		if !ok {
@@ -2294,7 +2312,10 @@ func (e *Engine) awaitPrompt(t *store.Task, key string, s *store.Session, spawne
 		}
 	}
 	if h.PlanCommand() != "" {
-		if err := e.matchPlanMode(name, h, plan); err != nil {
+		unlock := e.lockTyping(name)
+		err := matchPlanMode(name, h, plan)
+		unlock()
+		if err != nil {
 			e.logf(t, "Couldn't match the agent's plan mode to the column's: %v", err)
 			e.with(func() { e.alert(t, alertNeedsYou, "needs you: couldn't switch the agent's plan mode") })
 		}
@@ -2312,8 +2333,8 @@ func (e *Engine) awaitPrompt(t *store.Task, key string, s *store.Session, spawne
 
 // matchPlanMode puts the agent in plan mode with its plan command, or out of
 // it with Shift+Tab, as you would, unless its screen already shows the mode.
-func (e *Engine) matchPlanMode(name string, h harness.Harness, plan bool) error {
-	defer e.lockTyping(name)()
+// The caller holds lockTyping.
+func matchPlanMode(name string, h harness.Harness, plan bool) error {
 	for range 3 {
 		screen, err := tmux.Screen(name)
 		if err != nil {
@@ -2593,6 +2614,19 @@ func (e *Engine) lockTyping(name string) func() {
 	return typing.(*sync.Mutex).Unlock
 }
 
+// typingInto reports whether something is typing into the tmux session name.
+func (e *Engine) typingInto(name string) bool {
+	typing, ok := e.typing.Load(name)
+	if !ok {
+		return false
+	}
+	if !typing.(*sync.Mutex).TryLock() {
+		return true
+	}
+	typing.(*sync.Mutex).Unlock()
+	return false
+}
+
 // Send is the user typing a message for the task's current agent. A suspended
 // agent is resumed first and gets the message once it is ready.
 func (e *Engine) Send(id, text string) error {
@@ -2667,7 +2701,7 @@ func (e *Engine) ExternalAttach(id string) (*exec.Cmd, bool) {
 		return nil, false
 	}
 	l, ok := e.externalLive(owner)
-	if !ok {
+	if !ok || l.Guess {
 		return nil, false
 	}
 	if l.Background() {

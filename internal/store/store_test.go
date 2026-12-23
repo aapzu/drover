@@ -339,7 +339,11 @@ func TestAddLogKeepsTheNewestEntries(t *testing.T) {
 
 func TestSetMode(t *testing.T) {
 	s := &Session{}
+	before := time.Now()
 	s.SetMode("plan")
+	if s.ModeSetAt.Before(before) {
+		t.Errorf("SetMode left ModeSetAt at %v, so an older mode in the transcript would undo it", s.ModeSetAt)
+	}
 	if s.PermissionMode != "plan" || s.ModeInherited {
 		t.Errorf("SetMode(plan) = %q, inherited %v", s.PermissionMode, s.ModeInherited)
 	}

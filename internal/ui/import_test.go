@@ -265,7 +265,7 @@ func TestImportTabSwitchesSource(t *testing.T) {
 	}
 	gen := m.imp.gen
 	m, cmd = pressKey(m, tea.KeyShiftTab)
-	if m.imp.source != sourceClaude || cmd == nil || !m.imp.loading || m.imp.err != "" || m.imp.gen != gen+1 {
+	if m.imp.source != sourceSessions || cmd == nil || !m.imp.loading || m.imp.err != "" || m.imp.gen != gen+1 {
 		t.Errorf("back to Claude: source %d cmd nil %v loading %v err %q", m.imp.source, cmd == nil, m.imp.loading, m.imp.err)
 	}
 }
@@ -487,11 +487,11 @@ func TestRenderImport(t *testing.T) {
 	m := importModel(true,
 		claude.Found{SessionID: "a", Cwd: "/repo/x", Title: "busy one", Branch: "br-a", Running: true, Busy: true},
 		claude.Found{SessionID: "b", Cwd: "/repo/x", Title: "idle one", Branch: "br-b", Running: true},
-		claude.Found{SessionID: "c", Cwd: "/repo", Title: "old one", Branch: "br-c", Updated: time.Now().Add(-2 * time.Hour)},
+		claude.Found{SessionID: "c", Cwd: "/repo", Title: "old one", Branch: "br-c", Agent: "codex", Updated: time.Now().Add(-2 * time.Hour)},
 	)
 	got := ansi.Strip(m.renderImport(40))
 	for _, want := range []string{
-		"Claude sessions", "Linear", "[x] x", "[ ] repo root", "busy one", "● running", "● running · idle", "2h ago", "br-c",
+		"Sessions", "Linear", "[x] x", "[ ] repo root", "busy one", "● running", "● running · idle", "2h ago  codex · br-c",
 		"m load more", "Running agents keep running where they are",
 	} {
 		if !strings.Contains(got, want) {
@@ -581,7 +581,7 @@ func TestImportTabCyclesThroughReviews(t *testing.T) {
 	if got := ansi.Strip(m.renderImport(40)); !strings.Contains(got, "Reviews") {
 		t.Errorf("no Reviews tab:\n%s", got)
 	}
-	if m, _ = pressKey(m, tea.KeyTab); m.imp.source != sourceClaude {
+	if m, _ = pressKey(m, tea.KeyTab); m.imp.source != sourceSessions {
 		t.Errorf("tab from Reviews went to %d", m.imp.source)
 	}
 	if m, _ = pressKey(m, tea.KeyShiftTab); m.imp.source != sourceReviews {

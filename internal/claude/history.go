@@ -22,9 +22,10 @@ func ConfigDir() string {
 	return filepath.Join(home, ".claude")
 }
 
-// Found is a Claude Code conversation that belongs to a project, either
-// running right now or recorded in a transcript.
+// Found is a conversation that belongs to a project, either running right now
+// or recorded in a transcript. Agent is the harness it runs on.
 type Found struct {
+	Agent          string
 	SessionID      string
 	Title          string
 	FirstPrompt    string
@@ -49,6 +50,8 @@ type Live struct {
 	UpdatedAt int64  `json:"updatedAt"`
 	// StatusUpdatedAt is when Status last changed, in Unix milliseconds.
 	StatusUpdatedAt int64 `json:"statusUpdatedAt"`
+	// Guess is set when PID may be running another conversation.
+	Guess bool `json:"-"`
 }
 
 func (l Live) Busy() bool { return l.Status == "busy" }
@@ -229,13 +232,18 @@ func Discover(root string, skip map[string]bool, limit int) (found []Found, more
 		}
 		found = append(found, *f)
 	}
+	SortFound(found)
+	return found, more
+}
+
+// SortFound puts running conversations first, then the last updated.
+func SortFound(found []Found) {
 	sort.SliceStable(found, func(i, j int) bool {
 		if found[i].Running != found[j].Running {
 			return found[i].Running
 		}
 		return found[i].Updated.After(found[j].Updated)
 	})
-	return found, more
 }
 
 // readTranscript pulls the title, first prompt, directory and branch out of
