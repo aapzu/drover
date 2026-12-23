@@ -30,8 +30,6 @@ func Command(exe, profile string) string {
 	return ShellQuote(exe) + " --profile " + ShellQuote(profile)
 }
 
-// The Intros open the instructions drover gives its own agents, which is how it
-// recognizes a session one of its boards started.
 const (
 	boardIntro     = "You are running as an agent on a drover kanban board"
 	quickIntro     = "You are running as a quick task in drover"

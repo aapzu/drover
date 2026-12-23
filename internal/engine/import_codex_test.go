@@ -124,7 +124,6 @@ func TestTakeOverCodexNeedsACertainTerminal(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			root, _ := setupProject(t)
 			t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-			// lsof reports the resolved directory, which the guess matches on.
 			root, err := filepath.EvalSymlinks(root)
 			if err != nil {
 				t.Fatal(err)

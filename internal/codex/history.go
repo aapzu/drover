@@ -24,12 +24,10 @@ import (
 type process struct {
 	pid     int
 	started time.Time
-	// command is "" for a new session, or resume, fork or agents.
 	command string
 	args    []string
 }
 
-// listProcesses and processDirs ask the system; tests replace them.
 var (
 	listProcesses = psProcesses
 	processDirs   = workingDirs
@@ -70,7 +68,6 @@ func parseProcesses(out string, now time.Time) []process {
 	return procs
 }
 
-// valueFlags are the global flags followed by a value.
 var valueFlags = []string{
 	"-c", "--config", "--enable", "--disable", "--remote", "--remote-auth-token-env", "--env", "-i", "--image",
 	"-m", "--model", "--local-provider", "-p", "--profile", "-s", "--sandbox", "-C", "--cd", "--add-dir",
@@ -313,10 +310,8 @@ func rollouts() []rollout {
 
 // meta is the session_meta payload a rollout starts with.
 type meta struct {
-	ID  string `json:"id"`
-	Cwd string `json:"cwd"`
-	// Source is a string for a session you started and an object for a
-	// subagent.
+	ID     string          `json:"id"`
+	Cwd    string          `json:"cwd"`
 	Source json.RawMessage `json:"source"`
 	Git    struct {
 		Branch string `json:"branch"`
@@ -324,7 +319,8 @@ type meta struct {
 }
 
 // interactive reports whether you started the session, rather than another
-// agent or `codex exec`. Terminals connected to Codex's server say vscode.
+// agent, whose source is an object, or `codex exec`. Terminals connected to
+// Codex's server say vscode.
 func (m meta) interactive() bool {
 	return string(m.Source) == `"cli"` || string(m.Source) == `"vscode"`
 }
@@ -357,8 +353,7 @@ func readMeta(path string) (m meta, ok bool) {
 	return m, ok
 }
 
-// startedByDrover reports whether a drover board started the session at path:
-// its instructions come before the first turn's messages.
+// startedByDrover reports whether a drover board started the session at path.
 func startedByDrover(path string) (found bool) {
 	n := 0
 	scanRollout(path, func(line []byte) bool {
