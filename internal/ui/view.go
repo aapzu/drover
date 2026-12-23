@@ -111,7 +111,7 @@ func (m Model) renderHeader() string {
 				continue
 			}
 			switch {
-			case s.Activity == store.ActivityPermission || stuckStarting(s) || s.WaitingForYou():
+			case s.Activity == store.ActivityPermission || startBlock(s) != "" || s.WaitingForYou():
 				attention++
 			case s.Activity == store.ActivityIdle && !s.HasBackground():
 				if s.Polling() {
@@ -474,8 +474,8 @@ func (m Model) status(t *store.Task) string {
 	if s.StopPending {
 		pending += dim.Render(" → stops after turn")
 	}
-	if stuckStarting(s) {
-		return needsYou.Render("◆ waiting to start") + pending
+	if block := startBlock(s); block != "" {
+		return needsYou.Render("◆ "+block) + pending
 	}
 	switch s.Activity {
 	case store.ActivityPermission:
@@ -498,10 +498,20 @@ func (m Model) status(t *store.Task) string {
 	}
 }
 
-// stuckStarting flags an agent that never reported SessionStart, usually
-// because a prompt such as the folder-trust dialog is waiting in its terminal.
-func stuckStarting(s *store.Session) bool {
-	return s.Status == store.StatusRunning && s.Activity == store.ActivityStarting && time.Since(s.UpdatedAt) > 10*time.Second
+// startBlock says what keeps an agent from starting: a question its screen
+// asks, or, when it never reported SessionStart, usually a prompt such as the
+// folder-trust dialog waiting in its terminal. It is "" for an agent that
+// isn't held up.
+func startBlock(s *store.Session) string {
+	switch {
+	case s.Blocked == harness.TrustFolder:
+		return "trust folder"
+	case s.Blocked == harness.TrustHooks:
+		return "trust hooks"
+	case s.Status == store.StatusRunning && s.Activity == store.ActivityStarting && time.Since(s.UpdatedAt) > 10*time.Second:
+		return "waiting to start"
+	}
+	return ""
 }
 
 // renderCard draws a card exactly Density.cardHeight() rows tall. A dragged
@@ -1018,7 +1028,7 @@ var helpKeys = [][2]string{
 	{"Z", "show the assistant panel fullscreen (Ctrl-q or a click on its top border leaves it)"},
 	{"/", "filter cards by number, title, branch, label, issue, PR link, author or state (esc clears)"},
 	{"u", "update the worktree from its base branch; acts on all selected cards"},
-	{mergeKey, "merge the card's PR, turn auto merge on or off, or approve a PR you review (asks first; the footer says which)"},
+	{mergeKey, "merge the selected cards' PRs, turn auto merge on or off, or approve PRs you review (asks first; the footer says which)"},
 	{openPRKey, "open the card's PR in the browser; acts on all selected cards"},
 	{"p", "toggle live preview"},
 	{"+ / -", "taller / shorter preview"},

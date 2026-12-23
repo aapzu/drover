@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"strings"
+
+	"github.com/aapzu/drover/internal/agent"
 )
 
 // Usage is what a conversation has used so far, read from its transcripts.
@@ -59,7 +61,7 @@ func ContextWindow(model string) int {
 // ScanUsage adds the assistant messages in the transcript after offset to u
 // and returns the new offset.
 func ScanUsage(path string, offset int64, u *Usage) (int64, error) {
-	return ReadLines(path, offset, func(line []byte) {
+	return agent.ReadLines(path, offset, func(line []byte) {
 		if bytes.Contains(line, []byte(`"usage"`)) {
 			u.add(line)
 		}

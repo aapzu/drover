@@ -4,13 +4,13 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/aapzu/drover/internal/agent"
 )
 
 // ConfigDir is where Claude Code keeps its state, honouring CLAUDE_CONFIG_DIR.
@@ -68,7 +68,7 @@ func Running() map[string]Live {
 			continue
 		}
 		var l Live
-		if json.Unmarshal(data, &l) != nil || l.SessionID == "" || l.Spare || !processAlive(l.PID) {
+		if json.Unmarshal(data, &l) != nil || l.SessionID == "" || l.Spare || !agent.ProcessAlive(l.PID) {
 			continue
 		}
 		out[l.SessionID] = l
@@ -100,44 +100,6 @@ func agentSessions() map[string]bool {
 		}
 	}
 	return out
-}
-
-// ShortID is the first 8 characters of a session id, for display.
-func ShortID(id string) string { return id[:min(8, len(id))] }
-
-// ProcessAlive reports whether pid exists, even when owned by another user.
-func ProcessAlive(pid int) bool { return processAlive(pid) }
-
-// Terminate asks pid to exit and kills it if it is still alive after 2s.
-func Terminate(pid int) error {
-	exited := func(tries int) bool {
-		for i := 0; i < tries && processAlive(pid); i++ {
-			time.Sleep(100 * time.Millisecond)
-		}
-		return !processAlive(pid)
-	}
-	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
-		if err := syscall.Kill(pid, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
-			return err
-		}
-		if exited(20) {
-			return nil
-		}
-	}
-	return fmt.Errorf("pid %d did not exit", pid)
-}
-
-func processAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
-}
-
-// Within reports whether path is root or inside it.
-func Within(root, path string) bool {
-	return path == root || strings.HasPrefix(path, root+string(filepath.Separator))
 }
 
 // projectDirName is how Claude Code names a project's transcript directory:
@@ -232,7 +194,7 @@ func Discover(root string, skip map[string]bool, limit int) (found []Found, more
 			continue
 		}
 		f, ok := readTranscript(c.path)
-		if !ok || !Within(root, f.Cwd) {
+		if !ok || !agent.Within(root, f.Cwd) {
 			continue
 		}
 		f.SessionID, f.Updated = id, c.mod
@@ -243,7 +205,7 @@ func Discover(root string, skip map[string]bool, limit int) (found []Found, more
 	}
 
 	for id, l := range live {
-		if skip[id] || !Within(root, l.Cwd) {
+		if skip[id] || !agent.Within(root, l.Cwd) {
 			continue
 		}
 		f := byID[id]
@@ -252,7 +214,7 @@ func Discover(root string, skip map[string]bool, limit int) (found []Found, more
 			byID[id] = f
 		}
 		f.Running, f.PID, f.Busy = true, l.PID, l.Busy()
-		if l.Name != "" && l.Name != ShortID(id) {
+		if l.Name != "" && l.Name != agent.ShortID(id) {
 			f.Title = l.Name
 		}
 	}
@@ -260,10 +222,10 @@ func Discover(root string, skip map[string]bool, limit int) (found []Found, more
 	found = make([]Found, 0, len(byID))
 	for _, f := range byID {
 		if f.Title == "" {
-			f.Title = FirstLine(f.FirstPrompt)
+			f.Title = agent.FirstLine(f.FirstPrompt)
 		}
 		if f.Title == "" {
-			f.Title = "Session " + ShortID(f.SessionID)
+			f.Title = "Session " + agent.ShortID(f.SessionID)
 		}
 		found = append(found, *f)
 	}
@@ -394,12 +356,4 @@ func tagValue(s, tag string) (string, bool) {
 	}
 	value, _, ok := strings.Cut(rest, "</"+tag+">")
 	return strings.TrimSpace(value), ok
-}
-
-func FirstLine(s string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
-	if r := []rune(line); len(r) > 80 {
-		line = string(r[:77]) + "…"
-	}
-	return line
 }

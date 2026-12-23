@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/assistant"
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/config"
@@ -139,7 +140,7 @@ func (e *Engine) ImportSessions(found []claude.Found) int {
 				}
 			}
 			t.Sessions = map[string]*store.Session{store.MainSession: s}
-			t.AddLog(fmt.Sprintf("Imported Claude session %s from %s", claude.ShortID(f.SessionID), f.Cwd))
+			t.AddLog(fmt.Sprintf("Imported Claude session %s from %s", agent.ShortID(f.SessionID), f.Cwd))
 			e.state.Tasks = append(e.state.Tasks, t)
 			imported = append(imported, t)
 		})
@@ -179,7 +180,7 @@ func (e *Engine) externalCheck(t *store.Task) error {
 				}
 				s.Status, s.PID = store.StatusExternal, l.PID
 				err = &ExternalError{ID: t.ID, Number: t.Number, PID: l.PID}
-			} else if s.Status == store.StatusExternal && claude.ProcessAlive(s.PID) {
+			} else if s.Status == store.StatusExternal && agent.ProcessAlive(s.PID) {
 				err = &ExternalError{ID: t.ID, Number: t.Number, PID: s.PID}
 			}
 		}
@@ -237,7 +238,7 @@ func (e *Engine) pollExternal() []func() {
 			// The registry is Claude Code's internal file and may be mid-write,
 			// or not list a just-backgrounded session yet; only a vanished
 			// process means the agent really exited.
-			if claude.ProcessAlive(s.PID) || (s.PID == 0 && time.Since(s.UpdatedAt) < 30*time.Second) {
+			if agent.ProcessAlive(s.PID) || (s.PID == 0 && time.Since(s.UpdatedAt) < 30*time.Second) {
 				continue
 			}
 			s.Status, s.Activity = store.StatusSuspended, store.ActivityIdle

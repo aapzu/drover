@@ -22,6 +22,7 @@ import (
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/engine"
 	"github.com/aapzu/drover/internal/gitx"
+	"github.com/aapzu/drover/internal/harness"
 	"github.com/aapzu/drover/internal/store"
 	"github.com/aapzu/drover/internal/tmux"
 )
@@ -219,6 +220,7 @@ type Model struct {
 	// result, appeared. Keys within confirmGrace of it are ignored, so a key
 	// meant for the board, like y, can't answer it.
 	confirmShown time.Time
+	askedTrust   map[string]bool
 
 	level reviewLevelState
 
@@ -980,12 +982,8 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if msg.confirm != nil && !prompting {
-			m.mode = modeConfirm
-			m.confirmText = msg.confirmText
 			confirm := msg.confirm
-			m.confirmAction = func(*Model) tea.Cmd { return confirm() }
-			m.confirmExact = msg.confirmExact
-			m.confirmShown = time.Now()
+			m.askOnItsOwn(msg.confirmText, msg.confirmExact, func(*Model) tea.Cmd { return confirm() })
 			return m, nil
 		}
 		var ext *engine.ExternalError
@@ -1005,6 +1003,15 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, cmd
 			}
 		}
+		return m, nil
+	case mergePlansMsg:
+		for _, p := range msg.plans {
+			if m.busy[p.id].at.Equal(msg.at) {
+				delete(m.busy, p.id)
+			}
+		}
+		m.applySnap(msg.snap)
+		m.confirmMerges(msg)
 		return m, nil
 	case takeOverDoneMsg:
 		m.applySnap(msg.snap)
@@ -1180,6 +1187,34 @@ func (m *Model) applySnap(snap engine.Snapshot) {
 		m.mode = modeBoard
 	}
 	m.pruneMarks()
+	m.askTrust()
+}
+
+// askTrust offers, once for each folder, to answer the agents that ask to
+// trust it before they start.
+func (m *Model) askTrust() {
+	if m.mode != modeBoard {
+		return
+	}
+	for _, t := range m.snap.Tasks {
+		for _, s := range t.Sessions {
+			root := s.BlockedRoot
+			if s.Status != store.StatusRunning || s.Blocked != harness.TrustFolder || root == "" || m.askedTrust[root] {
+				continue
+			}
+			if m.askedTrust == nil {
+				m.askedTrust = map[string]bool{}
+			}
+			m.askedTrust[root] = true
+			name := harness.For(s.Agent).Name()
+			name = strings.ToUpper(name[:1]) + name[1:]
+			eng := m.eng
+			m.askOnItsOwn(fmt.Sprintf("#%d: %s asks to trust %s before it starts. Trust it for every card here? (y/N)", t.Number, name, root), true, func(m *Model) tea.Cmd {
+				return taskOp(eng, m.busy, t, "trusting", nil, func() error { return eng.TrustFolder(root) })
+			})
+			return
+		}
+	}
 }
 
 // scrollbackFor asks for extra history so the anchored view can grow before the
@@ -1372,6 +1407,16 @@ func (m *Model) attach(id string) (tea.Cmd, bool) {
 	}), true
 }
 
+// askOnItsOwn opens a prompt that a command's result brings up rather than a
+// key, so keys within confirmGrace of it are ignored.
+func (m *Model) askOnItsOwn(text string, exact bool, action func(*Model) tea.Cmd) {
+	m.mode = modeConfirm
+	m.confirmText = text
+	m.confirmAction = action
+	m.confirmExact = exact
+	m.confirmShown = time.Now()
+}
+
 // confirmTakeOver asks to stop the task's agent in its other terminal, resume
 // it on the board and attach to it.
 func (m *Model) confirmTakeOver(id string, number, pid int) {
@@ -1472,16 +1517,17 @@ func mergeCard(eng merger, busy map[string]op, id string) tea.Cmd {
 			return actionDoneMsg{err: err}
 		}
 		return actionDoneMsg{
-			confirmText: plan.Action.Prompt(plan.Number, plan.Settings.MethodName()),
-			confirm:     func() tea.Cmd { return runMerge(eng, busy, id, plan) },
+			confirmText: mergePrompt(plan),
+			confirm:     func() tea.Cmd { return runMerge(eng, busy, id, 0, plan, nil) },
 			// Y starts the merge, so a repeated Y mustn't also confirm it.
 			confirmExact: true,
 		}
 	})
 }
 
-func runMerge(eng merger, busy map[string]op, id string, plan engine.MergePlan) tea.Cmd {
-	return runOp(eng, busy, id, op{label: plan.Action.Busy()}, func() actionDoneMsg {
+// runMerge carries out plan on card id, which may be card number of batch b.
+func runMerge(eng merger, busy map[string]op, id string, number int, plan engine.MergePlan, b *batch) tea.Cmd {
+	return runOp(eng, busy, id, op{label: plan.Action.Busy(), number: number, batch: b}, func() actionDoneMsg {
 		if err := eng.MergePR(id, plan); err != nil {
 			return actionDoneMsg{err: err}
 		}
@@ -1618,10 +1664,10 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if t != nil {
 			m.mode = modeMove
 			m.modalTask = t.ID
-			_, idx, _ := m.snap.Board.Column(m.columnOf(t))
-			m.moveSel = -1
-			if idx < len(m.moveColumns()) {
-				m.moveSel = max(0, idx)
+			cur := m.columnOf(t)
+			m.moveSel = 0
+			if _, _, ok := m.snap.Board.Column(cur); ok {
+				m.moveSel = slices.IndexFunc(m.moveColumns(), func(c config.Column) bool { return c.ID == cur })
 			}
 		}
 	case "n":
@@ -1761,8 +1807,8 @@ func (m Model) updateBoard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case openPRKey:
 		return m, openPRs(m.actOn(t))
 	case mergeKey:
-		if t != nil {
-			return m, mergeCard(m.eng, m.busy, t.ID)
+		if cards, hidden := m.shownTargets(t); len(cards) > 0 {
+			return m, m.mergeCards(cards, hidden)
 		}
 	case "S":
 		cards := m.byAgent(m.actOn(t))
@@ -2149,9 +2195,28 @@ func (m Model) updateSend(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 const maxMoveColumns = 9
 
+// moveColumns are the columns the move picker lists: the lane of the card it
+// was opened for first, then those of the other lane whose names aren't listed
+// yet, so a name both lanes share, like "Done", means the card's own lane.
 func (m Model) moveColumns() []config.Column {
 	cols := m.columns()
-	return cols[:min(len(cols), maxMoveColumns)]
+	var lane string
+	if t := m.task(m.modalTask); t != nil {
+		from, _, _ := m.snap.Board.Column(m.columnOf(t))
+		lane = from.Lane
+	}
+	out := make([]config.Column, 0, len(cols))
+	for _, c := range cols {
+		if c.Lane == lane {
+			out = append(out, c)
+		}
+	}
+	for _, c := range cols {
+		if c.Lane != lane && !slices.ContainsFunc(out, func(o config.Column) bool { return strings.EqualFold(o.Name, c.Name) }) {
+			out = append(out, c)
+		}
+	}
+	return out[:min(len(out), maxMoveColumns)]
 }
 
 func (m Model) updateMove(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -2181,7 +2246,8 @@ func (m Model) updateMove(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if slices.Contains(cards, t) {
-		m.col = m.shownColumn(i)
+		_, idx, _ := m.snap.Board.Column(target.ID)
+		m.col = m.shownColumn(idx)
 		m.selected[target.ID] = t.ID
 	}
 	cmd := m.moveCards(cards, target)

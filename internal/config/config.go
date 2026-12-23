@@ -608,8 +608,15 @@ func (b *Board) validate() error {
 	if b.Helper != nil && !harness.Valid(b.Helper.Agent) {
 		return fmt.Errorf("config: helper.agent %q must be one of %s", b.Helper.Agent, names)
 	}
-	if b.Assistant != nil && b.Assistant.Agent != "" && b.Assistant.Agent != harness.Claude {
-		return fmt.Errorf("config: assistant.agent %q is not supported yet; the assistant runs on claude", b.Assistant.Agent)
+	if b.Assistant != nil && !harness.Valid(b.Assistant.Agent) {
+		return fmt.Errorf("config: assistant.agent %q must be one of %s", b.Assistant.Agent, names)
+	}
+	if HelperOf(b.Assistant, b.AgentName(), "").Agent == harness.Codex {
+		for _, t := range b.AssistantTools {
+			if _, tool := codex.SplitTool(t); strings.Contains(tool, "*") {
+				return fmt.Errorf("config: assistantTools entry %q: the assistant runs on codex, which takes a whole server (mcp__<server>__*) or exact tool names", t)
+			}
+		}
 	}
 	for name, c := range b.LabelColors {
 		if !validColor(c) {
@@ -750,6 +757,28 @@ func HelperOf(h *HelperAgent, agent, model string) HelperAgent {
 		out.Model = model
 	}
 	return out
+}
+
+// FindFrom is Find for a card in column from: a name that columns in both
+// lanes share, like "Done", resolves to the one in from's lane.
+func (b *Board) FindFrom(ref string, from Column) (Column, bool) {
+	if c, _, ok := b.Column(ref); ok {
+		return c, true
+	}
+	var first Column
+	found := false
+	for _, c := range b.Columns {
+		if !strings.EqualFold(c.Name, ref) {
+			continue
+		}
+		if c.Lane == from.Lane {
+			return c, true
+		}
+		if !found {
+			first, found = c, true
+		}
+	}
+	return first, found
 }
 
 // PermissionMode is the column's own mode, else the board default, else ""

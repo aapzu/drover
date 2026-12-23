@@ -2,6 +2,42 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.50.2](https://github.com/aapzu/drover/compare/v0.50.1...v0.50.2) - 2026-12-21
+
+- Make Shift+Enter insert a newline in live Codex cards.
+
+## [0.50.1](https://github.com/aapzu/drover/compare/v0.50.0...v0.50.1) - 2026-12-21
+
+- `drover add` inside a card now uses the running agent by default. Pass `--agent` to choose another.
+
+## [0.50.0](https://github.com/aapzu/drover/compare/v0.49.1...v0.50.0) - 2026-12-21
+
+- The assistant (`:` panel and `drover ask`) runs on Codex too, with `assistant.agent` or `defaultAgent`, read-only to the repo through Codex's sandbox
+
+## [0.49.1](https://github.com/aapzu/drover/compare/v0.49.0...v0.49.1) - 2026-12-21
+
+- Moving a review card to Done, with m or drover move, keeps it in the review lane's Done column
+
+## [0.49.0](https://github.com/aapzu/drover/compare/v0.48.0...v0.49.0) - 2026-12-21
+
+- A Codex card that waits on its first-run questions now says "trust folder" or "trust hooks" within a second, and drover offers to trust the board's repo for Codex so you don't have to attach.
+
+## [0.48.0](https://github.com/aapzu/drover/compare/v0.47.0...v0.48.0) - 2026-12-18
+
+- `Y` merges or approves the PRs of every selected card, asking once.
+
+## [0.47.0](https://github.com/aapzu/drover/compare/v0.46.0...v0.47.0) - 2026-12-18
+
+- When the board is already open in another window, drover names its process and terminal and offers to close it and open here.
+
+## [0.46.0](https://github.com/aapzu/drover/compare/v0.45.2...v0.46.0) - 2026-12-17
+
+- Cards can run on OpenAI's Codex: pick it with `defaultAgent`, in `K`'s new card dialog, which lists each agent's models and completes labels as you type, or with `drover add --agent codex`
+
+## [0.45.2](https://github.com/aapzu/drover/compare/v0.45.1...v0.45.2) - 2026-12-17
+
+- drover's background GitHub checks wait up to a minute before they time out, instead of 20 seconds.
+
 ## [0.45.1](https://github.com/aapzu/drover/compare/v0.45.0...v0.45.1) - 2026-12-17
 
 - Messages drover sends to an agent, such as the plan-approved message, no longer sometimes stay unsent in its prompt with a newline instead of being submitted.
