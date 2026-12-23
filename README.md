@@ -301,7 +301,8 @@ When an Executing agent finishes a turn and its reply asks you for something it 
 - **Context and cost.** After each turn the board reads the conversation's
   transcript. Cards show how full the agent's context is, like `42%`. Press
   `$` for each card's estimated cost at list prices and the board's total,
-  or `d` to show each card's cost on the board too.
+  or `d` to show each card's cost on the board too. Codex cards show their
+  context but no cost.
 - **Agents know the board.** Each agent gets `--append-system-prompt` telling
   it that it runs on a drover board, that its card number is in its
   `$DROVER_TASK_NUMBER` environment variable, its labels in
@@ -487,11 +488,11 @@ card, the board's `defaultAgent` applies.
   harness, so set `assistant.agent` with it. See
   [the Codex assistant](#the-assistant-on-codex).
 
-Not on Codex yet: token usage and background tasks. A Codex card never
-[polls](#polling-agents): Codex has no tool to schedule its own runs, and its
-scheduled tasks run in the Codex app. drover also can't tell when you resume a
-Codex session outside the board, so after `drover` hands one off, quit it before
-you start the card again, or two processes share the conversation.
+Not on Codex yet: background tasks. A Codex card never [polls](#polling-agents):
+Codex has no tool to schedule its own runs, and its scheduled tasks run in the
+Codex app. drover also can't tell when you resume a Codex session outside the
+board, so after `drover` hands one off, quit it before you start the card again,
+or two processes share the conversation.
 
 ## Automations
 

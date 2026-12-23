@@ -78,6 +78,9 @@ type Harness interface {
 	// BackgroundDone returns the ids of background tasks the transcript records
 	// as finished after offset, and the new offset.
 	BackgroundDone(transcript string, offset int64) ([]string, int64, error)
+	// ScanUsage updates u from the transcript after offset and returns the
+	// new offset.
+	ScanUsage(transcript string, offset int64, u *agent.Usage) (int64, error)
 	// ListsRunning reports whether Running is the agent's own, cheap list of
 	// its live sessions. Codex's is worked out from its processes, may miss
 	// some or guess, and is too slow to ask for with a lock held.
@@ -208,6 +211,10 @@ func (claudeHarness) BackgroundDone(path string, offset int64) ([]string, int64,
 	return claude.BackgroundDone(path, offset)
 }
 
+func (claudeHarness) ScanUsage(path string, offset int64, u *agent.Usage) (int64, error) {
+	return claude.ScanUsage(path, offset, u)
+}
+
 func (claudeHarness) ListsRunning() bool              { return true }
 func (claudeHarness) Running() map[string]claude.Live { return claude.Running() }
 func (claudeHarness) Alive(pid int) bool              { return agent.ProcessAlive(pid) }
@@ -302,6 +309,10 @@ func (codexHarness) BackgroundDone(path string, offset int64) ([]string, int64, 
 	return codex.BackgroundDone(path, offset)
 }
 
+func (codexHarness) ScanUsage(path string, offset int64, u *agent.Usage) (int64, error) {
+	return codex.ScanUsage(path, offset, u)
+}
+
 func (codexHarness) ListsRunning() bool              { return false }
 func (codexHarness) Running() map[string]claude.Live { return codex.Running() }
 func (codexHarness) Alive(pid int) bool              { return codex.TerminalAlive(pid) }
@@ -374,6 +385,10 @@ func (unknownHarness) Discover(string, map[string]bool, int) ([]claude.Found, bo
 
 func (unknownHarness) BackgroundDone(_ string, offset int64) ([]string, int64, error) {
 	return nil, offset, nil
+}
+
+func (unknownHarness) ScanUsage(_ string, offset int64, _ *agent.Usage) (int64, error) {
+	return offset, nil
 }
 
 func (h unknownHarness) Ask(context.Context, string, string, string) (string, error) {

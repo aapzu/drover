@@ -15,7 +15,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/aapzu/drover/internal/claude"
+	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/engine"
 	"github.com/aapzu/drover/internal/store"
@@ -369,7 +369,7 @@ func TestHeaderCountsAgentsByState(t *testing.T) {
 	m := realModel(t, "a", "b", "c", "d", "e")
 	m.frame = 1
 	session := func(status store.SessionStatus, activity store.Activity) map[string]*store.Session {
-		return map[string]*store.Session{store.MainSession: {Status: status, Activity: activity, UpdatedAt: time.Now(), Usage: claude.Usage{Cost: 0.5}}}
+		return map[string]*store.Session{store.MainSession: {Status: status, Activity: activity, UpdatedAt: time.Now(), Usage: agent.Usage{Cost: 0.5}}}
 	}
 	m.snap.Tasks[0].Sessions = session(store.StatusRunning, store.ActivityThinking)
 	m.snap.Tasks[1].Sessions = session(store.StatusRunning, store.ActivityIdle)
