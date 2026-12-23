@@ -440,12 +440,17 @@ card, the board's `defaultAgent` applies.
   `modelOverride` and `effortOverride` are Claude Code's; `agentOverrides.codex`
   sets them for Codex cards. Without either, Codex uses its own config.
 - **Permission modes** keep Claude Code's names and map onto Codex's sandbox and
-  approvals: `plan` runs read-only, `default` asks for untrusted commands,
-  `acceptEdits` lets it write the workspace and ask when it needs to, `auto`
-  hands approvals to Codex's auto-reviewer, `dontAsk` never asks and
-  `bypassPermissions` turns off sandbox and approvals. Codex can't switch modes
-  in place, so moving a card to a column with another mode resumes it in a new
-  process.
+  approvals: `plan` runs read-only, `default` and `acceptEdits` both let it
+  write the workspace and ask you when it needs more, `auto` hands approvals to
+  Codex's auto-reviewer, `dontAsk` never asks and `bypassPermissions` turns off
+  sandbox and approvals. Moving a card to a column with another mode switches
+  Codex in place through its `/permissions` menu. The menu has nothing for
+  `dontAsk`, so that resumes Codex in a new process, as does a column without a
+  mode, another model or effort, or a menu drover can't read. A mode you pick in
+  Codex yourself shows on the card.
+- **Missed hooks**: when Codex's hooks stop reporting, drover corrects the card
+  from Codex's session file, and from its screen when Codex asks for your
+  approval.
 - **Plan mode**: Codex has no plan launch flag, so in a `plan` column drover
   types `/plan` once Codex shows its prompt, and Shift+Tab takes a resumed
   conversation out of Plan mode in other columns. When you approve a plan, with

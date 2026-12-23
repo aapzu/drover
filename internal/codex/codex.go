@@ -94,15 +94,15 @@ func hookArgs(exe string, events []string) []string {
 
 // modeArgs maps drover's permission modes, which are Claude Code's, onto
 // Codex's sandbox and approval policy. Codex has no plan launch mode, so plan
-// runs read-only.
+// runs read-only, and no policy between asking on request and never, so
+// default is acceptEdits. acceptEdits names the reviewer because your
+// config.toml may leave approvals to the auto-reviewer.
 func modeArgs(mode string) []string {
 	switch mode {
 	case "plan":
 		return []string{"-s", "read-only", "-a", "on-request"}
-	case "default":
-		return []string{"-s", "workspace-write", "-a", "untrusted"}
-	case "acceptEdits":
-		return []string{"-s", "workspace-write", "-a", "on-request"}
+	case "default", "acceptEdits":
+		return []string{"-s", "workspace-write", "-a", "on-request", "-c", `approvals_reviewer="user"`}
 	case "auto":
 		return []string{"-s", "workspace-write", "-a", "on-request", "-c", `approvals_reviewer="auto_review"`}
 	case "dontAsk":
@@ -114,7 +114,7 @@ func modeArgs(mode string) []string {
 	}
 	// A mode this mapping doesn't know gets the strictest sandbox rather than
 	// whatever your config.toml allows.
-	return []string{"-s", "read-only", "-a", "untrusted"}
+	return []string{"-s", "read-only", "-a", "on-request", "-c", `approvals_reviewer="user"`}
 }
 
 // Efforts are the values model_reasoning_effort takes; not every model takes
@@ -217,12 +217,12 @@ func LastAssistantText(path string) string {
 	return ""
 }
 
-// rolloutTail is how much of the rollout's end Interrupted and ProposedPlan
-// read; the last turn's events are near it.
+// rolloutTail is how much of the rollout's end ProposedPlan reads; the last
+// turn's events are near it.
 const rolloutTail = 64 << 10
 
-// tail returns the complete lines in the last rolloutTail bytes of path.
-func tail(path string) [][]byte {
+// tail returns the complete lines in the last size bytes of path.
+func tail(path string, size int64) [][]byte {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil
@@ -232,7 +232,7 @@ func tail(path string) [][]byte {
 	if err != nil {
 		return nil
 	}
-	start := max(0, info.Size()-rolloutTail)
+	start := max(0, info.Size()-size)
 	data := make([]byte, info.Size()-start)
 	if _, err := f.ReadAt(data, start); err != nil && err != io.EOF {
 		return nil
@@ -247,7 +247,7 @@ func tail(path string) [][]byte {
 // a plan for you to approve. Codex leaves the Stop hook's last message empty
 // for it.
 func ProposedPlan(path string) bool {
-	lines := tail(path)
+	lines := tail(path, rolloutTail)
 	for i := len(lines) - 1; i >= 0; i-- {
 		if !bytes.Contains(lines[i], []byte(`"event_msg"`)) {
 			continue
@@ -269,24 +269,8 @@ func ProposedPlan(path string) bool {
 // Interrupted reports whether the rollout's last turn event is an abort
 // recorded after the given time. Codex fires no Stop hook for it.
 func Interrupted(path string, after time.Time) bool {
-	lines := tail(path)
-	for i := len(lines) - 1; i >= 0; i-- {
-		if !bytes.Contains(lines[i], []byte(`"event_msg"`)) {
-			continue
-		}
-		var l rolloutLine
-		if json.Unmarshal(lines[i], &l) != nil {
-			continue
-		}
-		switch l.Payload.Type {
-		case "turn_aborted":
-			at, err := time.Parse(time.RFC3339, l.Timestamp)
-			return err != nil || at.After(after)
-		case "task_started", "task_complete", "user_message", "agent_message":
-			return false
-		}
-	}
-	return false
+	turn := LastTurn(path, "")
+	return turn.State == TurnAborted && turn.At.After(after)
 }
 
 func lastLine(s string) string { return s[strings.LastIndexByte(s, '\n')+1:] }

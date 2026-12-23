@@ -1485,10 +1485,11 @@ func restarts(s *store.Session, want config.AgentSettings, mode, worktree string
 	return s.MovedFrom(worktree) || s.Model != want.Model || s.Effort != want.Effort || mode == ""
 }
 
-// restarts is restarts for owner's session s in col, which a harness that
-// can't switch modes in place always needs.
+// restarts is restarts for owner's session s in col, which a mode its harness
+// can't switch to in place always needs, as does an agent whose screen asks
+// about its plan.
 func (e *Engine) restarts(s *store.Session, owner *store.Task, col config.Column, mode, worktree string) bool {
-	return !harness.For(s.Agent).SwitchesMode() || restarts(s, e.agentSettings(owner, col, s.Agent), mode, worktree)
+	return s.PlanReview || !harness.For(s.Agent).SwitchesMode(mode) || restarts(s, e.agentSettings(owner, col, s.Agent), mode, worktree)
 }
 
 // dropBackground forgets s's background tasks, which stopping it kills, and
@@ -1515,13 +1516,23 @@ func resumeMode(want, observed string, fresh bool) string {
 	}
 }
 
+// launchMode is resumeMode for s. A harness whose transcript restores no mode
+// resumes on its own config in a column that inherits the mode, unless you
+// switched it there: the mode of the column it left doesn't come along.
+func launchMode(s *store.Session, want string, fresh bool) string {
+	if !harness.For(s.Agent).ReportsMode() && (!s.ModeInherited || s.PermissionMode == "plan") {
+		return want
+	}
+	return resumeMode(want, s.PermissionMode, fresh)
+}
+
 // switchSettings moves a live, idle agent to col's settings, in place when it
-// can and by resuming it in a new process otherwise.
-func (e *Engine) switchSettings(t *store.Task, key string, col config.Column, worktree string) error {
+// can and by resuming it in a new process otherwise, or when restart is set.
+func (e *Engine) switchSettings(t *store.Task, key string, col config.Column, worktree string, restart bool) error {
 	e.mu.Lock()
 	s := t.Sessions[key]
 	name, lost := s.Tmux, s.HasBackground()
-	restart := e.restarts(s, t, col, e.board.PermissionMode(col), worktree)
+	restart = restart || e.restarts(s, t, col, e.board.PermissionMode(col), worktree)
 	if h := harness.For(s.Agent); !h.PresetID() && s.AgentSessionID == "" {
 		// Without an id to resume, a new process would replace the
 		// conversation with a blank one.
@@ -1547,14 +1558,17 @@ func (e *Engine) switchSettings(t *store.Task, key string, col config.Column, wo
 func (e *Engine) retune(t *store.Task, key string, col config.Column) bool {
 	e.mu.Lock()
 	s := t.Sessions[key]
-	name, mode := s.Tmux, s.PermissionMode
+	name, mode, h := s.Tmux, s.PermissionMode, harness.For(s.Agent)
 	want := e.board.PermissionMode(col)
 	e.mu.Unlock()
 
 	defer e.lockTyping(name)()
 	var err error
 	if mode != want {
-		err = switchMode(name, want)
+		err = h.SwitchMode(name, want)
+		if err == nil && h.PlanCommand() != "" {
+			err = matchPlanMode(name, h, want == "plan")
+		}
 	}
 	e.with(func() {
 		if err == nil {
@@ -1565,31 +1579,6 @@ func (e *Engine) retune(t *store.Task, key string, col config.Column) bool {
 		}
 	})
 	return err == nil
-}
-
-// switchMode puts the agent in mode: /plan for plan mode, otherwise
-// Shift+Tab until the screen shows it, as you would.
-func switchMode(name, mode string) error {
-	if mode == "plan" {
-		if err := tmux.SendText(name, "/plan"); err != nil {
-			return err
-		}
-	}
-	seen := ""
-	for range 6 {
-		time.Sleep(300 * time.Millisecond)
-		screen, err := tmux.Screen(name)
-		if err != nil {
-			return err
-		}
-		if seen = claude.ScreenMode(screen); seen == mode {
-			return nil
-		}
-		if err := tmux.SendKey(name, "BTab"); err != nil {
-			return err
-		}
-	}
-	return fmt.Errorf("the screen shows %q", cmp.Or(seen, "no mode"))
 }
 
 func (e *Engine) removeWorktree(t *store.Task) error {
@@ -1870,7 +1859,7 @@ func (e *Engine) activate(card *store.Task, col, from config.Column, message str
 
 	switch {
 	case live && changed && !busy && !waits && !later:
-		if err := e.switchSettings(t, key, col, worktree); err != nil {
+		if err := e.switchSettings(t, key, col, worktree, false); err != nil {
 			return err
 		}
 	case queued && evict:
@@ -2121,13 +2110,13 @@ func (e *Engine) spawn(t *store.Task, col config.Column, key, worktree string, f
 		s.Model, s.Effort = settings.Model, settings.Effort
 		want := e.board.PermissionMode(col)
 		// Read before SetMode overwrites the observed mode.
-		launchMode := resumeMode(want, s.PermissionMode, fresh || !h.ReportsMode())
+		mode := launchMode(s, want, fresh)
 		s.SetMode(want)
 		s.RespawnPending = false
 		s.UpdatedAt = time.Now()
 		launch.SessionID = s.AgentSessionID
 		launch.Resume = !fresh && s.AgentSessionID != ""
-		launch.PermissionMode = launchMode
+		launch.PermissionMode = mode
 		launch.Model, launch.Effort = s.Model, s.Effort
 		if !h.PresetID() && prompt != "" {
 			// The card may move before the agent reports its id, and only
@@ -2270,7 +2259,10 @@ func (e *Engine) awaitPrompt(t *store.Task, key string, s *store.Session, spawne
 		}
 	}
 	if h.PlanCommand() != "" {
-		if err := e.matchPlanMode(name, h, plan); err != nil {
+		unlock := e.lockTyping(name)
+		err := matchPlanMode(name, h, plan)
+		unlock()
+		if err != nil {
 			e.logf(t, "Couldn't match the agent's plan mode to the column's: %v", err)
 			e.with(func() { e.alert(t, alertNeedsYou, "needs you: couldn't switch the agent's plan mode") })
 		}
@@ -2288,8 +2280,8 @@ func (e *Engine) awaitPrompt(t *store.Task, key string, s *store.Session, spawne
 
 // matchPlanMode puts the agent in plan mode with its plan command, or out of
 // it with Shift+Tab, as you would, unless its screen already shows the mode.
-func (e *Engine) matchPlanMode(name string, h harness.Harness, plan bool) error {
-	defer e.lockTyping(name)()
+// The caller holds lockTyping.
+func matchPlanMode(name string, h harness.Harness, plan bool) error {
 	for range 3 {
 		screen, err := tmux.Screen(name)
 		if err != nil {
