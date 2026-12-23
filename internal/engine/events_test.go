@@ -103,6 +103,27 @@ func TestStopTracksRunningBackgroundTasks(t *testing.T) {
 	}
 }
 
+func TestSubagentEventsKeepThePlanReview(t *testing.T) {
+	task := &store.Task{ID: "t1"}
+	e := &Engine{state: &store.State{Tasks: []*store.Task{task}}, board: &config.Board{}}
+	s := &store.Session{Agent: harness.Codex, Activity: store.ActivityPermission, PlanReview: true, Background: []string{"a1"}}
+	for _, line := range []string{
+		`{"hook_event_name":"PreToolUse","agent_id":"a1"}`,
+		`{"hook_event_name":"PermissionRequest","agent_id":"a1"}`,
+		`{"hook_event_name":"PostToolUse","agent_id":"a1"}`,
+		`{"hook_event_name":"SubagentStop","agent_id":"a1"}`,
+	} {
+		s.EventsOffset = 0
+		consume(t, e, task, s, line)
+		if s.Activity != store.ActivityPermission || !s.PlanReview {
+			t.Errorf("after %s: activity %q, plan review %v", line, s.Activity, s.PlanReview)
+		}
+	}
+	if s.HasBackground() {
+		t.Errorf("background %v, want none", s.Background)
+	}
+}
+
 func TestSubagentHooksTrackBackgroundTasks(t *testing.T) {
 	const parent = "/rollouts/parent.jsonl"
 	s := &store.Session{Agent: harness.Codex, Activity: store.ActivityThinking, TranscriptPath: parent}
@@ -289,6 +310,14 @@ func TestConsumeEventsTracksTheAgentsActivity(t *testing.T) {
 		},
 		"a plan ready for review": {
 			session: &store.Session{Activity: store.ActivityThinking}, line: `{"hook_event_name":"PermissionRequest","tool_name":"ExitPlanMode"}`, activity: store.ActivityPermission,
+		},
+		"Codex hands an approved plan to a fresh conversation": {
+			session: &store.Session{Agent: "codex", Activity: store.ActivityPermission, PlanReview: true}, line: `{"hook_event_name":"SessionStart","source":"clear","session_id":"cx-2"}`,
+			activity: store.ActivityPermission,
+		},
+		"Claude clears its context at a permission prompt": {
+			session: &store.Session{Activity: store.ActivityPermission}, line: `{"hook_event_name":"SessionStart","source":"clear","session_id":"c-2"}`,
+			activity: store.ActivityIdle,
 		},
 		"a permission notification": {
 			session: &store.Session{Activity: store.ActivityThinking}, line: `{"hook_event_name":"Notification","notification_type":"permission_prompt"}`, activity: store.ActivityPermission,
