@@ -1504,14 +1504,18 @@ func dropBackground(t *store.Task, s *store.Session) {
 // conversation restores the mode in its transcript, which can still be plan
 // after an approval, so a column that inherits the mode pins the last observed
 // one, with plan mapped to default.
-func resumeMode(want, observed string, fresh bool) string {
+func resumeMode(want string, s *store.Session, fresh bool) string {
 	switch {
 	case want != "" || fresh:
 		return want
-	case observed == "plan":
+	case s.PermissionMode == "plan":
 		return "default"
+	case !harness.For(s.Agent).ReportsMode():
+		// Codex restores a read-only sandbox on resume, but its hooks
+		// cannot tell us which permissions to keep for other modes.
+		return ""
 	default:
-		return observed
+		return s.PermissionMode
 	}
 }
 
@@ -2121,8 +2125,7 @@ func (e *Engine) spawn(t *store.Task, col config.Column, key, worktree string, f
 		s.Model, s.Effort = settings.Model, settings.Effort
 		want := e.board.PermissionMode(col)
 		// Read before SetMode overwrites the observed mode.
-		launchMode := resumeMode(want, s.PermissionMode, fresh || !h.ReportsMode())
-		s.SetMode(want)
+		launchMode := resumeMode(want, s, fresh)
 		s.RespawnPending = false
 		s.UpdatedAt = time.Now()
 		launch.SessionID = s.AgentSessionID
@@ -2154,6 +2157,7 @@ func (e *Engine) spawn(t *store.Task, col config.Column, key, worktree string, f
 			e.notifyQueued(t)
 			return
 		}
+		s.SetMode(want)
 		s.Status = store.StatusRunning
 		s.Activity = store.ActivityStarting
 		if prompt != "" {
