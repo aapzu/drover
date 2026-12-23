@@ -215,6 +215,20 @@ func TestCodexKeepsItsSandboxInAColumnWithoutAMode(t *testing.T) {
 	}
 }
 
+func TestCodexLeavesPlanForColumnWithoutMode(t *testing.T) {
+	e, task, log := codexBoard(t, "plan", "")
+	if err := e.Move(task.ID, "c1", MoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	waitForAll(t, e, "Codex to leave plan", func([]*store.Task) bool { return len(launches(log)) >= 2 })
+	resumed := launches(log)[1]
+	for _, want := range []string{"\nresume\n", "-s\nworkspace-write\n", "-a\non-request\n", "\ncx-1\n"} {
+		if !strings.Contains(resumed, want) {
+			t.Errorf("resume lacks %q:\n%s", want, resumed)
+		}
+	}
+}
+
 func TestCodexRelaunchesReadOnlyForPlan(t *testing.T) {
 	e, task, log := codexBoard(t, "acceptEdits", "plan")
 	if err := e.Move(task.ID, "c1", MoveOptions{}); err != nil {

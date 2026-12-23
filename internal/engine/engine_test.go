@@ -3758,7 +3758,7 @@ func TestResumeMode(t *testing.T) {
 		{"resume with nothing observed inherits", "", "", false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := resumeMode(tc.want, tc.observed, tc.fresh); got != tc.expected {
+			if got := resumeMode(tc.want, &store.Session{PermissionMode: tc.observed}, tc.fresh); got != tc.expected {
 				t.Errorf("resumeMode(%q, %q, %t) = %q, want %q", tc.want, tc.observed, tc.fresh, got, tc.expected)
 			}
 		})

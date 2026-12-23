@@ -8,11 +8,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/claude"
+	"github.com/aapzu/drover/internal/codex"
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/harness"
 	"github.com/aapzu/drover/internal/inbox"
@@ -533,12 +533,9 @@ func (e *Engine) checkInterrupted() []func() {
 						task = nil
 						return
 					}
-					if typing, ok := e.typing.Load(name); ok {
-						if !typing.(*sync.Mutex).TryLock() {
-							task = nil
-							return
-						}
-						typing.(*sync.Mutex).Unlock()
+					if e.typingInto(name) {
+						task = nil
+						return
 					}
 					s.Activity = store.ActivityIdle
 					s.TurnInVisit = false
@@ -562,24 +559,32 @@ var reconcileGrace = 15 * time.Second
 
 // reconcileActivity corrects the activity of agents whose hook events went
 // missing, for example because the binary their hooks run was moved, from the
-// status Claude Code keeps in its registry of running sessions. Without it a
-// card keeps whatever its last event said, such as "waiting for you" while the
-// agent works. Called with mu held; reading the reply of a missed turn end is
-// returned as a follow-up.
+// status Claude Code keeps in its registry of running sessions, or for a
+// harness without one from its transcript and screen. Without it a card keeps
+// whatever its last event said, such as "waiting for you" while the agent
+// works. Called with mu held; reading a transcript is returned as a follow-up.
 func (e *Engine) reconcileActivity(now time.Time) []func() {
 	var live map[string]claude.Live
 	var out []func()
 	for _, t := range e.state.Tasks {
 		for key, s := range t.Sessions {
-			if s.Status != store.StatusRunning || s.Activity == store.ActivityStarting || now.Sub(s.UpdatedAt) < reconcileGrace {
+			if s.Status != store.StatusRunning || s.Activity == store.ActivityStarting {
 				continue
 			}
 			if _, launching := e.launching.Load(s.Tmux); launching {
 				continue
 			}
-			if h := harness.For(s.Agent); !h.ListsRunning() {
+			h := harness.For(s.Agent)
+			if !h.ListsRunning() {
+				if fn := e.reconcileTurn(t, key, s, now); fn != nil {
+					out = append(out, fn)
+				}
 				continue
-			} else if live == nil {
+			}
+			if now.Sub(s.UpdatedAt) < reconcileGrace {
+				continue
+			}
+			if live == nil {
 				live = h.Running()
 			}
 			l, ok := live[s.AgentSessionID]
@@ -600,37 +605,94 @@ func (e *Engine) reconcileActivity(now time.Time) []func() {
 	return out
 }
 
-// reconciled sets the activity Claude Code reports for s and logs that no hook
-// event said so. Called with mu held.
+// reconcileTurn returns the follow-up that corrects the mode and activity of
+// an agent whose harness keeps no registry, from the last turn in its
+// transcript and, for a question the transcript leaves out, its screen.
+// Called with mu held.
+func (e *Engine) reconcileTurn(t *store.Task, key string, s *store.Session, now time.Time) func() {
+	path := e.transcriptOf(t, s)
+	if path == "" {
+		return nil
+	}
+	taskID, name, offset, activity, mode, h := t.ID, s.Tmux, s.EventsOffset, s.Activity, s.PermissionMode, harness.For(s.Agent)
+	quiet := now.Sub(s.UpdatedAt) >= reconcileGrace
+	return func() {
+		turn := h.LastTurn(path, mode)
+		asks := false
+		if quiet && activity == store.ActivityThinking && turn.State != codex.TurnComplete && turn.State != codex.TurnAborted {
+			if screen, err := tmux.Screen(name); err == nil {
+				asks = h.ScreenAsks(screen)
+			}
+		}
+		var stop func()
+		e.track(func() {
+			task := e.find(taskID)
+			if task == nil || task.Sessions[key] != s || s.Status != store.StatusRunning || s.EventsOffset != offset || s.Activity != activity {
+				return
+			}
+			if e.typingInto(name) {
+				return
+			}
+			if turn.Mode != "" && turn.Mode != mode && s.PermissionMode == mode && turn.ModeAt.After(s.ModeSetAt) {
+				s.PermissionMode = turn.Mode
+				e.touch()
+			}
+			missed := turn.At.After(s.UpdatedAt) && now.Sub(turn.At) >= reconcileGrace
+			switch {
+			case !quiet:
+			case s.PlanReview:
+				if turn.State == codex.TurnStarted && missed {
+					s.PlanReview = false
+					s.TurnInVisit = true
+					e.reconciled(task, s, store.ActivityThinking, "working")
+				}
+			case asks:
+				e.reconciled(task, s, store.ActivityPermission, "waiting for you")
+			case turn.State == codex.TurnStarted && missed && activity == store.ActivityIdle && !s.HasBackground():
+				s.TurnInVisit = true
+				e.reconciled(task, s, store.ActivityThinking, "working")
+			case turn.State == codex.TurnComplete && missed && s.MidTurn():
+				stop = e.reconcileStop(task, key, s)
+			}
+		})
+		if stop != nil {
+			stop()
+		}
+	}
+}
+
+// reconciled sets the activity s's harness reports and logs that no hook event
+// said so. Called with mu held.
 func (e *Engine) reconciled(t *store.Task, s *store.Session, activity store.Activity, what string) {
 	s.Activity = activity
 	s.ClearAsksYou()
 	s.UpdatedAt = time.Now()
 	e.touch()
-	t.AddLog(fmt.Sprintf("Claude Code reports the agent %s, but no hook event said so; its hooks may be failing", what))
+	t.AddLog(fmt.Sprintf("%s reports the agent %s, but no hook event said so; its hooks may be failing", harness.For(s.Agent).Title(), what))
 }
 
-// reconcileStop returns the follow-up that ends the turn of an agent Claude
-// Code reports idle while drover still has it working, as its Stop event
+// reconcileStop returns the follow-up that ends the turn of an agent its
+// harness reports idle while drover still has it working, as its Stop event
 // would have, with the last reply in its transcript. Called with mu held.
 func (e *Engine) reconcileStop(t *store.Task, key string, s *store.Session) func() {
 	taskID, path, name, offset, activity, h := t.ID, e.transcriptOf(t, s), s.Tmux, s.EventsOffset, s.Activity, harness.For(s.Agent)
 	return func() {
-		reply := h.LastAssistantText(path)
+		ev := agent.Event{Name: "Stop", TranscriptPath: path}
+		// A Stop with a plan to approve carries no message.
+		if !h.PlanReady(ev) {
+			ev.LastAssistantMessage = h.LastAssistantText(path)
+		}
 		var next []func()
 		e.with(func() {
 			task := e.find(taskID)
 			if task == nil || task.Sessions[key] != s || s.Status != store.StatusRunning || s.EventsOffset != offset || s.Activity != activity {
 				return
 			}
-			if typing, ok := e.typing.Load(name); ok {
-				if !typing.(*sync.Mutex).TryLock() {
-					return
-				}
-				typing.(*sync.Mutex).Unlock()
+			if e.typingInto(name) {
+				return
 			}
-			task.AddLog("Claude Code reports the agent idle, but no hook event ended its turn; its hooks may be failing")
-			next = e.stopTurn(task, key, s, agent.Event{Name: "Stop", LastAssistantMessage: reply})
+			task.AddLog(h.Title() + " reports the agent idle, but no hook event ended its turn; its hooks may be failing")
+			next = e.stopTurn(task, key, s, ev)
 			s.UpdatedAt = time.Now()
 		})
 		for _, fn := range next {
@@ -709,7 +771,7 @@ func (e *Engine) heldAgent(t *store.Task, target config.Column) string {
 	}
 	var name string
 	e.with(func() {
-		if s := t.Sessions[store.MainSession]; s != nil && s.Status == store.StatusRunning && !harness.For(s.Agent).SwitchesMode() {
+		if s := t.Sessions[store.MainSession]; s != nil && s.Status == store.StatusRunning && !harness.For(s.Agent).SwitchesMidTurn() {
 			name = s.Tmux
 		}
 	})
@@ -807,7 +869,7 @@ func (e *Engine) planExit(taskID string, visit int, approval string) {
 		if s == nil || s.Status != store.StatusRunning {
 			return
 		}
-		restart = !harness.For(s.Agent).SwitchesMode()
+		restart = !harness.For(s.Agent).SwitchesMidTurn()
 		s.TurnInVisit = true
 		if mode := e.board.PermissionMode(target); mode != "" {
 			s.SetMode(mode)
@@ -825,7 +887,7 @@ func (e *Engine) planExit(taskID string, visit int, approval string) {
 				e.logf(t, "Couldn't interrupt the agent to switch it to %s's settings: %v", target.Name, err)
 			}
 		}
-		if err := e.switchSettings(t, store.MainSession, target, dir); err != nil {
+		if err := e.restartAgent(t, store.MainSession, target, dir); err != nil {
 			e.logf(t, "Switching the agent to %s's settings failed: %v", target.Name, err)
 			e.notify("#%d: switching the agent to %s's settings failed: %v", card.Number, target.Name, err)
 			return
@@ -1150,7 +1212,7 @@ func (e *Engine) launchQueued(t *store.Task, key string) {
 		Events:         filepath.Join(dir, "events.jsonl"),
 		SessionID:      s.AgentSessionID,
 		Resume:         s.Started && s.AgentSessionID != "",
-		PermissionMode: resumeMode(want, s.PermissionMode, !s.Started || !harness.For(s.Agent).ReportsMode()),
+		PermissionMode: resumeMode(want, s, !s.Started),
 		Model:          settings.Model,
 		Effort:         settings.Effort,
 	}

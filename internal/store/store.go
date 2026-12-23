@@ -129,6 +129,9 @@ type Session struct {
 	// ModeInherited is set when drover left the mode to Claude Code, which
 	// PermissionMode cannot show once hooks report it. Older sessions count as forced.
 	ModeInherited bool `json:"modeInherited,omitempty"`
+	// ModeSetAt is when drover last launched or switched the agent; a mode its
+	// transcript recorded before that is out of date.
+	ModeSetAt time.Time `json:"modeSetAt,omitzero"`
 	// Started is set once the agent has recorded a conversation, so a later
 	// spawn can resume it instead of starting over.
 	Started     bool   `json:"started"`
@@ -227,6 +230,7 @@ func (s *Session) MovedFrom(dir string) bool { return s.Cwd != "" && s.Cwd != di
 // the choice to Claude Code.
 func (s *Session) SetMode(mode string) {
 	s.PermissionMode, s.ModeInherited = mode, mode == ""
+	s.ModeSetAt = time.Now()
 }
 
 // Issue links a task to a tracker issue, from Linear or GitHub.

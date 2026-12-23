@@ -49,23 +49,30 @@ done
 
 func codexPlanBoard(t *testing.T) (*Engine, *store.Task, string) {
 	t.Helper()
+	return startCodexCard(t, fakeCodexTUI, "plan a subtract function", `{"defaultAgent":"codex","columns":[
+	  {"id":"planning","name":"Planning","autoSpawn":true,"permissionMode":"plan","planExitTarget":"Executing","noWorktree":true},
+	  {"id":"exec","name":"Executing","autoSpawn":true,"permissionMode":"acceptEdits"},
+	  {"id":"done","name":"Done","role":"done"}]}`)
+}
+
+// startCodexCard starts a card with prompt on board, whose codex is the script
+// fake.
+func startCodexCard(t *testing.T, fake, prompt, board string) (*Engine, *store.Task, string) {
+	t.Helper()
 	old := promptSettle
 	promptSettle = 300 * time.Millisecond
 	t.Cleanup(func() { promptSettle = old })
 	root, log := setupProject(t)
-	if err := os.WriteFile(filepath.Join(filepath.Dir(log), "bin", "codex"), []byte(fakeCodexTUI), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(filepath.Dir(log), "bin", "codex"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeBoard(root, []byte(`{"defaultAgent":"codex","columns":[
-	  {"id":"planning","name":"Planning","autoSpawn":true,"permissionMode":"plan","planExitTarget":"Executing","noWorktree":true},
-	  {"id":"exec","name":"Executing","autoSpawn":true,"permissionMode":"acceptEdits"},
-	  {"id":"done","name":"Done","role":"done"}]}`))
+	writeBoard(root, []byte(board))
 	e, err := New(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	runEngine(t, e)
-	task := e.CreateTask("plan a subtract function", "plan a subtract function")
+	task := e.CreateTask(prompt, prompt)
 	if err := e.Start(task.ID); err != nil {
 		t.Fatal(err)
 	}
