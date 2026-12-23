@@ -1183,7 +1183,7 @@ func (e *Engine) launchQueued(t *store.Task, key string) {
 		Events:         filepath.Join(dir, "events.jsonl"),
 		SessionID:      s.AgentSessionID,
 		Resume:         s.Started && s.AgentSessionID != "",
-		PermissionMode: launchMode(s, want, !s.Started),
+		PermissionMode: resumeMode(want, s, !s.Started),
 		Model:          settings.Model,
 		Effort:         settings.Effort,
 	}

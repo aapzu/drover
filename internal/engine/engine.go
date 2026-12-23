@@ -1507,25 +1507,19 @@ func dropBackground(t *store.Task, s *store.Session) {
 // conversation restores the mode in its transcript, which can still be plan
 // after an approval, so a column that inherits the mode pins the last observed
 // one, with plan mapped to default.
-func resumeMode(want, observed string, fresh bool) string {
+func resumeMode(want string, s *store.Session, fresh bool) string {
 	switch {
 	case want != "" || fresh:
 		return want
-	case observed == "plan":
+	case s.PermissionMode == "plan":
 		return "default"
+	case !harness.For(s.Agent).ReportsMode() && !s.ModeInherited:
+		// The mode of the column a Codex card left doesn't come along; one you
+		// picked in Codex does.
+		return ""
 	default:
-		return observed
+		return s.PermissionMode
 	}
-}
-
-// launchMode is resumeMode for s. A harness whose transcript restores no mode
-// resumes on its own config in a column that inherits the mode, unless you
-// switched it there: the mode of the column it left doesn't come along.
-func launchMode(s *store.Session, want string, fresh bool) string {
-	if !harness.For(s.Agent).ReportsMode() && (!s.ModeInherited || s.PermissionMode == "plan") {
-		return want
-	}
-	return resumeMode(want, s.PermissionMode, fresh)
 }
 
 // switchSettings moves a live, idle agent to col's settings, in place when it
@@ -2119,13 +2113,12 @@ func (e *Engine) spawn(t *store.Task, col config.Column, key, worktree string, f
 		s.Model, s.Effort = settings.Model, settings.Effort
 		want := e.board.PermissionMode(col)
 		// Read before SetMode overwrites the observed mode.
-		mode := launchMode(s, want, fresh)
-		s.SetMode(want)
+		launchMode := resumeMode(want, s, fresh)
 		s.RespawnPending = false
 		s.UpdatedAt = time.Now()
 		launch.SessionID = s.AgentSessionID
 		launch.Resume = !fresh && s.AgentSessionID != ""
-		launch.PermissionMode = mode
+		launch.PermissionMode = launchMode
 		launch.Model, launch.Effort = s.Model, s.Effort
 		if !h.PresetID() && prompt != "" {
 			// The card may move before the agent reports its id, and only
@@ -2152,6 +2145,7 @@ func (e *Engine) spawn(t *store.Task, col config.Column, key, worktree string, f
 			e.notifyQueued(t)
 			return
 		}
+		s.SetMode(want)
 		s.Status = store.StatusRunning
 		s.Activity = store.ActivityStarting
 		if prompt != "" {

@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.51.1](https://github.com/aapzu/drover/compare/v0.51.0...v0.51.1) - 2026-12-23
+
+- Codex cards regain workspace write access when moved from Planning to a column without a permission mode.
+
 ## [0.51.0](https://github.com/aapzu/drover/compare/v0.50.3...v0.51.0) - 2026-12-23
 
 - Codex cards plan in Codex's Plan mode, and approving the plan moves the card to the column's plan exit target, as on Claude Code; prompted Codex cards no longer stay starting

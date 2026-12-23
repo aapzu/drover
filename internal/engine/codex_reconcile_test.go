@@ -170,7 +170,7 @@ func TestReconcileFindsCodexAskingYou(t *testing.T) {
 	}
 }
 
-func TestLaunchMode(t *testing.T) {
+func TestCodexResumeMode(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		s    store.Session
@@ -180,10 +180,10 @@ func TestLaunchMode(t *testing.T) {
 		{"the column's mode", store.Session{Agent: "codex", PermissionMode: "dontAsk"}, "plan", "plan"},
 		{"a mode left behind", store.Session{Agent: "codex", PermissionMode: "bypassPermissions"}, "", ""},
 		{"a mode you picked", store.Session{Agent: "codex", PermissionMode: "auto", ModeInherited: true}, "", "auto"},
-		{"Plan mode you entered", store.Session{Agent: "codex", PermissionMode: "plan", ModeInherited: true}, "", ""},
+		{"Plan mode you entered", store.Session{Agent: "codex", PermissionMode: "plan", ModeInherited: true}, "", "default"},
 		{"Claude Code's transcript restores its mode", store.Session{PermissionMode: "auto"}, "", "auto"},
 	} {
-		if got := launchMode(&tc.s, tc.want, false); got != tc.mode {
+		if got := resumeMode(tc.want, &tc.s, false); got != tc.mode {
 			t.Errorf("%s: launches with %q, want %q", tc.name, got, tc.mode)
 		}
 	}
