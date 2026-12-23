@@ -1,9 +1,11 @@
 package codex
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -49,12 +51,13 @@ func fakeProcesses(t *testing.T, dirs map[int]string, procs ...process) {
 	t.Helper()
 	oldList, oldDirs := listProcesses, processDirs
 	t.Cleanup(func() { listProcesses, processDirs = oldList, oldDirs })
-	listProcesses = func() []process { return procs }
-	processDirs = func([]int) map[int]string { return dirs }
+	listProcesses = func() ([]process, error) { return procs, nil }
+	processDirs = func([]process) map[int]string { return dirs }
 }
 
 func terminal(pid int, age time.Duration, args ...string) process {
-	return process{pid: pid, started: time.Now().Add(-age), args: args}
+	command, _ := subcommand(args)
+	return process{pid: pid, started: time.Now().Add(-age), command: command, args: args}
 }
 
 func TestDiscover(t *testing.T) {
@@ -115,9 +118,20 @@ func TestRunning(t *testing.T) {
 			addRollout(t, 1, "/repo", `"cli"`, time.Minute, complete)
 		}, "1:2:idle:guess"},
 		{"resumed by id", []process{terminal(1, time.Minute, "resume", "-m", "x", id(3))}, func(t *testing.T) {
-			addRollout(t, 1, "/repo", `"cli"`, 0, complete)
+			addRollout(t, 1, "/repo", `"cli"`, 2*time.Minute, complete)
 			addRollout(t, 3, "/elsewhere", `"cli"`, time.Hour, complete)
 		}, "3:1:idle"},
+		{"resumed by id, then switched to another session", []process{terminal(1, time.Hour, "resume", id(3))}, func(t *testing.T) {
+			addRollout(t, 1, "/repo", `"cli"`, time.Minute, started)
+			addRollout(t, 3, "/repo", `"cli"`, 2*time.Minute, complete)
+		}, "1:1:busy:guess,3:1:idle:guess"},
+		{"resumed by id next to a new session", []process{terminal(1, time.Hour, "resume", id(3)), terminal(2, time.Hour)}, func(t *testing.T) {
+			addRollout(t, 1, "/repo", `"cli"`, time.Minute, started)
+			addRollout(t, 3, "/repo", `"cli"`, 2*time.Minute, complete)
+		}, "1:2:busy,3:1:idle"},
+		{"resumed from the picker", []process{terminal(1, time.Hour, "resume")}, func(t *testing.T) {
+			addRollout(t, 1, "/repo", `"cli"`, time.Minute, complete)
+		}, "1:1:idle:guess"},
 		{"a board's agents", []process{
 			terminal(1, time.Hour),
 			terminal(2, time.Hour, "resume", "-c", "hooks.Stop=drover hook-env", id(2)),
@@ -127,6 +141,7 @@ func TestRunning(t *testing.T) {
 			addRollout(t, 2, "/repo", `"cli"`, 2*time.Minute, started)
 			addRollout(t, 3, "/repo", `"cli"`, time.Minute, instructed(agent.BoardPrompt("drover", "")), started)
 			addRollout(t, 4, "/repo", `"cli"`, time.Minute, instructed(agent.QuickPrompt), started)
+			addRollout(t, 5, "/repo", `"cli"`, time.Minute, instructed(agent.AssistantIntro+": cards"), started)
 		}, "1:1:idle"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -141,6 +156,7 @@ func TestRunning(t *testing.T) {
 				}
 				got = append(got, entry)
 			}
+			slices.Sort(got)
 			if strings.Join(got, ",") != tt.want {
 				t.Errorf("Running() = %v, want %q", got, tt.want)
 			}
@@ -176,6 +192,8 @@ func TestParseProcesses(t *testing.T) {
   14    00:01 codex exec hello
   15    00:01 tmux new-session codex
   16    00:01 vim codex
+  17    00:01 codex -m gpt -c a=b exec fix it
+  18    00:01 codex remote-control
 `, now)
 	want := map[int]time.Duration{10: 65 * time.Second, 11: 2 * time.Hour, 12: 24*time.Hour + time.Second}
 	if len(procs) != len(want) {
@@ -191,12 +209,23 @@ func TestParseProcesses(t *testing.T) {
 	}
 }
 
+func TestTerminalAliveWhenProcessesCannotBeListed(t *testing.T) {
+	fakeProcesses(t, nil)
+	if TerminalAlive(os.Getpid()) {
+		t.Error("a process that isn't Codex is alive")
+	}
+	listProcesses = func() ([]process, error) { return nil, errors.New("no ps") }
+	if !TerminalAlive(os.Getpid()) {
+		t.Error("a failed ps makes a live process gone")
+	}
+}
+
 func TestWorkingDirs(t *testing.T) {
 	dir, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := workingDirs([]int{os.Getpid()})[os.Getpid()]; got != dir {
+	if got := workingDirs([]process{{pid: os.Getpid()}})[os.Getpid()]; got != dir {
 		t.Errorf("working dir = %q, want %q", got, dir)
 	}
 }

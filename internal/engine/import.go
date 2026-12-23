@@ -179,13 +179,13 @@ func (e *Engine) externalCheck(t *store.Task) error {
 		return (s.Imported || s.HandedOff) && s.Status != store.StatusRunning && s.Status != store.StatusQueued
 	}
 	live := map[string]map[string]claude.Live{}
-	alive := map[int]harness.Harness{}
+	external := map[int]harness.Harness{}
 	e.mu.Lock()
 	for _, s := range t.Sessions {
 		if guarded(s) {
 			live[s.Agent] = nil
 			if s.Status == store.StatusExternal {
-				alive[s.PID] = harness.For(s.Agent)
+				external[s.PID] = harness.For(s.Agent)
 			}
 		}
 	}
@@ -196,10 +196,9 @@ func (e *Engine) externalCheck(t *store.Task) error {
 	for name := range live {
 		live[name] = harness.For(name).Running()
 	}
-	for pid, h := range alive {
-		if !h.Alive(pid) {
-			delete(alive, pid)
-		}
+	alive := map[int]bool{}
+	for pid, h := range external {
+		alive[pid] = h.Alive(pid)
 	}
 	var err error
 	e.with(func() {
@@ -208,9 +207,10 @@ func (e *Engine) externalCheck(t *store.Task) error {
 				continue
 			}
 			l, ok := live[s.Agent][s.AgentSessionID]
-			// A guess doesn't make a conversation the board let go of external.
-			if ok && l.Guess && s.Status != store.StatusExternal {
-				continue
+			// A guess is no reason to call a conversation external, or to
+			// think it moved to another process.
+			if ok && l.Guess && (s.Status != store.StatusExternal || s.PID != l.PID) {
+				ok = false
 			}
 			if ok {
 				if s.Status != store.StatusExternal {
@@ -218,7 +218,7 @@ func (e *Engine) externalCheck(t *store.Task) error {
 				}
 				s.Status, s.PID = store.StatusExternal, l.PID
 				err = &ExternalError{ID: t.ID, Number: t.Number, PID: l.PID}
-			} else if s.Status == store.StatusExternal && alive[s.PID] != nil {
+			} else if s.Status == store.StatusExternal && alive[s.PID] {
 				err = &ExternalError{ID: t.ID, Number: t.Number, PID: s.PID}
 			}
 		}
@@ -231,14 +231,14 @@ func (e *Engine) externalCheck(t *store.Task) error {
 // transcript reads, and asking a harness that keeps no list of its running
 // sessions, are returned as follow-ups to run after unlocking.
 func (e *Engine) pollExternal() []func() {
-	agents := map[string]bool{}
+	pids := map[string][]int{}
 	for _, t := range e.state.Tasks {
 		if s := externalSession(t); s != nil {
-			agents[s.Agent] = true
+			pids[s.Agent] = append(pids[s.Agent], s.PID)
 		}
 	}
 	var out []func()
-	for name := range agents {
+	for name, pids := range pids {
 		h := harness.For(name)
 		if h.ListsRunning() {
 			out = append(out, e.mirrorExternal(name, h.Running(), h.Alive)...)
@@ -250,16 +250,18 @@ func (e *Engine) pollExternal() []func() {
 		out = append(out, func() {
 			defer e.pollingExternal.Store(false)
 			live := h.Running()
-			alive := map[int]bool{}
-			for _, pid := range e.externalPIDs(name) {
-				alive[pid] = h.Alive(pid)
+			gone := map[int]bool{}
+			for _, l := range live {
+				gone[l.PID] = false
+			}
+			for _, pid := range pids {
+				if _, known := gone[pid]; !known {
+					gone[pid] = !h.Alive(pid)
+				}
 			}
 			var followUps []func()
 			e.with(func() {
-				followUps = e.mirrorExternal(name, live, func(pid int) bool {
-					up, checked := alive[pid]
-					return up || !checked
-				})
+				followUps = e.mirrorExternal(name, live, func(pid int) bool { return !gone[pid] })
 			})
 			for _, fn := range followUps {
 				fn()
@@ -267,18 +269,6 @@ func (e *Engine) pollExternal() []func() {
 		})
 	}
 	return out
-}
-
-func (e *Engine) externalPIDs(agentName string) []int {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	var pids []int
-	for _, t := range e.state.Tasks {
-		if s := externalSession(t); s != nil && s.Agent == agentName {
-			pids = append(pids, s.PID)
-		}
-	}
-	return pids
 }
 
 // mirrorExternal applies live to the external sessions of the harness
@@ -318,8 +308,14 @@ func (e *Engine) mirrorExternal(agentName string, live map[string]claude.Live, a
 				e.touch()
 			}
 		} else if s.PID != l.PID {
-			s.PID = l.PID
-			e.touch()
+			// A guess doesn't move the conversation to another process: its own
+			// is still there, or it has exited.
+			if l.Guess {
+				ok = alive(s.PID)
+			} else {
+				s.PID = l.PID
+				e.touch()
+			}
 		}
 		if !ok {
 			// The list may be mid-write, a guess gone wrong, or not have a

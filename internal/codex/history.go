@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -23,6 +24,8 @@ import (
 type process struct {
 	pid     int
 	started time.Time
+	// command is "" for a new session, or resume, fork or agents.
+	command string
 	args    []string
 }
 
@@ -32,41 +35,71 @@ var (
 	processDirs   = workingDirs
 )
 
-func psProcesses() []process {
-	out, err := exec.Command("ps", "-axww", "-o", "pid=,etime=,args=").Output()
+// output runs a command that lists processes. lsof can hang on a dead mount.
+func output(name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = time.Second
+	return cmd.Output()
+}
+
+func psProcesses() ([]process, error) {
+	out, err := output("ps", "-axww", "-o", "pid=,etime=,args=")
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return parseProcesses(string(out), time.Now())
+	return parseProcesses(string(out), time.Now()), nil
 }
 
 func parseProcesses(out string, now time.Time) []process {
 	var procs []process
 	for line := range strings.Lines(out) {
 		fields := strings.Fields(line)
-		if len(fields) < 3 || filepath.Base(fields[2]) != "codex" || !interactiveArgs(fields[3:]) {
+		if len(fields) < 3 || filepath.Base(fields[2]) != "codex" {
 			continue
 		}
+		command, interactive := subcommand(fields[3:])
 		pid, err := strconv.Atoi(fields[0])
 		age, ok := parseElapsed(fields[1])
-		if err != nil || !ok {
+		if !interactive || err != nil || !ok {
 			continue
 		}
-		procs = append(procs, process{pid: pid, started: now.Add(-age), args: fields[3:]})
+		procs = append(procs, process{pid: pid, started: now.Add(-age), command: command, args: fields[3:]})
 	}
 	return procs
 }
 
-// interactiveArgs reports whether codex run with args opens its terminal UI.
-func interactiveArgs(args []string) bool {
-	if len(args) == 0 {
-		return true
+// valueFlags are the global flags followed by a value.
+var valueFlags = []string{
+	"-c", "--config", "--enable", "--disable", "--remote", "--remote-auth-token-env", "--env", "-i", "--image",
+	"-m", "--model", "--local-provider", "-p", "--profile", "-s", "--sandbox", "-C", "--cd", "--add-dir",
+	"-a", "--ask-for-approval",
+}
+
+// subcommand returns the subcommand in args that opens Codex's terminal UI, ""
+// being a new session. interactive is false for the ones that open none. ps
+// doesn't quote, so a prompt that starts with such a word counts as one.
+func subcommand(args []string) (command string, interactive bool) {
+	for i := 0; i < len(args); i++ {
+		if slices.Contains(valueFlags, args[i]) {
+			i++
+			continue
+		}
+		if strings.HasPrefix(args[i], "-") {
+			continue
+		}
+		switch args[i] {
+		case "resume", "fork", "agents":
+			return args[i], true
+		case "exec", "e", "review", "login", "logout", "mcp", "mcp-server", "plugin", "app-server", "remote-control",
+			"app", "completion", "update", "doctor", "sandbox", "debug", "apply", "a", "cloud", "queue", "archive",
+			"delete", "migrate-rollouts", "migrate-nfs-db", "unarchive", "exec-server", "features", "help":
+			return "", false
+		}
+		return "", true
 	}
-	switch args[0] {
-	case "app-server", "exec", "e", "review", "mcp", "mcp-server", "login", "logout", "sandbox", "debug", "apply", "a", "cloud", "completion", "features", "update":
-		return false
-	}
-	return true
+	return "", true
 }
 
 // parseElapsed reads ps's etime, [[dd-]hh:]mm:ss.
@@ -90,15 +123,16 @@ func parseElapsed(s string) (time.Duration, bool) {
 	return total + clock, true
 }
 
-// workingDirs returns the working directory of each process in pids.
-func workingDirs(pids []int) map[int]string {
+// workingDirs returns the working directory of each process, by pid.
+func workingDirs(procs []process) map[int]string {
 	dirs := map[int]string{}
 	var ask []string
-	for _, pid := range pids {
-		if dir, err := os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "cwd")); err == nil {
-			dirs[pid] = dir
+	for _, p := range procs {
+		pid := strconv.Itoa(p.pid)
+		if dir, err := os.Readlink(filepath.Join("/proc", pid, "cwd")); err == nil {
+			dirs[p.pid] = dir
 		} else {
-			ask = append(ask, strconv.Itoa(pid))
+			ask = append(ask, pid)
 		}
 	}
 	if len(ask) == 0 {
@@ -106,7 +140,7 @@ func workingDirs(pids []int) map[int]string {
 	}
 	// lsof exits with an error when any of the processes is gone, but still
 	// prints the others.
-	out, _ := exec.Command("lsof", "-a", "-d", "cwd", "-Fpn", "-p", strings.Join(ask, ",")).Output()
+	out, _ := output("lsof", "-a", "-d", "cwd", "-Fpn", "-p", strings.Join(ask, ","))
 	pid := 0
 	for line := range strings.Lines(string(out)) {
 		line = strings.TrimSuffix(line, "\n")
@@ -124,96 +158,124 @@ var sessionID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`
 
 // resumes returns the session id in `codex resume <id>`, or "".
 func (p process) resumes() string {
-	i := slices.Index(p.args, "resume")
-	if i < 0 {
+	if p.command != "resume" {
 		return ""
 	}
-	if j := slices.IndexFunc(p.args[i:], sessionID.MatchString); j >= 0 {
-		return p.args[i+j]
+	if i := slices.IndexFunc(p.args, sessionID.MatchString); i >= 0 {
+		return p.args[i]
 	}
 	return ""
 }
 
 // onBoard reports whether a drover board runs p, which its hooks give away.
-func (p process) onBoard() bool { return slices.ContainsFunc(p.args, isHookArg) }
+func (p process) onBoard() bool {
+	return slices.ContainsFunc(p.args, func(arg string) bool { return strings.Contains(arg, "hook-env") })
+}
 
-func isHookArg(arg string) bool { return strings.Contains(arg, "hook-env") }
-
-// TerminalAlive reports whether pid is a Codex terminal.
+// TerminalAlive reports whether pid is a Codex terminal, or may be one when
+// the processes can't be listed.
 func TerminalAlive(pid int) bool {
-	return agent.ProcessAlive(pid) && slices.ContainsFunc(listProcesses(), func(p process) bool { return p.pid == pid })
+	if !agent.ProcessAlive(pid) {
+		return false
+	}
+	procs, err := listProcesses()
+	return err != nil || slices.ContainsFunc(procs, func(p process) bool { return p.pid == pid })
 }
 
 // Running returns the sessions open in Codex terminals outside a drover board,
 // by session id. Codex keeps no list of them. `codex resume <id>` names its
 // session; any other terminal is taken to run the newest session in its
-// directory written since it started, a Guess when that isn't the only
-// possible pair.
+// directory written since it started. A match is a Guess when the terminal may
+// be running another session, as either kind can switch.
 func Running() map[string]claude.Live {
 	out := map[string]claude.Live{}
-	claimed := map[string]bool{}
-	var unnamed []process
-	var pids []int
-	for _, p := range listProcesses() {
-		id := p.resumes()
-		if id != "" {
-			claimed[id] = true
-		}
-		switch {
-		case p.onBoard():
-		case id == "":
-			unnamed = append(unnamed, p)
-			pids = append(pids, p.pid)
-		default:
-			if path := RolloutPath(id); path != "" {
-				if m, ok := readMeta(path); ok {
-					out[id] = live(p.pid, m, path)
-				}
-			}
-		}
-	}
-	if len(unnamed) == 0 {
+	procs, err := listProcesses()
+	if err != nil {
 		return out
 	}
-
-	dirs := processDirs(pids)
-	terminals := map[string][]process{}
+	named := map[string]bool{}
+	var terminals []process
 	oldest := time.Now()
-	for _, p := range unnamed {
-		if dir := dirs[p.pid]; dir != "" {
-			terminals[dir] = append(terminals[dir], p)
+	for _, p := range procs {
+		if id := p.resumes(); id != "" {
+			named[id] = true
+		}
+		if !p.onBoard() {
+			terminals = append(terminals, p)
 			if p.started.Before(oldest) {
 				oldest = p.started
 			}
 		}
 	}
-	matched := map[string]string{}
+	if len(terminals) == 0 {
+		return out
+	}
+
+	dirs := processDirs(terminals)
+	written := map[string]time.Time{}
+	unnamed := map[string]int{}
+	for _, p := range terminals {
+		id := p.resumes()
+		if id == "" {
+			unnamed[dirs[p.pid]]++
+			continue
+		}
+		path := RolloutPath(id)
+		info, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		if m, ok := readMeta(path); ok {
+			out[id], written[id] = live(p.pid, m, path), info.ModTime()
+		}
+	}
+
+	// terminalOf picks the terminal in dir that may have written a session at
+	// mod: the last started one without a session of its own, or else one that
+	// has left the session it was started with.
+	terminalOf := func(dir string, mod time.Time) (found process) {
+		for _, p := range terminals {
+			id := p.resumes()
+			if dirs[p.pid] != dir || p.started.After(mod) || id != "" && !mod.After(written[id]) {
+				continue
+			}
+			better := p.started.After(found.started)
+			if (id == "") != (found.resumes() == "") {
+				better = id == ""
+			}
+			if found.pid == 0 || better {
+				found = p
+			}
+		}
+		return found
+	}
+	guess := func(id string) {
+		if l, ok := out[id]; ok {
+			l.Guess = true
+			out[id] = l
+		}
+	}
+	newest := map[string]string{}
 	for _, r := range rollouts() {
 		if r.mod.Before(oldest) {
 			break
 		}
 		m, ok := readMeta(r.path)
-		if !ok || !m.interactive() || claimed[m.ID] {
+		if !ok || !m.interactive() || named[m.ID] {
 			continue
 		}
-		var p process
-		for _, t := range terminals[m.Cwd] {
-			if !t.started.After(r.mod) && t.started.After(p.started) {
-				p = t
-			}
-		}
+		p := terminalOf(m.Cwd, r.mod)
 		if p.pid == 0 || startedByDrover(r.path) {
 			continue
 		}
-		if newest, ok := matched[m.Cwd]; ok {
-			l := out[newest]
-			l.Guess = true
-			out[newest] = l
+		guess(p.resumes())
+		if id, ok := newest[m.Cwd]; ok {
+			guess(id)
 			continue
 		}
-		matched[m.Cwd] = m.ID
+		newest[m.Cwd] = m.ID
 		l := live(p.pid, m, r.path)
-		l.Guess = len(terminals[m.Cwd]) > 1
+		l.Guess = p.command != "" || unnamed[m.Cwd] > 1
 		out[m.ID] = l
 	}
 	return out
@@ -295,13 +357,6 @@ func readMeta(path string) (m meta, ok bool) {
 	return m, ok
 }
 
-// droverPrompts are how the instructions drover gives its own agents start.
-var droverPrompts = []string{
-	"You are running as an agent on a drover kanban board",
-	"You are running as a quick task in drover",
-	"You are the assistant of a drover kanban board",
-}
-
 // startedByDrover reports whether a drover board started the session at path:
 // its instructions come before the first turn's messages.
 func startedByDrover(path string) (found bool) {
@@ -310,7 +365,7 @@ func startedByDrover(path string) (found bool) {
 		n++
 		var l rolloutLine
 		if json.Unmarshal(line, &l) == nil && l.Payload.Role == "developer" {
-			found = slices.ContainsFunc(droverPrompts, func(p string) bool { return bytes.Contains(line, []byte(p)) })
+			found = slices.ContainsFunc(agent.Intros, func(p string) bool { return bytes.Contains(line, []byte(p)) })
 		}
 		return !found && n < 20
 	})
@@ -323,19 +378,7 @@ func firstPrompt(path string) (prompt string) {
 		if !bytes.Contains(line, []byte(`"UserMessage"`)) && !bytes.Contains(line, []byte(`"user_message"`)) {
 			return true
 		}
-		var l struct {
-			Type    string `json:"type"`
-			Payload struct {
-				Type    string `json:"type"`
-				Message string `json:"message"`
-				Item    struct {
-					Type    string `json:"type"`
-					Content []struct {
-						Text string `json:"text"`
-					} `json:"content"`
-				} `json:"item"`
-			} `json:"payload"`
-		}
+		var l rolloutLine
 		if json.Unmarshal(line, &l) != nil || l.Type != "event_msg" {
 			return true
 		}
@@ -357,7 +400,7 @@ func firstPrompt(path string) (prompt string) {
 // threadNames are the titles Codex gave its sessions, by id.
 func threadNames() map[string]string {
 	names := map[string]string{}
-	scanRollout(filepath.Join(home(), "session_index.jsonl"), func(line []byte) bool {
+	agent.ReadLines(filepath.Join(home(), "session_index.jsonl"), 0, func(line []byte) {
 		var e struct {
 			ID   string `json:"id"`
 			Name string `json:"thread_name"`
@@ -365,7 +408,6 @@ func threadNames() map[string]string {
 		if json.Unmarshal(line, &e) == nil && e.Name != "" {
 			names[e.ID] = e.Name
 		}
-		return true
 	})
 	return names
 }
@@ -377,13 +419,19 @@ func threadNames() map[string]string {
 func Discover(root string, skip map[string]bool, limit int) (found []claude.Found, more bool) {
 	running := Running()
 	names := threadNames()
-	past := 0
+	past, seen := 0, 0
 	for _, r := range rollouts() {
+		if more && seen == len(running) {
+			break
+		}
 		m, ok := readMeta(r.path)
+		l, isRunning := running[m.ID]
+		if isRunning {
+			seen++
+		}
 		if !ok || !m.interactive() || skip[m.ID] || !agent.Within(root, m.Cwd) {
 			continue
 		}
-		l, isRunning := running[m.ID]
 		if !isRunning && past >= limit {
 			more = true
 			continue
