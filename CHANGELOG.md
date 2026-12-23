@@ -2,6 +2,14 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.51.0](https://github.com/aapzu/drover/compare/v0.50.3...v0.51.0) - 2026-12-23
+
+- Codex cards plan in Codex's Plan mode, and approving the plan moves the card to the column's plan exit target, as on Claude Code; prompted Codex cards no longer stay starting
+
+## [0.50.3](https://github.com/aapzu/drover/compare/v0.50.2...v0.50.3) - 2026-12-23
+
+- Closing drover no longer hangs when a git fetch is stuck
+
 ## [0.50.2](https://github.com/aapzu/drover/compare/v0.50.1...v0.50.2) - 2026-12-21
 
 - Make Shift+Enter insert a newline in live Codex cards.

@@ -150,7 +150,10 @@ type Session struct {
 	LastReply          string    `json:"lastReply,omitempty"`
 	Summary            string    `json:"summary,omitempty"`
 	AsksYou            bool      `json:"asksYou,omitempty"`
-	ReplyTurn          int       `json:"replyTurn,omitempty"`
+	// PlanReview is set while the agent's turn has ended with a plan it asks
+	// you to approve, as Codex's does.
+	PlanReview bool `json:"planReview,omitempty"`
+	ReplyTurn  int  `json:"replyTurn,omitempty"`
 	// Imported sessions came from outside the board; PID and TranscriptPath
 	// track them while they run in another terminal.
 	Imported  bool `json:"imported,omitempty"`
