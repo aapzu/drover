@@ -1,12 +1,16 @@
 package gitx
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -28,11 +32,11 @@ func TestFetchReleaseAndContains(t *testing.T) {
 	git(t, root, "commit", "-q", "--allow-empty", "-m", "init")
 	git(t, root, "remote", "add", "origin", origin)
 
-	if _, err := FetchRelease(root, ""); err == nil {
+	if _, err := FetchRelease(t.Context(), root, ""); err == nil {
 		t.Fatal("fetched a release branch from an empty origin")
 	}
 	git(t, root, "push", "-q", "origin", "main")
-	ref, err := FetchRelease(root, "")
+	ref, err := FetchRelease(t.Context(), root, "")
 	if err != nil || ref != "refs/remotes/origin/main" {
 		t.Fatalf("FetchRelease = %q, %v; want origin/main as the fallback", ref, err)
 	}
@@ -710,13 +714,13 @@ func TestFetchFromAnOriginWithoutTheBranch(t *testing.T) {
 	git(t, root, "remote", "add", "origin", origin)
 	git(t, root, "push", "-q", "origin", "main")
 
-	if ref, err := Fetch(root, "nope"); err == nil {
+	if ref, err := Fetch(t.Context(), root, "nope"); err == nil {
 		t.Errorf("Fetch of a missing branch = %q, nil", ref)
 	}
-	if ref, err := FetchRelease(root, "release"); err == nil {
+	if ref, err := FetchRelease(t.Context(), root, "release"); err == nil {
 		t.Errorf("FetchRelease of a missing explicit branch = %q, nil; it must not fall back to main", ref)
 	}
-	if ref, err := FetchRelease(root, "main"); err != nil || ref != "refs/remotes/origin/main" {
+	if ref, err := FetchRelease(t.Context(), root, "main"); err != nil || ref != "refs/remotes/origin/main" {
 		t.Errorf("FetchRelease(main) = %q, %v", ref, err)
 	}
 }
@@ -725,5 +729,92 @@ func TestFastForwardToAMissingRef(t *testing.T) {
 	root := newRepo(t)
 	if n, err := FastForward(root, "refs/remotes/origin/nope"); err == nil || n != 0 {
 		t.Errorf("FastForward to a missing ref = %d, %v; want an error", n, err)
+	}
+}
+
+// hangingOrigin is a repo whose origin never answers. started waits for a
+// fetch to reach it and returns the pid of the process serving it.
+func hangingOrigin(t *testing.T) (root string, started func() int) {
+	t.Helper()
+	root = newRepo(t)
+	dir := t.TempDir()
+	script, pidFile := filepath.Join(dir, "upload-pack"), filepath.Join(dir, "pid")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho $$ > '"+pidFile+"'\nexec sleep 60\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, root, "remote", "add", "origin", root)
+	git(t, root, "config", "remote.origin.uploadpack", script)
+	return root, func() int {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			b, _ := os.ReadFile(pidFile)
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
+				return pid
+			}
+		}
+		t.Fatal("the fetch never reached origin")
+		return 0
+	}
+}
+
+func TestCancellingAHungFetchStopsItsHelpers(t *testing.T) {
+	root, started := hangingOrigin(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := FetchRelease(ctx, root, "")
+		done <- err
+	}()
+	pid := started()
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "origin main") {
+			t.Errorf("FetchRelease = %v; want it cancelled without trying main", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("FetchRelease kept waiting after it was cancelled")
+	}
+	for deadline := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the process serving the fetch is still running")
+		}
+	}
+}
+
+func TestAHungFetchTimesOut(t *testing.T) {
+	old := fetchTimeout
+	fetchTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { fetchTimeout = old })
+	root, _ := hangingOrigin(t)
+	_, err := FetchRelease(t.Context(), root, "")
+	if err == nil || !strings.Contains(err.Error(), "timed out after 300ms") || strings.Contains(err.Error(), "origin main") {
+		t.Errorf("FetchRelease = %v; want a timeout without trying main", err)
+	}
+}
+
+func TestAFetchSucceedsWhileAHelperKeepsRunning(t *testing.T) {
+	old := fetchWaitDelay
+	fetchWaitDelay = 200 * time.Millisecond
+	t.Cleanup(func() { fetchWaitDelay = old })
+	root := newRepo(t)
+	dir := t.TempDir()
+	script, pidFile := filepath.Join(dir, "upload-pack"), filepath.Join(dir, "pid")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nsleep 60 </dev/null >/dev/null &\necho $! > '"+pidFile+"'\nexec git-upload-pack \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		b, _ := os.ReadFile(pidFile)
+		if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
+			syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	git(t, root, "remote", "add", "origin", root)
+	git(t, root, "config", "remote.origin.uploadpack", script)
+	branch := CurrentBranch(root)
+
+	if ref, err := Fetch(t.Context(), root, branch); err != nil || ref != "refs/remotes/origin/"+branch {
+		t.Errorf("Fetch = %q, %v; want it to succeed", ref, err)
 	}
 }
