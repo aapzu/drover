@@ -446,6 +446,12 @@ card, the board's `defaultAgent` applies.
   `bypassPermissions` turns off sandbox and approvals. Codex can't switch modes
   in place, so moving a card to a column with another mode resumes it in a new
   process.
+- **Plan mode**: Codex has no plan launch flag, so in a `plan` column drover
+  types `/plan` once Codex shows its prompt, and Shift+Tab takes a resumed
+  conversation out of Plan mode in other columns. When you approve a plan, with
+  either "Yes" option, drover holds Codex in its hook, moves the card to
+  `planExitTarget` and resumes Codex there with the target's sandbox, in its
+  worktree.
 - **Hooks**: drover passes its hooks to Codex with `-c` on every launch. The
   first time, Codex asks you to review them: the card shows `◆ trust hooks`, so
   attach and choose to trust them all. The command is the same for every card,
@@ -456,8 +462,11 @@ card, the board's `defaultAgent` applies.
   yet. It saves the answer for the whole repository, worktrees included, so only
   the first card asks. The card shows `◆ trust folder` and drover offers to
   answer for you when the folder is the board's repository; otherwise attach and
-  answer it. When a Codex card reports nothing for 20 seconds and its screen asks
-  nothing drover knows, drover tells you that it waits for you.
+  answer it.
+- **Start**: Codex reports its session only with its first prompt, so drover
+  types that prompt once Codex shows its prompt box. When a Codex card shows no
+  prompt box and no question drover knows for 20 seconds, drover tells you that
+  it waits for you.
 - **Panes**: drover runs Codex without its workspace (`--disable
   tui_workspace`), so the agents list and the side panes don't open in a card.
 - **Instructions**: drover gives Codex its board prompt as
@@ -473,12 +482,12 @@ card, the board's `defaultAgent` applies.
   harness, so set `assistant.agent` with it. See
   [the Codex assistant](#the-assistant-on-codex).
 
-Not on Codex yet: importing Codex sessions, token usage, holding a plan until its
-worktree is ready and background tasks. A Codex card never
-[polls](#polling-agents): Codex has no tool to schedule its own runs, and its
-scheduled tasks run in the Codex app. drover also can't tell when you resume a
-Codex session outside the board, so after `drover` hands one off, quit it before
-you start the card again, or two processes share the conversation.
+Not on Codex yet: importing Codex sessions, token usage and background
+tasks. A Codex card never [polls](#polling-agents): Codex has no tool to
+schedule its own runs, and its scheduled tasks run in the Codex app. drover also
+can't tell when you resume a Codex session outside the board, so after `drover`
+hands one off, quit it before you start the card again, or two processes share
+the conversation.
 
 ## Automations
 

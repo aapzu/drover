@@ -69,6 +69,10 @@ func main() {
 		codex.RecordEnvHook(os.Stdin)
 		return
 	}
+	if len(args) > 0 && args[0] == "hook-gate-env" {
+		codex.WaitPlanGateHook(os.Stdin)
+		return
+	}
 	if len(args) > 0 && args[0] == "hook-gate" {
 		if len(args) == 2 {
 			agent.WaitPlanGate(args[1])

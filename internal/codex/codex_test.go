@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/claude"
 )
 
@@ -39,6 +40,9 @@ func TestArgvResume(t *testing.T) {
 	argv := Launch{Exe: "/bin/drover", SessionID: "abc", Resume: true, Prompt: "ignored"}.Argv()
 	if argv[1] != "resume" || argv[len(argv)-1] != "abc" || slices.Contains(argv, "ignored") {
 		t.Errorf("resume argv %v", argv)
+	}
+	if !slices.Contains(argv, `tui.resume_cwd="current"`) {
+		t.Errorf("a resume in a new worktree would ask which directory to use: %v", argv)
 	}
 }
 
@@ -317,5 +321,114 @@ func TestStartScreen(t *testing.T) {
 		if kind, root := StartScreen(c.screen); kind != c.kind || root != c.root {
 			t.Errorf("%s: got %q %q, want %q %q", c.name, kind, root, c.kind, c.root)
 		}
+	}
+}
+
+func TestHookArgsHoldPlanApprovals(t *testing.T) {
+	var prompt string
+	for _, arg := range HookArgs("/bin/drover") {
+		if strings.HasPrefix(arg, "hooks.UserPromptSubmit=") {
+			prompt = arg
+		}
+	}
+	if !strings.Contains(prompt, "hook-gate-env") || !strings.Contains(prompt, "timeout=660") {
+		t.Errorf("UserPromptSubmit doesn't hold approvals past the gate's own timeout: %s", prompt)
+	}
+	if r := strings.Index(prompt, "hook-env"); r < 0 || r > strings.Index(prompt, "hook-gate-env") {
+		t.Errorf("the prompt must be recorded before it is held, or nothing opens the gate: %s", prompt)
+	}
+	var hooks map[string]any
+	if _, err := toml.Decode(strings.TrimPrefix(prompt, "hooks."), &hooks); err != nil {
+		t.Errorf("the hook isn't TOML: %v", err)
+	}
+}
+
+func TestImplementsPlan(t *testing.T) {
+	for prompt, want := range map[string]bool{
+		"Implement the plan.": true,
+		"Read the approved plan at /home/me/.codex/attachments/x/approved-plan.md and implement it.": true,
+		"Implement the plan, but skip step 2.":                                                       false,
+		"":                                                                                           false,
+	} {
+		if got := ImplementsPlan(prompt); got != want {
+			t.Errorf("ImplementsPlan(%q) = %v", prompt, got)
+		}
+	}
+}
+
+func TestWaitPlanGateHook(t *testing.T) {
+	events := filepath.Join(t.TempDir(), "events.jsonl")
+	t.Setenv(EventsVar, events)
+	gate := agent.PlanGatePath(events)
+	if err := agent.OpenPlanGate(gate); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		WaitPlanGateHook(strings.NewReader(`{"prompt":"Implement the plan."}`))
+		close(done)
+	}()
+	if !agent.PlanGateHeld(gate, 2*time.Second) {
+		t.Fatal("an approval isn't held at an open gate")
+	}
+	other := make(chan struct{})
+	go func() {
+		WaitPlanGateHook(strings.NewReader(`{"prompt":"change step 2"}`))
+		close(other)
+	}()
+	select {
+	case <-other:
+	case <-time.After(2 * time.Second):
+		t.Error("a revision is held at the gate")
+	}
+	agent.ClosePlanGate(gate)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Error("closing the gate doesn't release the approval")
+	}
+}
+
+func TestProposedPlan(t *testing.T) {
+	plan := []string{
+		`{"type":"event_msg","payload":{"type":"task_started"}}`,
+		`{"type":"event_msg","payload":{"type":"user_message","message":"plan it"}}`,
+		`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"Plan","text":"## Steps"}}}`,
+		`{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"<proposed_plan>\n## Steps\n</proposed_plan>"}]}}`,
+		`{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":null}}`,
+	}
+	if !ProposedPlan(writeRollout(t, plan...)) {
+		t.Error("a turn ending in a plan proposes it")
+	}
+	next := append(slices.Clone(plan),
+		`{"type":"event_msg","payload":{"type":"task_started"}}`,
+		`{"type":"event_msg","payload":{"type":"user_message","message":"Implement the plan."}}`,
+		`{"type":"event_msg","payload":{"type":"task_complete"}}`,
+	)
+	if ProposedPlan(writeRollout(t, next...)) {
+		t.Error("an earlier turn's plan is proposed again")
+	}
+	plain := writeRollout(t,
+		`{"type":"event_msg","payload":{"type":"task_started"}}`,
+		`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage"}}}`,
+		`{"type":"event_msg","payload":{"type":"task_complete"}}`,
+	)
+	if ProposedPlan(plain) || ProposedPlan(filepath.Join(t.TempDir(), "missing.jsonl")) {
+		t.Error("a turn without a plan proposes one")
+	}
+}
+
+func TestReadsTheScreen(t *testing.T) {
+	composer := "› Ask Codex to do anything\n  GPT-6.3-Astra low · ~/repo\n  ← for agents · ? for shortcuts      ⚠ 2 warnings · f2 to view"
+	planning := "› Ask Codex to do anything\n  ← for agents · ? for shortcuts      Plan mode (⇧tab to cycle) · ⚠ 2 warnings"
+	trust := "  Trust this folder?\n› 1. Trust and continue\n  2. Back to Agent Command Center\n  enter continue · esc back · ⌃c quit"
+	if !Composing(composer) || Planning(composer) {
+		t.Error("the default composer")
+	}
+	if !Composing(planning) || !Planning(planning) {
+		t.Error("the Plan mode composer")
+	}
+	if Composing(trust) {
+		t.Error("a trust question isn't the composer")
 	}
 }
