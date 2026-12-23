@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.53.0](https://github.com/aapzu/drover/compare/v0.52.0...v0.53.0) - 2026-12-23
+
+- Import (`I`) lists Codex sessions, running and past, next to Claude Code's.
+
 ## [0.52.0](https://github.com/aapzu/drover/compare/v0.51.1...v0.52.0) - 2026-12-23
 
 - Codex cards recover when hook events go missing, switch permission mode without restarting, and start again in `default` mode, which newer Codex versions refused
