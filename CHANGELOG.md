@@ -2,6 +2,26 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.50.2](https://github.com/aapzu/drover/compare/v0.50.1...v0.50.2) - 2026-12-21
+
+- Make Shift+Enter insert a newline in live Codex cards.
+
+## [0.50.1](https://github.com/aapzu/drover/compare/v0.50.0...v0.50.1) - 2026-12-21
+
+- `drover add` inside a card now uses the running agent by default. Pass `--agent` to choose another.
+
+## [0.50.0](https://github.com/aapzu/drover/compare/v0.49.1...v0.50.0) - 2026-12-21
+
+- The assistant (`:` panel and `drover ask`) runs on Codex too, with `assistant.agent` or `defaultAgent`, read-only to the repo through Codex's sandbox
+
+## [0.49.1](https://github.com/aapzu/drover/compare/v0.49.0...v0.49.1) - 2026-12-21
+
+- Moving a review card to Done, with m or drover move, keeps it in the review lane's Done column
+
+## [0.49.0](https://github.com/aapzu/drover/compare/v0.48.0...v0.49.0) - 2026-12-21
+
+- A Codex card that waits on its first-run questions now says "trust folder" or "trust hooks" within a second, and drover offers to trust the board's repo for Codex so you don't have to attach.
+
 ## [0.48.0](https://github.com/aapzu/drover/compare/v0.47.0...v0.48.0) - 2026-12-18
 
 - `Y` merges or approves the PRs of every selected card, asking once.

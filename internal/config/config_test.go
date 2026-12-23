@@ -761,6 +761,32 @@ func TestFind(t *testing.T) {
 	}
 }
 
+func TestFindFromPrefersTheLaneOfTheCard(t *testing.T) {
+	board := Default()
+	main, _, _ := board.Column("executing")
+	review, _, _ := board.Column("triage")
+	orphan := Column{ID: "gone"}
+	for _, tc := range []struct {
+		ref    string
+		from   Column
+		wantID string
+	}{
+		{"Done", review, "review-done"},
+		{"DONE", review, "review-done"},
+		{"Done", main, "done"},
+		{"Done", orphan, "done"},
+		{"done", review, "done"},
+		{"review-done", main, "review-done"},
+		{"Planning", review, "planning"},
+		{"missing", review, ""},
+	} {
+		col, ok := board.FindFrom(tc.ref, tc.from)
+		if col.ID != tc.wantID || ok != (tc.wantID != "") {
+			t.Errorf("FindFrom(%q, %s) = %q, %v, want %q", tc.ref, tc.from.ID, col.ID, ok, tc.wantID)
+		}
+	}
+}
+
 func TestLoadRejectsAnInvalidBoard(t *testing.T) {
 	cases := []struct {
 		name, shared, wantErr string
@@ -781,7 +807,9 @@ func TestLoadRejectsAnInvalidBoard(t *testing.T) {
 		{"bad codex effort", `{"agents":{"codex":{"effort":"hgih"}},"columns":[{"id":"a","name":"A"}]}`, `agents.codex.effort "hgih"`},
 		{"bad column codex effort", `{"columns":[{"id":"a","name":"A","agentOverrides":{"codex":{"effort":"hgih"}}}]}`, `agentOverrides.codex.effort "hgih"`},
 		{"unknown helper agent", `{"helper":{"agent":"gemini"},"columns":[{"id":"a","name":"A"}]}`, `helper.agent "gemini"`},
-		{"assistant on codex", `{"assistant":{"agent":"codex"},"columns":[{"id":"a","name":"A"}]}`, `assistant.agent "codex" is not supported yet`},
+		{"unknown assistant agent", `{"assistant":{"agent":"gemini"},"columns":[{"id":"a","name":"A"}]}`, `assistant.agent "gemini" must be one of claude, codex`},
+		{"partial tool glob on codex", `{"assistant":{"agent":"codex"},"assistantTools":["mcp__slack__read_*"],"columns":[{"id":"a","name":"A"}]}`, `assistantTools entry "mcp__slack__read_*": the assistant runs on codex`},
+		{"partial tool glob on the default codex", `{"defaultAgent":"codex","assistantTools":["mcp__slack__read_*"],"columns":[{"id":"a","name":"A"}]}`, "the assistant runs on codex"},
 		{"unknown column agentOverrides", `{"columns":[{"id":"a","name":"A","agentOverrides":{"gemini":{}}}]}`, `agentOverrides key "gemini"`},
 		{"bare mcp__ assistant tool", `{"assistantTools":["mcp__"],"columns":[{"id":"a","name":"A"}]}`, `assistantTools entry "mcp__"`},
 		{"empty assistant plugin id", `{"assistantPlugins":[" "],"columns":[{"id":"a","name":"A"}]}`, "assistantPlugins"},

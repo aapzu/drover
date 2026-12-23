@@ -1,6 +1,6 @@
 // Package codex launches OpenAI's Codex CLI and reads what its sessions
 // record. Codex's hooks send the same payload as Claude Code's, so their
-// events go through the claude package's reader.
+// events go through the agent package's reader.
 package codex
 
 import (
@@ -13,12 +13,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/aapzu/drover/internal/claude"
+	"github.com/aapzu/drover/internal/agent"
 )
 
 // EventsVar names the file a session's hooks append to. The hook command
@@ -70,12 +71,14 @@ func (l Launch) Argv() []string {
 // HookArgs are the -c overrides that send every hook event to `<exe>
 // hook-env`, which appends it to the file in $DROVER_EVENTS, and hold an
 // approved plan in `<exe> hook-gate-env` until its worktree is ready.
-func HookArgs(exe string) []string {
-	command := tomlString(claude.HookCommand(exe, "hook-env"))
+func HookArgs(exe string) []string { return hookArgs(exe, hookEvents) }
+
+func hookArgs(exe string, events []string) []string {
+	command := tomlString(agent.HookCommand(exe, "hook-env"))
 	gate := fmt.Sprintf(`,{hooks=[{type="command",command=%s,timeout=%d}]}`,
-		tomlString(claude.HookCommand(exe, "hook-gate-env")), int((claude.PlanGateTimeout+time.Minute)/time.Second))
+		tomlString(agent.HookCommand(exe, "hook-gate-env")), int((agent.PlanGateTimeout+time.Minute)/time.Second))
 	var args []string
-	for _, name := range hookEvents {
+	for _, name := range events {
 		matcher := ""
 		if name == "PreToolUse" || name == "PostToolUse" || name == "PermissionRequest" {
 			matcher = `matcher="*",`
@@ -133,7 +136,7 @@ func tomlString(s string) string {
 // $DROVER_EVENTS names, or nothing when it is unset.
 func RecordEnvHook(stdin io.Reader) {
 	if path := os.Getenv(EventsVar); path != "" {
-		claude.RecordHook(path, stdin)
+		agent.RecordHook(path, stdin)
 	}
 }
 
@@ -151,11 +154,11 @@ func ImplementsPlan(prompt string) bool {
 // $DROVER_EVENTS names.
 func WaitPlanGateHook(stdin io.Reader) {
 	events := os.Getenv(EventsVar)
-	var ev claude.Event
+	var ev agent.Event
 	if events == "" || json.NewDecoder(stdin).Decode(&ev) != nil || !ImplementsPlan(ev.Prompt) {
 		return
 	}
-	claude.WaitPlanGate(claude.PlanGatePath(events))
+	agent.WaitPlanGate(agent.PlanGatePath(events))
 }
 
 // Composing reports whether screen shows Codex waiting at an empty composer,
@@ -309,7 +312,7 @@ func Ask(ctx context.Context, dir, model, prompt string) (string, error) {
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return "", fmt.Errorf("%w: %s", err, claude.FirstLine(lastLine(msg)))
+			return "", fmt.Errorf("%w: %s", err, agent.FirstLine(lastLine(msg)))
 		}
 		return "", err
 	}
@@ -323,26 +326,42 @@ func Ask(ctx context.Context, dir, model, prompt string) (string, error) {
 // WithOwnInstructions is prompt after the developer_instructions in your
 // config.toml, which passing prompt with -c would otherwise replace.
 func WithOwnInstructions(prompt string) string {
-	home := os.Getenv("CODEX_HOME")
-	if home == "" {
-		dir, err := os.UserHomeDir()
-		if err != nil {
-			return prompt
-		}
-		home = filepath.Join(dir, ".codex")
-	}
-	var config struct {
-		DeveloperInstructions string `toml:"developer_instructions"`
-	}
-	// A config Codex can't read fails its own launch, which says why.
-	if _, err := toml.DecodeFile(filepath.Join(home, "config.toml"), &config); err != nil {
-		return prompt
-	}
-	own := strings.TrimSpace(config.DeveloperInstructions)
+	return joinInstructions(loadConfig().DeveloperInstructions, prompt)
+}
+
+func joinInstructions(own, prompt string) string {
+	own = strings.TrimSpace(own)
 	if own == "" || prompt == "" {
 		return cmp.Or(prompt, own)
 	}
 	return own + "\n\n" + prompt
+}
+
+// home is $CODEX_HOME, or ~/.codex.
+func home() string {
+	if h := os.Getenv("CODEX_HOME"); h != "" {
+		return h
+	}
+	dir, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, ".codex")
+}
+
+type userConfig struct {
+	DeveloperInstructions string         `toml:"developer_instructions"`
+	MCPServers            map[string]any `toml:"mcp_servers"`
+}
+
+// loadConfig reads your config.toml. A config Codex can't read fails its own
+// launch, which says why, so here it reads as empty.
+func loadConfig() userConfig {
+	var config userConfig
+	if h := home(); h != "" {
+		toml.DecodeFile(filepath.Join(h, "config.toml"), &config)
+	}
+	return config
 }
 
 // Models are the models Codex lists in its picker, as its catalog orders them.
@@ -367,4 +386,45 @@ func Models(ctx context.Context) ([]string, error) {
 		}
 	}
 	return models, nil
+}
+
+// What StartScreen finds Codex asking before its first hook event.
+const (
+	ScreenFolder = "folder"
+	ScreenHooks  = "hooks"
+)
+
+// StartScreen reports which question Codex's screen asks before the session
+// starts: whether to trust the folder, with the directory it would trust, or
+// whether to trust new hooks. Wrapped lines are joined, and ~ is expanded.
+func StartScreen(screen string) (kind, root string) {
+	var lines []string
+	for line := range strings.Lines(screen) {
+		lines = append(lines, strings.TrimSpace(line))
+	}
+	joined := strings.Join(lines, "")
+	for _, question := range folderQuestions {
+		m := question.FindStringSubmatch(joined)
+		if m == nil {
+			continue
+		}
+		root = m[1]
+		if rest, ok := strings.CutPrefix(root, "~/"); ok {
+			if home, err := os.UserHomeDir(); err == nil {
+				root = filepath.Join(home, rest)
+			}
+		}
+		return ScreenFolder, root
+	}
+	if strings.Contains(joined, "Hooks need review") {
+		return ScreenHooks, ""
+	}
+	return "", ""
+}
+
+// folderQuestions find the folder Codex asks to trust: the repository root
+// after its note, or else the folder itself.
+var folderQuestions = []*regexp.Regexp{
+	regexp.MustCompile(`repository ?root:(.*?)Trust ?this ?folder\?`),
+	regexp.MustCompile(`Folder ?access(.*?)(?:Note:.*?)?Trust ?this ?folder\?`),
 }

@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/aapzu/drover/internal/claude"
+	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/codex"
 )
 
@@ -21,6 +21,9 @@ func TestFor(t *testing.T) {
 	}
 	if !Valid("") || !Valid(Codex) || Valid("other") {
 		t.Error("Valid takes the harness names and the default")
+	}
+	if !For(Claude).Schedules() || For(Codex).Schedules() || unknown.Schedules() {
+		t.Error("only Claude Code schedules its own runs")
 	}
 }
 
@@ -70,16 +73,16 @@ func TestPlanEvents(t *testing.T) {
 	os.WriteFile(rollout, []byte(`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"Plan"}}}`+"\n"), 0o644)
 	cases := []struct {
 		harness         string
-		ev              claude.Event
+		ev              agent.Event
 		ready, approved bool
 	}{
-		{Claude, claude.Event{Name: "PermissionRequest", ToolName: "ExitPlanMode"}, true, false},
-		{Claude, claude.Event{Name: "PostToolUse", ToolName: "ExitPlanMode"}, false, true},
-		{Claude, claude.Event{Name: "PermissionRequest", ToolName: "Bash"}, false, false},
-		{Codex, claude.Event{Name: "Stop", TranscriptPath: rollout}, true, false},
-		{Codex, claude.Event{Name: "Stop", TranscriptPath: filepath.Join(t.TempDir(), "none.jsonl")}, false, false},
-		{Codex, claude.Event{Name: "UserPromptSubmit", Prompt: "Implement the plan."}, false, true},
-		{Codex, claude.Event{Name: "PermissionRequest", ToolName: "ExitPlanMode"}, false, false},
+		{Claude, agent.Event{Name: "PermissionRequest", ToolName: "ExitPlanMode"}, true, false},
+		{Claude, agent.Event{Name: "PostToolUse", ToolName: "ExitPlanMode"}, false, true},
+		{Claude, agent.Event{Name: "PermissionRequest", ToolName: "Bash"}, false, false},
+		{Codex, agent.Event{Name: "Stop", TranscriptPath: rollout}, true, false},
+		{Codex, agent.Event{Name: "Stop", TranscriptPath: filepath.Join(t.TempDir(), "none.jsonl")}, false, false},
+		{Codex, agent.Event{Name: "UserPromptSubmit", Prompt: "Implement the plan."}, false, true},
+		{Codex, agent.Event{Name: "PermissionRequest", ToolName: "ExitPlanMode"}, false, false},
 	}
 	for _, c := range cases {
 		h := For(c.harness)

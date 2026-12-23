@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/codex"
 )
@@ -68,14 +69,21 @@ type Harness interface {
 	// otherwise it returns nil.
 	ListsRunning() bool
 	Running() map[string]claude.Live
+	// Schedules reports whether the agent can schedule its own runs, which
+	// drover finds in its transcript.
+	Schedules() bool
 	Ask(ctx context.Context, dir, model, prompt string) (string, error)
 	ResumeCommand(id string) string
 	// Models are the models to offer for a new card.
 	Models(ctx context.Context) ([]string, error)
+	// StartScreen reports the question, TrustFolder or TrustHooks, that the
+	// agent's screen asks before it reports its session, and for TrustFolder
+	// the directory it would trust, without whitespace.
+	StartScreen(screen string) (kind, root string)
 	// PlanReady reports whether ev shows a plan waiting for your approval.
-	PlanReady(ev claude.Event) bool
+	PlanReady(ev agent.Event) bool
 	// PlanApproved reports whether ev shows that you approved the plan.
-	PlanApproved(ev claude.Event) bool
+	PlanApproved(ev agent.Event) bool
 	// PlanCommand is typed in to make a started agent plan when its launch
 	// can't; "" when it can.
 	PlanCommand() string
@@ -83,6 +91,11 @@ type Harness interface {
 	// prompt, and whether it shows plan mode.
 	ReadScreen(screen string) (composing, planning bool)
 }
+
+const (
+	TrustFolder = codex.ScreenFolder
+	TrustHooks  = codex.ScreenHooks
+)
 
 // For returns the harness called name, "" being Claude Code. An unknown name,
 // such as one a newer drover saved, gets a harness that runs nothing.
@@ -140,6 +153,7 @@ func (claudeHarness) Interrupted(path string, after time.Time) bool {
 
 func (claudeHarness) ListsRunning() bool              { return true }
 func (claudeHarness) Running() map[string]claude.Live { return claude.Running() }
+func (claudeHarness) Schedules() bool                 { return true }
 
 func (claudeHarness) Ask(ctx context.Context, dir, model, prompt string) (string, error) {
 	return claude.Ask(ctx, dir, model, prompt)
@@ -151,11 +165,13 @@ func (claudeHarness) Models(context.Context) ([]string, error) {
 	return []string{"opus", "sonnet", "haiku"}, nil
 }
 
-func (claudeHarness) PlanReady(ev claude.Event) bool {
+func (claudeHarness) StartScreen(string) (string, string) { return "", "" }
+
+func (claudeHarness) PlanReady(ev agent.Event) bool {
 	return ev.Name == "PermissionRequest" && ev.ToolName == "ExitPlanMode"
 }
 
-func (claudeHarness) PlanApproved(ev claude.Event) bool {
+func (claudeHarness) PlanApproved(ev agent.Event) bool {
 	return ev.Name == "PostToolUse" && ev.ToolName == "ExitPlanMode"
 }
 
@@ -205,6 +221,7 @@ func (codexHarness) Interrupted(path string, after time.Time) bool {
 
 func (codexHarness) ListsRunning() bool              { return false }
 func (codexHarness) Running() map[string]claude.Live { return nil }
+func (codexHarness) Schedules() bool                 { return false }
 
 func (codexHarness) Ask(ctx context.Context, dir, model, prompt string) (string, error) {
 	return codex.Ask(ctx, dir, model, prompt)
@@ -214,13 +231,15 @@ func (codexHarness) ResumeCommand(id string) string { return "codex resume " + i
 
 func (codexHarness) Models(ctx context.Context) ([]string, error) { return codex.Models(ctx) }
 
+func (codexHarness) StartScreen(screen string) (string, string) { return codex.StartScreen(screen) }
+
 // PlanReady reads the rollout only for a Stop without a last message, which is
 // how Codex ends a turn with a plan.
-func (codexHarness) PlanReady(ev claude.Event) bool {
+func (codexHarness) PlanReady(ev agent.Event) bool {
 	return ev.Name == "Stop" && ev.LastAssistantMessage == "" && codex.ProposedPlan(ev.TranscriptPath)
 }
 
-func (codexHarness) PlanApproved(ev claude.Event) bool {
+func (codexHarness) PlanApproved(ev agent.Event) bool {
 	return ev.Name == "UserPromptSubmit" && codex.ImplementsPlan(ev.Prompt)
 }
 
@@ -249,6 +268,7 @@ func (unknownHarness) LastAssistantText(string) string         { return "" }
 func (unknownHarness) Interrupted(string, time.Time) bool      { return false }
 func (unknownHarness) ListsRunning() bool                      { return false }
 func (unknownHarness) Running() map[string]claude.Live         { return nil }
+func (unknownHarness) Schedules() bool                         { return false }
 
 func (h unknownHarness) Ask(context.Context, string, string, string) (string, error) {
 	return "", h.Prepare(Launch{})
@@ -257,7 +277,9 @@ func (h unknownHarness) Ask(context.Context, string, string, string) (string, er
 func (h unknownHarness) ResumeCommand(id string) string { return string(h) + " " + id }
 
 func (unknownHarness) Models(context.Context) ([]string, error) { return nil, nil }
-func (unknownHarness) PlanReady(claude.Event) bool              { return false }
-func (unknownHarness) PlanApproved(claude.Event) bool           { return false }
-func (unknownHarness) PlanCommand() string                      { return "" }
-func (unknownHarness) ReadScreen(string) (bool, bool)           { return false, false }
+
+func (unknownHarness) StartScreen(string) (string, string) { return "", "" }
+func (unknownHarness) PlanReady(agent.Event) bool          { return false }
+func (unknownHarness) PlanApproved(agent.Event) bool       { return false }
+func (unknownHarness) PlanCommand() string                 { return "" }
+func (unknownHarness) ReadScreen(string) (bool, bool)      { return false, false }

@@ -385,7 +385,8 @@ reloaded while the board runs.
   turn what it finds into cards. `assistantPlugins` lists Claude Code plugin ids
   to enable, like `"slack@claude-plugins-official"`; `assistantTools` lists the
   tool patterns it may use without asking, each starting with `mcp__`, like
-  `"mcp__plugin_slack_slack__slack_read_*"`. Allow only read tools unless you
+  `"mcp__plugin_slack_slack__slack_read_*"`. On Codex, see
+  [the Codex assistant](#the-assistant-on-codex). Allow only read tools unless you
   want it to write. A value in the project config replaces the global one.
   What those tools return can come from anyone, so the assistant is told to
   treat it as data and to ask before adding cards from it. An enabled plugin
@@ -419,6 +420,9 @@ of new cards, and a card keeps the one it started on in every column, because a
 conversation can't move between them. `K` picks the agent and model of
 one card from a list: Codex's are the ones `codex debug models` lists, and you can
 type any other. `drover add --agent codex` does the same from the shell.
+Inside a card, `drover add` defaults to the running agent via
+`$DROVER_TASK_AGENT`. An explicit `--agent` takes precedence. Outside a
+card, the board's `defaultAgent` applies.
 
 ```json
 {
@@ -428,7 +432,7 @@ type any other. `drover add --agent codex` does the same from the shell.
     {"id": "exec", "name": "Executing", "autoSpawn": true, "agentOverrides": {"codex": {"effort": "xhigh"}}}
   ],
   "helper": { "agent": "claude", "model": "haiku" },
-  "assistant": { "model": "sonnet" }
+  "assistant": { "agent": "claude", "model": "sonnet" }
 }
 ```
 
@@ -449,14 +453,20 @@ type any other. `drover add --agent codex` does the same from the shell.
   `planExitTarget` and resumes Codex there with the target's sandbox, in its
   worktree.
 - **Hooks**: drover passes its hooks to Codex with `-c` on every launch. The
-  first time, Codex asks you to review them; attach to the card and choose to
-  trust them. The command is the same for every card, so it asks once. Codex also
-  asks before it works in a directory it doesn't know, such as a new worktree.
-  Codex reports its session only with its first prompt, so drover types
-  that prompt once Codex shows its prompt box. When a Codex card shows neither
-  within 20 seconds, drover tells you that it waits for you. In drover's
-  sessions these hooks replace hooks for the same events that you define
-  inline in `config.toml`.
+  first time, Codex asks you to review them: the card shows `◆ trust hooks`, so
+  attach and choose to trust them all. The command is the same for every card,
+  so Codex asks again only when drover's path or its hooks change. In drover's
+  sessions these hooks replace hooks for the same events that you define inline
+  in `config.toml`.
+- **Folder trust**: Codex asks before it works in a repository it doesn't trust
+  yet. It saves the answer for the whole repository, worktrees included, so only
+  the first card asks. The card shows `◆ trust folder` and drover offers to
+  answer for you when the folder is the board's repository; otherwise attach and
+  answer it.
+- **Start**: Codex reports its session only with its first prompt, so drover
+  types that prompt once Codex shows its prompt box. When a Codex card shows no
+  prompt box and no question drover knows for 20 seconds, drover tells you that
+  it waits for you.
 - **Panes**: drover runs Codex without its workspace (`--disable
   tui_workspace`), so the agents list and the side panes don't open in a card.
 - **Instructions**: drover gives Codex its board prompt as
@@ -466,14 +476,18 @@ type any other. `drover add --agent codex` does the same from the shell.
   automation conditions and card names. It defaults to `defaultAgent`: Claude
   Code on `haiku`, or `codex exec` on Codex's default model. `helper.model` is
   a model of that harness, so set `helper.agent` with it.
-- **`assistant.model`** is the model of the [assistant](#asking-the-board),
-  `sonnet` by default. The assistant runs on Claude Code.
+- **`assistant`** picks the harness and model of the
+  [assistant](#asking-the-board). It defaults to `defaultAgent`: Claude Code on
+  `sonnet`, or Codex on its default model. `assistant.model` is a model of that
+  harness, so set `assistant.agent` with it. See
+  [the Codex assistant](#the-assistant-on-codex).
 
-Not on Codex yet: importing Codex sessions, token usage, background tasks and
-scheduled runs. drover also can't tell
-when you resume a Codex session outside the board, so after `drover` hands one
-off, quit it before you start the card again, or two processes share the
-conversation.
+Not on Codex yet: importing Codex sessions, token usage and background
+tasks. A Codex card never [polls](#polling-agents): Codex has no tool to
+schedule its own runs, and its scheduled tasks run in the Codex app. drover also
+can't tell when you resume a Codex session outside the board, so after `drover`
+hands one off, quit it before you start the card again, or two processes share
+the conversation.
 
 ## Automations
 
@@ -946,8 +960,9 @@ drover ask "which cards are waiting on review?"
 
 ### Asking the board
 
-`:` opens a side panel next to the board that runs the real Claude Code
-interface as the board's assistant. It knows the repo, the board's columns, and
+`:` opens a side panel next to the board that runs the real Claude Code or
+Codex interface as the board's assistant, as `assistant.agent` or else
+`defaultAgent` picks. It knows the repo, the board's columns, and
 every card's column, branch, worktree, agent state and pull request state, and
 can move, add, edit and delete cards when you tell it to, and answer questions
 about the code and its history. When a card in the column your PRs wait in (In
@@ -961,7 +976,7 @@ It takes no agent slot and isn't a card, so `idleTimeoutMinutes` and slot
 evictions never suspend it.
 
 - The panel needs a terminal at least 100 columns wide and 8 rows tall. `:`
-  focuses it, so every key, `esc` and `ctrl+c` included, goes to Claude except
+  focuses it, so every key, `esc` and `ctrl+c` included, goes to the assistant except
   `ctrl+q`, which returns to the board and hides the panel, and `ctrl+k`, which
   opens the command palette over it. You can also click the
   panel to focus it, and use the mouse wheel to scroll it.
@@ -969,7 +984,7 @@ evictions never suspend it.
   fill the whole screen. Click the border again or press `ctrl+q` to put it
   back beside the board; `ctrl+q` once more hides it. Fullscreen needs only
   40 columns and the same 8 rows.
-- It is the `claude --model sonnet` TUI in a session on the private tmux server
+- It is the `claude --model sonnet` (or `codex`) TUI in a session on the private tmux server
   (`tmux -L drover ls`), started in the repo. It stops when the board that
   opened it quits or its terminal closes, and the conversation resumes the next
   time you open the panel.
@@ -977,7 +992,13 @@ evictions never suspend it.
   conversation") opens the panel on a new conversation. Claude keeps the
   conversation itself; drover keeps only its id, in `assistant-session` in the
   project's state directory, so a conversation switched inside Claude with
-  `/clear` or `/resume` isn't tracked.
+  `/clear` or `/resume` isn't tracked. Codex picks its own ids: the panel's
+  SessionStart hook reports them, so a new conversation started inside Codex
+  is tracked. Claude and Codex each keep their own conversation, and `N` or
+  `--new` forgets both.
+
+What follows is the assistant on Claude Code; on Codex, see
+[below](#the-assistant-on-codex).
 
 What the assistant may do is the same in the panel and in `drover ask`:
 
@@ -1014,7 +1035,7 @@ What the assistant may do is the same in the panel and in `drover ask`:
   commands) isn't limited by them.
 
 `drover ask <question>` asks the same assistant from your shell, as a headless
-`claude -p` session on the same conversation:
+`claude -p` (or `codex exec`) session on the same conversation:
 
 ```sh
 drover ask "what needs me right now?"
@@ -1035,6 +1056,40 @@ drover ask --new "start over: what's in Planning?"
   conversation whose transcript is gone starts over by itself. If `claude`
   still can't resume one that has a transcript, every question fails until you
   use `--new`.
+
+#### The assistant on Codex
+
+With `assistant.agent` (or `defaultAgent`) set to `codex`, the panel runs
+`codex` and `drover ask` runs `codex exec`, with the same instructions, docs and
+conversation rules. Codex has no per-command allow list, so its limits are its
+sandbox instead:
+
+- A permission profile lets it read everything but write only the board's
+  state directory (where `drover move`, `add` and the rest leave their
+  requests) and the temp directories. The repo is read-only whatever command
+  it runs; git commands that write fail.
+- Its network reaches only `api.github.com`, `github.com` and
+  `*.githubusercontent.com`, through Codex's network proxy (an experimental
+  Codex feature), so `gh` works. As on Claude, it is told to change GitHub only
+  when you ask.
+- In the panel, Codex asks you before it runs a command outside the sandbox;
+  `drover ask` never asks, so such a command fails. drover sets
+  `approvals_reviewer` to you, so an auto-reviewer in your `config.toml`
+  doesn't approve for it.
+- Web search, apps, plugins, browser and computer use, image generation,
+  memories and goals are off. Of the MCP servers in your `config.toml`, it
+  gets only the tools `assistantTools` names, as `mcp__<server>__<tool>`
+  (`mcp__<server>__*` for all of a server's tools); the other servers there and
+  in the repo's `.codex/config.toml` are off. Servers from other config layers,
+  such as a profile or managed config, aren't turned off.
+  Codex takes exact tool names, so a pattern like `mcp__slack__read_*` is
+  refused there. `assistantPlugins` are Claude Code plugins, which Codex
+  ignores.
+- The first time, the panel asks you to trust drover's SessionStart hook and
+  the repo directory, as a card does. Until you trust the hook, drover can't
+  learn the panel's conversation, and the next panel starts a new one.
+- `drover ask` reads the conversation id from `codex exec --json`, so it needs
+  no hook.
 
 ## Where settings live
 

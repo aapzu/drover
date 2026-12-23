@@ -4,6 +4,7 @@ package gitx
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -16,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 func run(dir string, args ...string) (string, error) {
@@ -28,15 +30,19 @@ func run(dir string, args ...string) (string, error) {
 func runRaw(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
+	return output(cmd)
+}
+
+func output(cmd *exec.Cmd) (string, error) {
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
-	if err != nil {
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {
 			msg = err.Error()
 		}
-		return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
+		return "", fmt.Errorf("git %s: %s", strings.Join(cmd.Args[1:], " "), msg)
 	}
 	return string(out), nil
 }
@@ -415,18 +421,21 @@ func DeleteUnusedBranch(root, branch, base string) error {
 
 // FetchRelease fetches the release branch from origin and returns its
 // remote-tracking ref. An empty branch tries master, then main.
-func FetchRelease(root, branch string) (string, error) {
+func FetchRelease(ctx context.Context, root, branch string) (string, error) {
 	candidates := []string{branch}
 	if branch == "" {
 		candidates = []string{"master", "main"}
 	}
 	var errs []error
 	for _, b := range candidates {
-		ref, err := Fetch(root, b)
+		ref, err := Fetch(ctx, root, b)
 		if err == nil {
 			return ref, nil
 		}
 		errs = append(errs, err)
+		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+			break
+		}
 	}
 	return "", errors.Join(errs...)
 }
@@ -465,9 +474,32 @@ func webURL(remote string) string {
 	return "https://" + host + "/" + path
 }
 
-// Fetch fetches branch from origin and returns its remote-tracking ref.
-func Fetch(root, branch string) (string, error) {
-	if _, err := run(root, "fetch", "--quiet", "origin", branch); err != nil {
+var (
+	// fetchTimeout is how long Fetch may take.
+	fetchTimeout = 2 * time.Minute
+	// fetchWaitDelay is how long Fetch waits for output to close after git
+	// exits or is told to stop.
+	fetchWaitDelay = 5 * time.Second
+)
+
+// Fetch fetches branch from origin and returns its remote-tracking ref. It
+// gives up when ctx is done or after fetchTimeout.
+func Fetch(ctx context.Context, root, branch string) (string, error) {
+	fetchCtx, cancel := context.WithTimeoutCause(ctx, fetchTimeout,
+		fmt.Errorf("timed out after %s: %w", fetchTimeout, context.DeadlineExceeded))
+	defer cancel()
+	cmd := exec.CommandContext(fetchCtx, "git", "fetch", "--quiet", "origin", branch)
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	// The whole group, as the transport helpers hold stderr open. SIGTERM lets
+	// git remove its lock files.
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	cmd.WaitDelay = fetchWaitDelay
+	if _, err := output(cmd); err != nil {
+		if fetchCtx.Err() != nil {
+			return "", fmt.Errorf("git fetch origin %s: %w", branch, context.Cause(fetchCtx))
+		}
 		return "", err
 	}
 	return "refs/remotes/origin/" + branch, nil

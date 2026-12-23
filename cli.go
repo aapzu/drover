@@ -41,7 +41,8 @@ Cards are addressed by the number list shows. Columns are ids or names. A
 prompt of - is read from stdin, as is a question of -. --review adds to the
 review lane. --model gives the card its own model in every column, and
 edit --model "" hands it back to the columns. --agent runs the card on claude
-or codex instead of the board's defaultAgent. -l adds a label, and can be
+or codex. It defaults to the calling agent inside a card and the board's
+defaultAgent elsewhere. -l adds a label, and can be
 repeated. label takes label or +label to add one and -label to remove it.
 --force lets rm discard a dirty worktree. Changes go through the open board,
 or are applied the next time it opens.
@@ -336,7 +337,7 @@ func cmdAdd(root string, args []string) error {
 	fs.StringVar(&column, "column", "", "")
 	fs.StringVar(&issue, "linear", "", "")
 	fs.StringVar(&model, "model", "", "")
-	fs.StringVar(&agent, "agent", "", "")
+	fs.StringVar(&agent, "agent", os.Getenv("DROVER_TASK_AGENT"), "")
 	rest, err := parseArgs(fs, args)
 	if err != nil {
 		return err

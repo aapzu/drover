@@ -414,6 +414,7 @@ func TestCommandsSendTheRequestAndConfirm(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := project(t)
+			t.Setenv("DROVER_TASK_AGENT", "")
 			seen := openBoard(t, root, func(inbox.Request) inbox.Result { return tc.reply })
 			withStdin(t, tc.stdin)
 			var err error
@@ -425,6 +426,20 @@ func TestCommandsSendTheRequestAndConfirm(t *testing.T) {
 				t.Errorf("board saw %+v, want %+v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestAddFromCard(t *testing.T) {
+	t.Setenv("DROVER_TASK_AGENT", "codex")
+	root := project(t)
+	seen := openBoard(t, root, func(inbox.Request) inbox.Result { return inbox.Result{Number: 1} })
+	for _, args := range [][]string{{"Follow up"}, {"Follow up", "--agent", "claude"}} {
+		if err := cmdAdd(root, args); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := seen(); len(got) != 2 || got[0].Agent != "codex" || got[1].Agent != "claude" {
+		t.Fatalf("expected codex then claude, got %+v", got)
 	}
 }
 

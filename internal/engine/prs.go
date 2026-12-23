@@ -92,9 +92,11 @@ func (e *Engine) pollPRs() []func() {
 		if len(merged) == 0 {
 			return
 		}
-		ref, err := gitx.FetchRelease(e.Root, branch)
+		ref, err := gitx.FetchRelease(e.stopping, e.Root, branch)
 		if err != nil {
-			e.notify("Checking released PRs failed: %v", err)
+			if e.stopping.Err() == nil {
+				e.notify("Checking released PRs failed: %v", err)
+			}
 			return
 		}
 		for _, id := range merged {

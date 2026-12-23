@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/store"
@@ -471,7 +472,7 @@ func TestSessionsCarryTheProfile(t *testing.T) {
 					t.Errorf("%s session %s = %q (set: %v), want %q", what, store.ProfileVar, got, ok, profile)
 				}
 			}
-			if want := claude.BoardPrompt(e.exe, profile); !slices.Contains(agentArgv, want) {
+			if want := agent.BoardPrompt(e.exe, profile); !slices.Contains(agentArgv, want) {
 				t.Errorf("the agent's system prompt should name profile %q: %q", profile, agentArgv)
 			}
 		})

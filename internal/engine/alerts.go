@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/aapzu/drover/internal/claude"
+	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/store"
 )
@@ -56,12 +56,17 @@ func (e *Engine) focusedOwner() string {
 // alert tells you about t's agent on the board and on the desktop, at most
 // once per cooldown for each kind. Called with mu held.
 func (e *Engine) alert(t *store.Task, kind alertKind, body string) {
+	e.alertAbout(t, kind, "", body)
+}
+
+// alertAbout is alert with a cooldown of its own for each topic. Called with mu held.
+func (e *Engine) alertAbout(t *store.Task, kind alertKind, topic, body string) {
 	n := e.board.Notifications
 	owner := e.owner(t)
 	if !enabled(n, kind) || owner.ID == e.focusedOwner() {
 		return
 	}
-	key := fmt.Sprintf("%s/%d", owner.ID, kind)
+	key := fmt.Sprintf("%s/%d/%s", owner.ID, kind, topic)
 	if last, ok := e.alerted[key]; ok && time.Since(last) < time.Duration(n.CooldownSeconds)*time.Second {
 		return
 	}
@@ -80,7 +85,7 @@ func (e *Engine) alertTurnDone(taskID, key, reply string) {
 		return
 	}
 	if s := t.Sessions[key]; s != nil && idle(s) {
-		e.alert(t, alertTurnDone, "finished: "+claude.FirstLine(reply))
+		e.alert(t, alertTurnDone, "finished: "+agent.FirstLine(reply))
 	}
 }
 

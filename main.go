@@ -21,8 +21,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/term"
 
+	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/assistant"
-	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/codex"
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/engine"
@@ -61,7 +61,7 @@ func main() {
 	}
 	if len(args) > 0 && args[0] == "hook" {
 		if len(args) == 2 {
-			claude.RecordHook(args[1], os.Stdin)
+			agent.RecordHook(args[1], os.Stdin)
 		}
 		return
 	}
@@ -75,7 +75,7 @@ func main() {
 	}
 	if len(args) > 0 && args[0] == "hook-gate" {
 		if len(args) == 2 {
-			claude.WaitPlanGate(args[1])
+			agent.WaitPlanGate(args[1])
 		}
 		return
 	}
@@ -244,14 +244,14 @@ func run(dir string) error {
 	<-stopped
 	if ok && m.SuspendAllRequested() {
 		fmt.Println("Suspending all agents…")
-		for _, h := range eng.SuspendAll() {
-			if h.SessionID == "" {
-				fmt.Printf("#%d %s\n  not started yet; press r on the board to start it\n", h.Number, h.Title)
+		for _, held := range eng.SuspendAll() {
+			if held.SessionID == "" {
+				fmt.Printf("#%d %s\n  not started yet; press r on the board to start it\n", held.Number, held.Title)
 				continue
 			}
-			agent := harness.For(h.Agent)
-			fmt.Printf("#%d %s\n  cd %s && %s\n", h.Number, h.Title, claude.ShellQuote(h.Dir), agent.ResumeCommand(h.SessionID))
-			if !agent.ListsRunning() {
+			h := harness.For(held.Agent)
+			fmt.Printf("#%d %s\n  cd %s && %s\n", held.Number, held.Title, agent.ShellQuote(held.Dir), h.ResumeCommand(held.SessionID))
+			if !h.ListsRunning() {
 				fmt.Printf("  drover can't tell when this runs elsewhere: quit it before you start the card on the board again\n")
 			}
 		}
