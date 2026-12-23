@@ -25,7 +25,8 @@ func TestLastTurnMode(t *testing.T) {
 		approval, reviewer, profile, collaboration, shown, want string
 	}{
 		"plan":                            {`"on-request"`, "user", readOnlyProfile, "plan", "", "plan"},
-		"plan with full access":           {`"never"`, "user", fullProfile, "plan", "", "plan"},
+		"Plan mode with full access":      {`"never"`, "user", fullProfile, "plan", "", "bypassPermissions"},
+		"Plan mode that can write":        {`"on-request"`, "user", workspaceProfile, "plan", "", "acceptEdits"},
 		"read-only outside Plan mode":     {`"on-request"`, "user", readOnlyProfile, "default", "", ""},
 		"asks you":                        {`"on-request"`, "user", workspaceProfile, "default", "auto", "acceptEdits"},
 		"asks you, on a default card":     {`"on-request"`, "user", workspaceProfile, "default", "default", "default"},
@@ -74,14 +75,15 @@ func TestLastTurnState(t *testing.T) {
 	}
 }
 
-func TestPresetsLaunchTheSame(t *testing.T) {
-	for _, mode := range claude.PermissionModes() {
-		label, ok := Preset(mode)
-		if ok == (mode == "dontAsk") {
-			t.Errorf("mode %s: preset %q, %v; only dontAsk has none", mode, label, ok)
-		}
+func TestPreset(t *testing.T) {
+	want := map[string]string{
+		"plan": "Read Only", "default": "Ask for approval", "acceptEdits": "Ask for approval", "auto": "Approve for me",
+		"dontAsk": "", "bypassPermissions": "Full Access", "": "",
 	}
-	if _, ok := Preset(""); ok {
-		t.Error("your config's own mode has no preset")
+	for _, mode := range append(claude.PermissionModes(), "") {
+		label, ok := Preset(mode)
+		if w, known := want[mode]; !known || label != w || ok != (w != "") {
+			t.Errorf("mode %q: preset %q, %v; want %q", mode, label, ok, w)
+		}
 	}
 }

@@ -446,8 +446,8 @@ card, the board's `defaultAgent` applies.
   sandbox and approvals. Moving a card to a column with another mode switches
   Codex in place through its `/permissions` menu. The menu has nothing for
   `dontAsk`, so that resumes Codex in a new process, as does a column without a
-  mode, another model or effort, or a menu drover can't read. A mode you pick in
-  Codex yourself shows on the card.
+  mode, another model or effort, or a menu drover can't read. A menu
+  choice you make in Codex yourself shows on the card when it matches a mode.
 - **Missed hooks**: when Codex's hooks stop reporting, drover corrects the card
   from Codex's session file, and from its screen when Codex asks for your
   approval.

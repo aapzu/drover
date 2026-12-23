@@ -60,6 +60,10 @@ func TestReconcileCodex(t *testing.T) {
 			rollout: []string{plan, rolloutEvent(30*time.Second, "task_complete")},
 			session: store.Session{Activity: store.ActivityPermission, PlanReview: true, UpdatedAt: quiet}, want: store.ActivityPermission,
 			check: func(s *store.Session) bool { return s.PlanReview }},
+		"a plan whose answer went missing": {
+			rollout: []string{plan, rolloutEvent(40*time.Second, "task_complete"), rolloutEvent(30*time.Second, "task_started")},
+			session: store.Session{Activity: store.ActivityPermission, PlanReview: true, UpdatedAt: quiet}, want: store.ActivityThinking,
+			check: func(s *store.Session) bool { return !s.PlanReview }},
 		"an earlier turn's end": {
 			rollout: []string{rolloutEvent(2*time.Minute, "task_complete")},
 			session: store.Session{Activity: store.ActivityThinking, UpdatedAt: quiet}, want: store.ActivityThinking},
@@ -112,18 +116,43 @@ func codexSession(t *testing.T, s store.Session, rollout ...string) (*Engine, *s
 	return e, &s
 }
 
-func TestReconcileFindsCodexAskingYou(t *testing.T) {
-	setupProject(t)
-	for name, tc := range map[string]struct {
-		screen string
-		want   store.Activity
-	}{
-		"asking":  {"Would you like to run the following command?\\n  1. Yes, proceed (y)\\n  Press enter to confirm or esc to cancel", store.ActivityPermission},
-		"working": {"Working (30s)", store.ActivityThinking},
+func TestReconcileCodexLeavesAChangedSessionAlone(t *testing.T) {
+	for name, change := range map[string]func(*Engine, *store.Session){
+		"a hook reported meanwhile": func(_ *Engine, s *store.Session) { s.EventsOffset++ },
+		"the agent stopped":         func(_ *Engine, s *store.Session) { s.Status = store.StatusSuspended },
+		"its activity changed":      func(_ *Engine, s *store.Session) { s.Activity = store.ActivityPermission },
+		"drover is typing":          func(e *Engine, s *store.Session) { e.lockTyping(s.Tmux) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			// The PreToolUse hook came after the turn started.
-			e, s := codexSession(t, store.Session{Activity: store.ActivityThinking, UpdatedAt: time.Now().Add(-20 * time.Second)}, rolloutEvent(time.Minute, "task_started"))
+			quiet := time.Now().Add(-time.Minute)
+			e, s := codexSession(t, store.Session{Activity: store.ActivityIdle, PermissionMode: "acceptEdits", UpdatedAt: quiet},
+				rolloutAuto(40*time.Second), rolloutEvent(30*time.Second, "task_started"))
+			fns := e.reconcileActivity(time.Now())
+			change(e, s)
+			activity := s.Activity
+			for _, fn := range fns {
+				fn()
+			}
+			if len(fns) != 1 || s.Activity != activity || s.PermissionMode != "acceptEdits" {
+				t.Errorf("%d follow-ups; activity %s, mode %s, want them left alone", len(fns), s.Activity, s.PermissionMode)
+			}
+		})
+	}
+}
+
+func TestReconcileFindsCodexAskingYou(t *testing.T) {
+	setupProject(t)
+	const asking = "Would you like to run the following command?\\n  1. Yes, proceed (y)\\n  Press enter to confirm or esc to cancel"
+	for name, tc := range map[string]struct {
+		screen, event string
+		want          store.Activity
+	}{
+		"asking": {asking, "task_started", store.ActivityPermission},
+		"asking in a turn that started too far back": {asking, "token_count", store.ActivityPermission},
+		"working": {"Working (30s)", "task_started", store.ActivityThinking},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, s := codexSession(t, store.Session{Activity: store.ActivityThinking, UpdatedAt: time.Now().Add(-20 * time.Second)}, rolloutEvent(time.Minute, tc.event))
 			if err := tmux.NewSession(s.Tmux, t.TempDir(), []string{"sh", "-c", "printf '" + tc.screen + "'; sleep 30"}, nil); err != nil {
 				t.Fatal(err)
 			}
@@ -171,6 +200,7 @@ func TestCodexRestarts(t *testing.T) {
 		{"no preset", "dontAsk", store.Session{}, true},
 		{"your config's mode", "", store.Session{}, true},
 		{"another model", "auto", store.Session{Model: "other"}, true},
+		{"still starting", "auto", store.Session{Activity: store.ActivityStarting}, true},
 		{"a plan on its screen", "auto", store.Session{PlanReview: true}, true},
 	} {
 		tc.s.Agent = harness.Codex
@@ -195,7 +225,11 @@ source=startup; cur=1; plan=""
 [ "$1" = resume ] && source=resume
 prompt
 stty -icanon
-while IFS= read -r line; do
+while :; do
+  k=$(key)
+  if [ "$k" = "$(printf '\033')" ]; then key >/dev/null; key >/dev/null; plan=""; echo "shift+tab" >> "$FAKE_LOG"; prompt; continue; fi
+  IFS= read -r line || exit
+  line="$k$line"
   echo "typed:$line" >> "$FAKE_LOG"
   case "$line" in
   /plan) plan=1; prompt; continue;;
@@ -218,28 +252,12 @@ done
 
 func codexMenuCard(t *testing.T) (*Engine, *store.Task, string) {
 	t.Helper()
-	settle := promptSettle
-	promptSettle = 300 * time.Millisecond
-	t.Cleanup(func() { promptSettle = settle })
-	root, log := setupProject(t)
-	if err := os.WriteFile(filepath.Join(filepath.Dir(log), "bin", "codex"), []byte(fakeCodexMenu), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeBoard(root, []byte(`{"defaultAgent":"codex","columns":[
+	e, task, log := startCodexCard(t, fakeCodexMenu, "hello", `{"defaultAgent":"codex","columns":[
 	  {"id":"edits","name":"Edits","autoSpawn":true,"permissionMode":"acceptEdits"},
 	  {"id":"bypass","name":"Bypass","autoSpawn":true,"permissionMode":"bypassPermissions"},
 	  {"id":"plan","name":"Plan","autoSpawn":true,"permissionMode":"plan"},
 	  {"id":"dontask","name":"Dontask","autoSpawn":true,"permissionMode":"dontAsk"},
-	  {"id":"done","name":"Done","role":"done"}]}`))
-	e, err := New(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runEngine(t, e)
-	task := e.CreateTask("hello", "hello")
-	if err := e.Start(task.ID); err != nil {
-		t.Fatal(err)
-	}
+	  {"id":"done","name":"Done","role":"done"}]}`)
 	waitFor(t, e, "the first turn to end", func(t *store.Task) bool {
 		s := t.Sessions[store.MainSession]
 		return s != nil && s.Started && s.Activity == store.ActivityIdle
@@ -252,6 +270,7 @@ func TestCodexSwitchesModeInPlace(t *testing.T) {
 	for _, step := range []struct{ column, mode, logged string }{
 		{"bypass", "bypassPermissions", "picked:3\n"},
 		{"plan", "plan", "picked:4\ntyped:/permissions\ntyped:/plan\n"},
+		{"edits", "acceptEdits", "picked:1\ntyped:/permissions\nshift+tab\n"},
 	} {
 		if err := e.Move(task.ID, step.column, MoveOptions{}); err != nil {
 			t.Fatal(err)

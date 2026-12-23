@@ -26,21 +26,22 @@ func Preset(mode string) (label string, ok bool) {
 	return "", false
 }
 
-const (
-	menuTitle   = "Update Model Permissions"
-	fullConfirm = "Yes, continue anyway"
-)
+const menuTitle = "Update Model Permissions"
 
 var (
 	menuRow    = regexp.MustCompile(`^[›\s]*(\d)\. (.+?)( \(current\))?(?:\s{2,}|$)`)
-	confirmRow = regexp.MustCompile(`(\d)\. ` + fullConfirm)
+	confirmRow = regexp.MustCompile(`(\d)\. Yes, continue anyway`)
 )
 
 // menuPreset finds label in the /permissions menu open on screen: the key that
 // picks it, and whether it is the current one. key is "" when it isn't there.
 func menuPreset(screen, label string) (key string, current bool) {
-	_, menu, ok := cutLast(screen, menuTitle)
-	if !ok || Composing(menu) {
+	title := strings.LastIndex(screen, menuTitle)
+	if title < 0 {
+		return "", false
+	}
+	menu := screen[title:]
+	if Composing(menu) {
 		return "", false
 	}
 	for line := range strings.Lines(menu) {
@@ -51,15 +52,8 @@ func menuPreset(screen, label string) (key string, current bool) {
 	return "", false
 }
 
-func cutLast(s, sep string) (before, after string, ok bool) {
-	if i := strings.LastIndex(s, sep); i >= 0 {
-		return s[:i], s[i+len(sep):], true
-	}
-	return s, "", false
-}
-
 // menuWait is how long SwitchPreset waits for each screen of the menu.
-var menuWait = 5 * time.Second
+const menuWait = 5 * time.Second
 
 // SwitchPreset gives the Codex waiting at its prompt in the tmux session name
 // the permissions of mode's preset, through /permissions as you would. It
@@ -76,12 +70,16 @@ func SwitchPreset(name, mode string) error {
 		if err := tmux.SendText(name, "/permissions"); err != nil {
 			return err
 		}
-		screen, err := awaitScreen(name, func(s string) bool { key, _ := menuPreset(s, label); return key != "" })
+		var key string
+		var current bool
+		_, err := awaitScreen(name, func(s string) bool {
+			key, current = menuPreset(s, label)
+			return key != ""
+		})
 		if err != nil {
 			tmux.SendKey(name, "Escape")
 			return fmt.Errorf("its /permissions menu doesn't show %q", label)
 		}
-		key, current := menuPreset(screen, label)
 		if current {
 			if err := tmux.SendKey(name, "Escape"); err != nil {
 				return err
@@ -92,7 +90,7 @@ func SwitchPreset(name, mode string) error {
 		if err := tmux.SendLiteral(name, key); err != nil {
 			return err
 		}
-		screen, err = awaitScreen(name, func(s string) bool {
+		screen, err := awaitScreen(name, func(s string) bool {
 			return confirmRow.MatchString(s) || !strings.Contains(s, menuTitle) && Composing(s)
 		})
 		if err != nil {
@@ -131,9 +129,9 @@ func awaitScreen(name string, ready func(string) bool) (string, error) {
 }
 
 // ScreenAsks reports whether screen shows Codex asking you to approve
-// something, such as a command, which its rollout doesn't record.
+// something, such as a command.
 func ScreenAsks(screen string) bool {
 	screen = strings.TrimSpace(screen)
-	return strings.Contains(screen, "Would you like to ") &&
-		strings.Contains(screen[strings.LastIndexByte(screen, '\n')+1:], "esc to cancel")
+	return (strings.Contains(screen, "Would you like to ") || strings.Contains(screen, "Do you want to approve ")) &&
+		strings.Contains(lastLine(screen), "esc to cancel")
 }

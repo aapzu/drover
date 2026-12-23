@@ -95,8 +95,8 @@ func hookArgs(exe string, events []string) []string {
 // modeArgs maps drover's permission modes, which are Claude Code's, onto
 // Codex's sandbox and approval policy. Codex has no plan launch mode, so plan
 // runs read-only, and no policy between asking on request and never, so
-// default is acceptEdits. acceptEdits names the reviewer because your
-// config.toml may leave approvals to the auto-reviewer.
+// default is acceptEdits. Both name the reviewer because your config.toml may
+// leave approvals to the auto-reviewer.
 func modeArgs(mode string) []string {
 	switch mode {
 	case "plan":
@@ -170,9 +170,8 @@ func Planning(screen string) bool { return strings.Contains(screen, "Plan mode (
 
 // rolloutLine is one line of a Codex session's rollout file.
 type rolloutLine struct {
-	Timestamp string `json:"timestamp"`
-	Type      string `json:"type"`
-	Payload   struct {
+	Type    string `json:"type"`
+	Payload struct {
 		Type    string `json:"type"`
 		Role    string `json:"role"`
 		Message string `json:"message"`
@@ -217,8 +216,8 @@ func LastAssistantText(path string) string {
 	return ""
 }
 
-// rolloutTail is how much of the rollout's end ProposedPlan reads; the last
-// turn's events are near it.
+// rolloutTail is how much of the rollout's end Interrupted and ProposedPlan
+// read; the last turn's events are near it.
 const rolloutTail = 64 << 10
 
 // tail returns the complete lines in the last size bytes of path.
@@ -269,7 +268,7 @@ func ProposedPlan(path string) bool {
 // Interrupted reports whether the rollout's last turn event is an abort
 // recorded after the given time. Codex fires no Stop hook for it.
 func Interrupted(path string, after time.Time) bool {
-	turn := LastTurn(path, "")
+	turn := lastTurn(tail(path, rolloutTail), "")
 	return turn.State == TurnAborted && turn.At.After(after)
 }
 

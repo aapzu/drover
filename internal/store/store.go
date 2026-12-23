@@ -129,8 +129,8 @@ type Session struct {
 	// ModeInherited is set when drover left the mode to Claude Code, which
 	// PermissionMode cannot show once hooks report it. Older sessions count as forced.
 	ModeInherited bool `json:"modeInherited,omitempty"`
-	// ModeSetAt is when drover last launched or switched the agent, so a mode
-	// its transcript recorded before that is out of date.
+	// ModeSetAt is when drover last launched or switched the agent; a mode its
+	// transcript recorded before that is out of date.
 	ModeSetAt time.Time `json:"modeSetAt,omitzero"`
 	// Started is set once the agent has recorded a conversation, so a later
 	// spawn can resume it instead of starting over.

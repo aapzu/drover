@@ -45,6 +45,10 @@ func TestScreenAsks(t *testing.T) {
 	if !ScreenAsks(approval) {
 		t.Error("an approval prompt asks you")
 	}
+	network := strings.Replace(approval, "Would you like to run the following command?", `Do you want to approve network access to "example.com"?`, 1)
+	if network == approval || !ScreenAsks(network) {
+		t.Error("a network access prompt asks you")
+	}
 	for _, name := range []string{"permissions", "permissions-plan", "full-access"} {
 		if ScreenAsks(screenFile(t, name)) {
 			t.Errorf("%s isn't an approval prompt", name)

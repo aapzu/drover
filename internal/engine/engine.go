@@ -1487,9 +1487,11 @@ func restarts(s *store.Session, want config.AgentSettings, mode, worktree string
 
 // restarts is restarts for owner's session s in col, which a mode its harness
 // can't switch to in place always needs, as does an agent whose screen asks
-// about its plan.
+// about its plan or that awaitPrompt is still readying for another mode.
 func (e *Engine) restarts(s *store.Session, owner *store.Task, col config.Column, mode, worktree string) bool {
-	return s.PlanReview || !harness.For(s.Agent).SwitchesMode(mode) || restarts(s, e.agentSettings(owner, col, s.Agent), mode, worktree)
+	h := harness.For(s.Agent)
+	readying := !h.PresetID() && s.Activity == store.ActivityStarting
+	return readying || s.PlanReview || !h.SwitchesMode(mode) || restarts(s, e.agentSettings(owner, col, s.Agent), mode, worktree)
 }
 
 // dropBackground forgets s's background tasks, which stopping it kills, and
@@ -1527,12 +1529,22 @@ func launchMode(s *store.Session, want string, fresh bool) string {
 }
 
 // switchSettings moves a live, idle agent to col's settings, in place when it
-// can and by resuming it in a new process otherwise, or when restart is set.
-func (e *Engine) switchSettings(t *store.Task, key string, col config.Column, worktree string, restart bool) error {
+// can and by resuming it in a new process otherwise.
+func (e *Engine) switchSettings(t *store.Task, key string, col config.Column, worktree string) error {
+	e.mu.Lock()
+	restart := e.restarts(t.Sessions[key], t, col, e.board.PermissionMode(col), worktree)
+	e.mu.Unlock()
+	if !restart && e.retune(t, key, col) {
+		return nil
+	}
+	return e.restartAgent(t, key, col, worktree)
+}
+
+// restartAgent resumes a live agent in a new process with col's settings.
+func (e *Engine) restartAgent(t *store.Task, key string, col config.Column, worktree string) error {
 	e.mu.Lock()
 	s := t.Sessions[key]
 	name, lost := s.Tmux, s.HasBackground()
-	restart = restart || e.restarts(s, t, col, e.board.PermissionMode(col), worktree)
 	if h := harness.For(s.Agent); !h.PresetID() && s.AgentSessionID == "" {
 		// Without an id to resume, a new process would replace the
 		// conversation with a blank one.
@@ -1542,9 +1554,6 @@ func (e *Engine) switchSettings(t *store.Task, key string, col config.Column, wo
 		return nil
 	}
 	e.mu.Unlock()
-	if !restart && e.retune(t, key, col) {
-		return nil
-	}
 	if lost {
 		e.with(func() { dropBackground(t, s) })
 	}
@@ -1859,7 +1868,7 @@ func (e *Engine) activate(card *store.Task, col, from config.Column, message str
 
 	switch {
 	case live && changed && !busy && !waits && !later:
-		if err := e.switchSettings(t, key, col, worktree, false); err != nil {
+		if err := e.switchSettings(t, key, col, worktree); err != nil {
 			return err
 		}
 	case queued && evict:
@@ -2559,6 +2568,19 @@ func (e *Engine) lockTyping(name string) func() {
 	typing, _ := e.typing.LoadOrStore(name, &sync.Mutex{})
 	typing.(*sync.Mutex).Lock()
 	return typing.(*sync.Mutex).Unlock
+}
+
+// typingInto reports whether something is typing into the tmux session name.
+func (e *Engine) typingInto(name string) bool {
+	typing, ok := e.typing.Load(name)
+	if !ok {
+		return false
+	}
+	if !typing.(*sync.Mutex).TryLock() {
+		return true
+	}
+	typing.(*sync.Mutex).Unlock()
+	return false
 }
 
 // Send is the user typing a message for the task's current agent. A suspended

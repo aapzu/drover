@@ -27,11 +27,29 @@ type Turn struct {
 
 // LastTurn reads the rollout at path. Settings that several modes share read as
 // shown, the mode the card has, when that is one of them.
-func LastTurn(path, shown string) Turn {
+func LastTurn(path, shown string) Turn { return lastTurn(tail(path, turnTail), shown) }
+
+// turnTail is how much of the rollout's end LastTurn reads: a long turn's tool
+// output can put its start far back.
+const turnTail = 1 << 20
+
+var turnStates = map[string]TurnState{
+	"task_started":  TurnStarted,
+	"user_message":  TurnStarted,
+	"task_complete": TurnComplete,
+	"turn_aborted":  TurnAborted,
+}
+
+// turnMarkers pick out the lines lastTurn decodes.
+var turnMarkers = [][]byte{
+	[]byte(`"turn_context"`), []byte(`"thread_settings_applied"`),
+	[]byte(`"task_started"`), []byte(`"user_message"`), []byte(`"task_complete"`), []byte(`"turn_aborted"`),
+}
+
+func lastTurn(lines [][]byte, shown string) Turn {
 	var turn Turn
-	settings := false
-	lines := tail(path, turnTail)
-	for i := len(lines) - 1; i >= 0 && (turn.State == TurnUnknown || !settings); i-- {
+	settled := false
+	for i := len(lines) - 1; i >= 0 && (turn.State == TurnUnknown || !settled); i-- {
 		if !slices.ContainsFunc(turnMarkers, func(m []byte) bool { return bytes.Contains(lines[i], m) }) {
 			continue
 		}
@@ -47,36 +65,24 @@ func LastTurn(path, shown string) Turn {
 		if json.Unmarshal(lines[i], &l) != nil {
 			continue
 		}
-		state := TurnUnknown
+		var settings *threadSettings
 		switch {
-		case l.Type == "turn_context" && !settings:
-			settings = true
-			turn.Mode, turn.ModeAt = l.Payload.threadSettings.mode(shown), l.Timestamp
+		case l.Type == "turn_context":
+			settings = &l.Payload.threadSettings
 		case l.Type != "event_msg":
-		case l.Payload.Type == "thread_settings_applied" && !settings:
-			settings = true
-			turn.Mode, turn.ModeAt = l.Payload.ThreadSettings.mode(shown), l.Timestamp
-		case l.Payload.Type == "task_started" || l.Payload.Type == "user_message":
-			state = TurnStarted
-		case l.Payload.Type == "task_complete":
-			state = TurnComplete
-		case l.Payload.Type == "turn_aborted":
-			state = TurnAborted
+		case l.Payload.Type == "thread_settings_applied":
+			settings = &l.Payload.ThreadSettings
+		case turn.State == TurnUnknown:
+			if state, ok := turnStates[l.Payload.Type]; ok {
+				turn.State, turn.At = state, l.Timestamp
+			}
 		}
-		if turn.State == TurnUnknown && state != TurnUnknown {
-			turn.State, turn.At = state, l.Timestamp
+		if settings != nil && !settled {
+			settled = true
+			turn.Mode, turn.ModeAt = settings.mode(shown), l.Timestamp
 		}
 	}
 	return turn
-}
-
-// turnTail is how much of the rollout's end LastTurn reads: a long turn's tool
-// output can put its start far back.
-const turnTail = 1 << 20
-
-var turnMarkers = [][]byte{
-	[]byte(`"turn_context"`), []byte(`"thread_settings_applied"`),
-	[]byte(`"task_started"`), []byte(`"user_message"`), []byte(`"task_complete"`), []byte(`"turn_aborted"`),
 }
 
 // threadSettings are the permissions a rollout records for a turn, and again
@@ -99,11 +105,9 @@ type threadSettings struct {
 }
 
 // mode is the inverse of modeArgs. A read-only session outside Plan mode
-// matches no mode.
+// matches no mode, and one that can write in Plan mode reads as the mode it
+// writes with, so that moving its card to a plan column still takes that away.
 func (s threadSettings) mode(shown string) string {
-	if s.Collaboration.Mode == "plan" {
-		return "plan"
-	}
 	var approval string
 	if json.Unmarshal(s.ApprovalPolicy, &approval) != nil {
 		return ""
@@ -119,6 +123,8 @@ func (s threadSettings) mode(shown string) string {
 		writes = writes || e.Access == "write"
 	}
 	switch {
+	case !writes && s.Collaboration.Mode == "plan":
+		return "plan"
 	case !writes:
 		return ""
 	case approval == "never":

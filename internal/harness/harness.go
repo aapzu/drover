@@ -65,8 +65,7 @@ type Harness interface {
 	// plan mode by itself, in the same turn; otherwise drover restarts it.
 	SwitchesMidTurn() bool
 	// ReportsMode reports whether its hooks' permission_mode is the mode the
-	// agent runs in. Codex's says only default or bypassPermissions; LastTurn
-	// has it instead.
+	// agent runs in. Codex's says only default or bypassPermissions.
 	ReportsMode() bool
 	// Transcript is the conversation file of session id: the one its hooks
 	// reported, or where it would be for an agent started in dir.

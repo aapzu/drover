@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/aapzu/drover/internal/agent"
@@ -505,12 +504,9 @@ func (e *Engine) checkInterrupted() []func() {
 						task = nil
 						return
 					}
-					if typing, ok := e.typing.Load(name); ok {
-						if !typing.(*sync.Mutex).TryLock() {
-							task = nil
-							return
-						}
-						typing.(*sync.Mutex).Unlock()
+					if e.typingInto(name) {
+						task = nil
+						return
 					}
 					s.Activity = store.ActivityIdle
 					s.TurnInVisit = false
@@ -582,8 +578,8 @@ func (e *Engine) reconcileActivity(now time.Time) []func() {
 
 // reconcileTurn returns the follow-up that corrects the mode and activity of
 // an agent whose harness keeps no registry, from the last turn in its
-// transcript and, for a question the transcript leaves out, its screen. The
-// mode needs no grace: no hook reports it. Called with mu held.
+// transcript and, for a question the transcript leaves out, its screen.
+// Called with mu held.
 func (e *Engine) reconcileTurn(t *store.Task, key string, s *store.Session, now time.Time) func() {
 	path := e.transcriptOf(t, s)
 	if path == "" {
@@ -594,7 +590,7 @@ func (e *Engine) reconcileTurn(t *store.Task, key string, s *store.Session, now 
 	return func() {
 		turn := h.LastTurn(path, mode)
 		asks := false
-		if quiet && turn.State == codex.TurnStarted && activity == store.ActivityThinking {
+		if quiet && activity == store.ActivityThinking && turn.State != codex.TurnComplete && turn.State != codex.TurnAborted {
 			if screen, err := tmux.Screen(name); err == nil {
 				asks = h.ScreenAsks(screen)
 			}
@@ -605,11 +601,8 @@ func (e *Engine) reconcileTurn(t *store.Task, key string, s *store.Session, now 
 			if task == nil || task.Sessions[key] != s || s.Status != store.StatusRunning || s.EventsOffset != offset || s.Activity != activity {
 				return
 			}
-			if typing, ok := e.typing.Load(name); ok {
-				if !typing.(*sync.Mutex).TryLock() {
-					return
-				}
-				typing.(*sync.Mutex).Unlock()
+			if e.typingInto(name) {
+				return
 			}
 			if turn.Mode != "" && turn.Mode != mode && s.PermissionMode == mode && turn.ModeAt.After(s.ModeSetAt) {
 				s.PermissionMode = turn.Mode
@@ -617,7 +610,13 @@ func (e *Engine) reconcileTurn(t *store.Task, key string, s *store.Session, now 
 			}
 			missed := turn.At.After(s.UpdatedAt) && now.Sub(turn.At) >= reconcileGrace
 			switch {
-			case !quiet || s.PlanReview:
+			case !quiet:
+			case s.PlanReview:
+				if turn.State == codex.TurnStarted && missed {
+					s.PlanReview = false
+					s.TurnInVisit = true
+					e.reconciled(task, s, store.ActivityThinking, "working")
+				}
 			case asks:
 				e.reconciled(task, s, store.ActivityPermission, "waiting for you")
 			case turn.State == codex.TurnStarted && missed && activity == store.ActivityIdle && !s.HasBackground():
@@ -660,11 +659,8 @@ func (e *Engine) reconcileStop(t *store.Task, key string, s *store.Session) func
 			if task == nil || task.Sessions[key] != s || s.Status != store.StatusRunning || s.EventsOffset != offset || s.Activity != activity {
 				return
 			}
-			if typing, ok := e.typing.Load(name); ok {
-				if !typing.(*sync.Mutex).TryLock() {
-					return
-				}
-				typing.(*sync.Mutex).Unlock()
+			if e.typingInto(name) {
+				return
 			}
 			task.AddLog(h.Title() + " reports the agent idle, but no hook event ended its turn; its hooks may be failing")
 			next = e.stopTurn(task, key, s, ev)
@@ -862,7 +858,7 @@ func (e *Engine) planExit(taskID string, visit int, approval string) {
 				e.logf(t, "Couldn't interrupt the agent to switch it to %s's settings: %v", target.Name, err)
 			}
 		}
-		if err := e.switchSettings(t, store.MainSession, target, dir, true); err != nil {
+		if err := e.restartAgent(t, store.MainSession, target, dir); err != nil {
 			e.logf(t, "Switching the agent to %s's settings failed: %v", target.Name, err)
 			e.notify("#%d: switching the agent to %s's settings failed: %v", card.Number, target.Name, err)
 			return
@@ -1111,7 +1107,7 @@ func (e *Engine) respawnLocked(taskID, key string) {
 	if !due {
 		return
 	}
-	if err := e.switchSettings(t, key, col, worktree, false); err != nil {
+	if err := e.switchSettings(t, key, col, worktree); err != nil {
 		e.logf(t, "Respawn failed: %v", err)
 		e.notify("#%d: respawning the agent failed: %v", t.Number, err)
 	}
