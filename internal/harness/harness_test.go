@@ -97,3 +97,14 @@ func TestPlanEvents(t *testing.T) {
 		t.Error("only Codex needs a command to plan")
 	}
 }
+
+func TestSwitchesMode(t *testing.T) {
+	for _, mode := range []string{"plan", "default", "acceptEdits", "auto", "dontAsk", "bypassPermissions"} {
+		if !For(Claude).SwitchesMode(mode) || For("gemini").SwitchesMode(mode) {
+			t.Errorf("%s: only Claude Code switches to every mode", mode)
+		}
+		if got := For(Codex).SwitchesMode(mode); got != (mode != "dontAsk") {
+			t.Errorf("Codex switches to %s in place: %v", mode, got)
+		}
+	}
+}

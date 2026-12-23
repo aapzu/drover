@@ -1,0 +1,19 @@
+  >_ OpenAI Codex (v0.178.0)
+     /tmp/repo
+• Permission selection requested: Ask for approval
+› Run exactly this shell command and nothing else: curl -sI https://example.com
+                          Enable full access?
+• I’ll run only the comm  When Codex runs with full access, it can edit any file on your
+    ▸ Ran curl -sI https  computer and run commands with network, without your approval.
+                          Exercise caution when enabling full access. This significantly
+✗ You canceled the reque  increases the risk of data loss, leaks, or unexpected behavior.
+    ▸ Ran curl -sI https
+■ Conversation interrupt› 1. Yes, continue anyway  Apply full access for this session
+                          2. Cancel                Go back without enabling full access
+• Permission selection r
+                          enter select · esc back
+• Permission selection requested: Approve for me
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT-6.3-Astra low · /tmp/repo · Run curl command

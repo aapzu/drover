@@ -15,6 +15,7 @@ import (
 	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/codex"
+	"github.com/aapzu/drover/internal/tmux"
 )
 
 const (
@@ -52,9 +53,17 @@ type Harness interface {
 	// PresetID reports whether drover picks a new session's id. When it
 	// doesn't, the id arrives with the SessionStart event.
 	PresetID() bool
-	// SwitchesMode reports whether a running agent can change permission mode
-	// in place; otherwise drover restarts it.
-	SwitchesMode() bool
+	// Title is the harness's name as you know it.
+	Title() string
+	// SwitchesMode reports whether SwitchMode can put a running agent in mode;
+	// otherwise drover restarts it.
+	SwitchesMode(mode string) bool
+	// SwitchMode puts the agent waiting at its prompt in the tmux session name
+	// in mode. Where PlanCommand isn't "", plan mode itself is left to it.
+	SwitchMode(name, mode string) error
+	// SwitchesMidTurn reports whether an agent whose plan you approve leaves
+	// plan mode by itself, in the same turn; otherwise drover restarts it.
+	SwitchesMidTurn() bool
 	// ReportsMode reports whether its hooks' permission_mode is the mode the
 	// agent runs in. Codex's says only default or bypassPermissions.
 	ReportsMode() bool
@@ -77,6 +86,12 @@ type Harness interface {
 	// in skip: running ones first, then the last limit past ones. more reports
 	// whether older ones were left out.
 	Discover(root string, skip map[string]bool, limit int) (found []claude.Found, more bool)
+	// LastTurn is what the transcript says about the session, for a harness
+	// that doesn't list its running ones. shown is the mode its card has.
+	LastTurn(transcript, shown string) codex.Turn
+	// ScreenAsks reports whether the agent's screen asks for your approval,
+	// when LastTurn can't tell.
+	ScreenAsks(screen string) bool
 	// Schedules reports whether the agent can schedule its own runs, which
 	// drover finds in its transcript.
 	Schedules() bool
@@ -142,9 +157,36 @@ func (claudeHarness) Argv(l Launch) []string {
 
 func (claudeHarness) Env(Launch) map[string]string { return nil }
 func (claudeHarness) PresetID() bool               { return true }
-func (claudeHarness) SwitchesMode() bool           { return true }
+func (claudeHarness) Title() string                { return "Claude Code" }
+func (claudeHarness) SwitchesMode(string) bool     { return true }
+func (claudeHarness) SwitchesMidTurn() bool        { return true }
 func (claudeHarness) ReportsMode() bool            { return true }
 func (claudeHarness) MovesTranscript() bool        { return true }
+
+// SwitchMode types /plan for plan mode, and otherwise presses Shift+Tab until
+// the screen shows the mode, as you would.
+func (claudeHarness) SwitchMode(name, mode string) error {
+	if mode == "plan" {
+		if err := tmux.SendText(name, "/plan"); err != nil {
+			return err
+		}
+	}
+	seen := ""
+	for range 6 {
+		time.Sleep(300 * time.Millisecond)
+		screen, err := tmux.Screen(name)
+		if err != nil {
+			return err
+		}
+		if seen = claude.ScreenMode(screen); seen == mode {
+			return nil
+		}
+		if err := tmux.SendKey(name, "BTab"); err != nil {
+			return err
+		}
+	}
+	return fmt.Errorf("the screen shows %q", cmp.Or(seen, "no mode"))
+}
 
 func (claudeHarness) Transcript(reported, id, dir string) string {
 	if reported != "" {
@@ -167,7 +209,9 @@ func (claudeHarness) Discover(root string, skip map[string]bool, limit int) ([]c
 	return claude.Discover(root, skip, limit)
 }
 
-func (claudeHarness) Schedules() bool { return true }
+func (claudeHarness) LastTurn(string, string) codex.Turn { return codex.Turn{} }
+func (claudeHarness) ScreenAsks(string) bool             { return false }
+func (claudeHarness) Schedules() bool                    { return true }
 
 func (claudeHarness) Ask(ctx context.Context, dir, model, prompt string) (string, error) {
 	return claude.Ask(ctx, dir, model, prompt)
@@ -220,9 +264,17 @@ func (codexHarness) Env(l Launch) map[string]string {
 	return map[string]string{codex.EventsVar: l.Events}
 }
 func (codexHarness) PresetID() bool        { return false }
-func (codexHarness) SwitchesMode() bool    { return false }
+func (codexHarness) Title() string         { return "Codex" }
+func (codexHarness) SwitchesMidTurn() bool { return false }
 func (codexHarness) ReportsMode() bool     { return false }
 func (codexHarness) MovesTranscript() bool { return false }
+
+func (codexHarness) SwitchesMode(mode string) bool {
+	_, ok := codex.Preset(mode)
+	return ok
+}
+
+func (codexHarness) SwitchMode(name, mode string) error { return codex.SwitchPreset(name, mode) }
 
 // Transcript is the rollout Codex's hooks reported; every event names it. An
 // imported session that moved on to another id has only the id.
@@ -248,6 +300,9 @@ func (codexHarness) Discover(root string, skip map[string]bool, limit int) ([]cl
 }
 
 func (codexHarness) Schedules() bool { return false }
+
+func (codexHarness) LastTurn(path, shown string) codex.Turn { return codex.LastTurn(path, shown) }
+func (codexHarness) ScreenAsks(screen string) bool          { return codex.ScreenAsks(screen) }
 
 func (codexHarness) Ask(ctx context.Context, dir, model, prompt string) (string, error) {
 	return codex.Ask(ctx, dir, model, prompt)
@@ -286,8 +341,13 @@ func (h unknownHarness) Prepare(Launch) error {
 func (unknownHarness) Argv(Launch) []string                    { return nil }
 func (unknownHarness) Env(Launch) map[string]string            { return nil }
 func (unknownHarness) PresetID() bool                          { return false }
-func (unknownHarness) SwitchesMode() bool                      { return false }
+func (h unknownHarness) Title() string                         { return string(h) }
+func (unknownHarness) SwitchesMode(string) bool                { return false }
+func (h unknownHarness) SwitchMode(string, string) error       { return h.Prepare(Launch{}) }
+func (unknownHarness) SwitchesMidTurn() bool                   { return false }
 func (unknownHarness) ReportsMode() bool                       { return false }
+func (unknownHarness) LastTurn(string, string) codex.Turn      { return codex.Turn{} }
+func (unknownHarness) ScreenAsks(string) bool                  { return false }
 func (unknownHarness) MovesTranscript() bool                   { return false }
 func (unknownHarness) Transcript(reported, _, _ string) string { return reported }
 func (unknownHarness) LastAssistantText(string) string         { return "" }
