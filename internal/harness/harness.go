@@ -78,10 +78,17 @@ type Harness interface {
 	// ScanUsage updates u from the transcript after offset and returns the
 	// new offset.
 	ScanUsage(transcript string, offset int64, u *agent.Usage) (int64, error)
-	// ListsRunning reports whether Running lists the harness's live sessions;
-	// otherwise it returns nil.
+	// ListsRunning reports whether Running is the agent's own, cheap list of
+	// its live sessions. Codex's is worked out from its processes, may miss
+	// some or guess, and is too slow to ask for with a lock held.
 	ListsRunning() bool
 	Running() map[string]claude.Live
+	// Alive reports whether pid still runs the agent, as far as can be told.
+	Alive(pid int) bool
+	// Discover lists the conversations started in root or below it that aren't
+	// in skip: running ones first, then the last limit past ones. more reports
+	// whether older ones were left out.
+	Discover(root string, skip map[string]bool, limit int) (found []claude.Found, more bool)
 	// LastTurn is what the transcript says about the session, for a harness
 	// that doesn't list its running ones. shown is the mode its card has.
 	LastTurn(transcript, shown string) codex.Turn
@@ -201,8 +208,14 @@ func (claudeHarness) ScanUsage(path string, offset int64, u *agent.Usage) (int64
 	return claude.ScanUsage(path, offset, u)
 }
 
-func (claudeHarness) ListsRunning() bool                 { return true }
-func (claudeHarness) Running() map[string]claude.Live    { return claude.Running() }
+func (claudeHarness) ListsRunning() bool              { return true }
+func (claudeHarness) Running() map[string]claude.Live { return claude.Running() }
+func (claudeHarness) Alive(pid int) bool              { return agent.ProcessAlive(pid) }
+
+func (claudeHarness) Discover(root string, skip map[string]bool, limit int) ([]claude.Found, bool) {
+	return claude.Discover(root, skip, limit)
+}
+
 func (claudeHarness) LastTurn(string, string) codex.Turn { return codex.Turn{} }
 func (claudeHarness) ScreenAsks(string) bool             { return false }
 func (claudeHarness) Schedules() bool                    { return true }
@@ -270,8 +283,14 @@ func (codexHarness) SwitchesMode(mode string) bool {
 
 func (codexHarness) SwitchMode(name, mode string) error { return codex.SwitchPreset(name, mode) }
 
-// Transcript is the rollout Codex's hooks reported; every event names it.
-func (codexHarness) Transcript(reported, _, _ string) string { return reported }
+// Transcript is the rollout Codex's hooks reported; every event names it. An
+// imported session that moved on to another id has only the id.
+func (codexHarness) Transcript(reported, id, _ string) string {
+	if reported == "" || id == "" || strings.Contains(filepath.Base(reported), id) {
+		return reported
+	}
+	return cmp.Or(codex.RolloutPath(id), reported)
+}
 
 func (codexHarness) LastAssistantText(path string) string { return codex.LastAssistantText(path) }
 
@@ -284,8 +303,14 @@ func (codexHarness) ScanUsage(path string, offset int64, u *agent.Usage) (int64,
 }
 
 func (codexHarness) ListsRunning() bool              { return false }
-func (codexHarness) Running() map[string]claude.Live { return nil }
-func (codexHarness) Schedules() bool                 { return false }
+func (codexHarness) Running() map[string]claude.Live { return codex.Running() }
+func (codexHarness) Alive(pid int) bool              { return codex.TerminalAlive(pid) }
+
+func (codexHarness) Discover(root string, skip map[string]bool, limit int) ([]claude.Found, bool) {
+	return codex.Discover(root, skip, limit)
+}
+
+func (codexHarness) Schedules() bool { return false }
 
 func (codexHarness) LastTurn(path, shown string) codex.Turn { return codex.LastTurn(path, shown) }
 func (codexHarness) ScreenAsks(screen string) bool          { return codex.ScreenAsks(screen) }
@@ -341,6 +366,11 @@ func (unknownHarness) Interrupted(string, time.Time) bool      { return false }
 func (unknownHarness) ListsRunning() bool                      { return false }
 func (unknownHarness) Running() map[string]claude.Live         { return nil }
 func (unknownHarness) Schedules() bool                         { return false }
+func (unknownHarness) Alive(pid int) bool                      { return agent.ProcessAlive(pid) }
+
+func (unknownHarness) Discover(string, map[string]bool, int) ([]claude.Found, bool) {
+	return nil, false
+}
 
 func (unknownHarness) ScanUsage(_ string, offset int64, _ *agent.Usage) (int64, error) {
 	return offset, nil
