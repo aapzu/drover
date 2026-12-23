@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -565,5 +567,73 @@ func TestEveryPRReleasedIsAnnouncedWhenTheLastCardFinishes(t *testing.T) {
 	e.notifyAllReleased(owner)
 	if got := notice(e); got != "#1: every PR is released" {
 		t.Errorf("notice = %q; a PR you only review shouldn't hold the announcement back", got)
+	}
+}
+
+// hangOrigin gives root an origin that never answers. The returned func waits
+// for a fetch to reach it.
+func hangOrigin(t *testing.T, root string) (reached func()) {
+	t.Helper()
+	dir := t.TempDir()
+	script, mark := filepath.Join(dir, "upload-pack"), filepath.Join(dir, "reached")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch '"+mark+"'\nexec sleep 60\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, root, "remote", "add", "origin", root)
+	gitIn(t, root, "config", "remote.origin.uploadpack", script)
+	return func() {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(mark); err == nil {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("no fetch reached origin")
+			}
+		}
+	}
+}
+
+func TestClosingTheBoardStopsAHungReleaseFetch(t *testing.T) {
+	root, onMain, _ := releaseRepo(t)
+	reached := hangOrigin(t, root)
+	e := bareEngine(t)
+	e.Root, e.isRepo, e.InboxHeld = root, true, true
+	e.board.PRFlow = &config.PRFlow{Released: "done"}
+	card := prCard(e)
+	card.PR.State, card.PR.MergeCommit = "MERGED", onMain
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { e.Run(ctx); close(done) }()
+	reached()
+
+	cancel()
+
+	select {
+	case <-done:
+	case <-time.After(4 * time.Second):
+		t.Fatal("the board waited for the fetch")
+	}
+	for n := notice(e); n != ""; n = notice(e) {
+		if strings.Contains(n, "released PRs failed") {
+			t.Errorf("closing the board said %q", n)
+		}
+	}
+}
+
+func TestClosingTheBoardDoesNotUpdateACardFromTheLocalBase(t *testing.T) {
+	root, _, _ := releaseRepo(t)
+	reached := hangOrigin(t, root)
+	worktree := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, root, "worktree", "add", "-q", "-b", "wt", worktree, "main")
+	e := bareEngine(t)
+	e.Root, e.isRepo = root, true
+	card := &store.Task{ID: "a", Number: 1, WorktreePath: worktree, BaseBranch: "main"}
+	e.state.Tasks = []*store.Task{card}
+	go func() { reached(); e.stop() }()
+
+	if got, err := e.UpdateFromBase(card.ID); !errors.Is(err, context.Canceled) {
+		t.Errorf("UpdateFromBase = %q, %v; want it cancelled", got, err)
 	}
 }
