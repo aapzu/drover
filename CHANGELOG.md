@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.52.0](https://github.com/aapzu/drover/compare/v0.51.1...v0.52.0) - 2026-12-23
+
+- Codex cards recover when hook events go missing, switch permission mode without restarting, and start again in `default` mode, which newer Codex versions refused
+
 ## [0.51.1](https://github.com/aapzu/drover/compare/v0.51.0...v0.51.1) - 2026-12-23
 
 - Codex cards regain workspace write access when moved from Planning to a column without a permission mode.
