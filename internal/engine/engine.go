@@ -881,6 +881,33 @@ func (e *Engine) SetLabels(id string, add, remove []string) ([]string, error) {
 	return labels, nil
 }
 
+// RenameLabel renames a label on every card, archived ones included.
+func (e *Engine) RenameLabel(label, name string) {
+	e.eachLabelled(label, func(t *store.Task) bool { return t.RenameLabel(label, name) })
+}
+
+// RemoveLabel takes a label off every card, archived ones included.
+func (e *Engine) RemoveLabel(label string) {
+	e.eachLabelled(label, func(t *store.Task) bool { return t.SetLabels(nil, []string{label}) })
+}
+
+func (e *Engine) eachLabelled(label string, change func(*store.Task) bool) {
+	e.with(func() {
+		var ids []string
+		for t := range e.state.All() {
+			if store.HasLabel(t.Labels, label) {
+				ids = append(ids, t.ID)
+			}
+		}
+		// find thaws archived cards, which snapshots share, so change gets a copy.
+		for _, id := range ids {
+			if t := e.find(id); t != nil && change(t) {
+				t.AddLog(labelsLog(t.Labels))
+			}
+		}
+	})
+}
+
 func labelsLog(labels []string) string {
 	if len(labels) == 0 {
 		return "Removed all labels"

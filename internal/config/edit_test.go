@@ -461,3 +461,44 @@ func TestWriteDefaultBoardRefusesBelowTheBoard(t *testing.T) {
 		t.Errorf("a refused write created the project config: %v", err)
 	}
 }
+
+func TestLabelEditsKeepTheRestOfTheFile(t *testing.T) {
+	dir := testRoot(t)
+	writeLayer(t, dir, Global, `{"autoName":false,"labelColors":{"Needs,Review":"#f00","ui":"12"},"maxConcurrent":3}`)
+	writeLayer(t, dir, Project, `{"labelColors":{"needs review":"#0f0"}}`)
+
+	if !SetsLabel(dir, Global, "NEEDS REVIEW") || SetsLabel(dir, Project, "ui") {
+		t.Error("SetsLabel doesn't match the files")
+	}
+	if err := SetLabelColor(dir, Global, "needs review", "#00f"); err != nil {
+		t.Fatal(err)
+	}
+	if err := RenameLabel(dir, "needs review", "Review"); err != nil {
+		t.Fatal(err)
+	}
+	want := "{\n  \"autoName\": false,\n  \"labelColors\": {\n    \"Review\": \"#00f\",\n    \"ui\": \"12\"\n  },\n  \"maxConcurrent\": 3\n}\n"
+	if got := readLayer(dir, Global); got != want {
+		t.Errorf("global config:\n%s\nwant:\n%s", got, want)
+	}
+	if board, _, err := Load(dir); err != nil || board.LabelColor("review") != "#0f0" {
+		t.Errorf("the project entry wasn't renamed: %v", err)
+	}
+	if err := RemoveLabel(dir, "REVIEW"); err != nil {
+		t.Fatal(err)
+	}
+	if SetsLabel(dir, Global, "review") || Sets(dir, Project, []string{"labelColors"}) {
+		t.Errorf("remove left an entry:\n%s%s", readLayer(dir, Global), readLayer(dir, Project))
+	}
+}
+
+func TestSetLabelColorRestoresTheFileOnABadColor(t *testing.T) {
+	dir := testRoot(t)
+	before := `{"labelColors":{"bug":"#f00"}}`
+	writeLayer(t, dir, Global, before)
+	if err := SetLabelColor(dir, Global, "bug", "red"); err == nil {
+		t.Error("a bad color was accepted")
+	}
+	if got := readLayer(dir, Global); got != before {
+		t.Errorf("the file changed: %s", got)
+	}
+}

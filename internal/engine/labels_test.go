@@ -115,3 +115,44 @@ func TestCLIAddLinearAddsTheLabelsToTheIssues(t *testing.T) {
 		t.Errorf("card labels %q", c.Labels)
 	}
 }
+
+func TestRenameAndRemoveLabelReachArchivedCardsWithoutTouchingSnapshots(t *testing.T) {
+	root, _ := setupProject(t)
+	card := func(id string, n int, archived bool) *store.Task {
+		return &store.Task{ID: id, Number: n, ColumnID: "done", Archived: archived, Labels: []string{"Bug", "ui"}}
+	}
+	state := &store.State{Tasks: []*store.Task{card("a", 1, false), card("b", 2, true)}}
+	if err := state.Save(root); err != nil {
+		t.Fatal(err)
+	}
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(e.state.Archive) != 1 {
+		t.Fatalf("%d cards in the archive, want 1", len(e.state.Archive))
+	}
+	check := func(when string, tasks []*store.Task, want ...string) {
+		t.Helper()
+		if len(tasks) != 2 {
+			t.Errorf("%s: %d cards, want 2", when, len(tasks))
+		}
+		for _, task := range tasks {
+			if !slices.Equal(task.Labels, want) {
+				t.Errorf("%s: #%d has %q, want %q", when, task.Number, task.Labels, want)
+			}
+		}
+	}
+	before := e.Snapshot()
+	e.RenameLabel("bug", "defect")
+	check("earlier snapshot", before.Tasks, "Bug", "ui")
+	check("rename", e.Snapshot().Tasks, "defect", "ui")
+	e.RemoveLabel("DEFECT")
+	check("remove", e.Snapshot().Tasks, "ui")
+
+	again, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("restart", again.Snapshot().Tasks, "ui")
+}

@@ -251,6 +251,9 @@ When an Executing agent finishes a turn and its reply asks you for something it 
   Enter edits it in a multi-line box (Ctrl+S saves, an empty prompt removes the
   row) and adds the row if the column has none. Columns can't be added, removed
   or reordered there, and other automations are edited by hand in that file.
+- **Label settings.** The `Labels…` row in the settings, or `l` there, lists the
+  board's labels: `a` adds one, Enter edits its name and color, `x` removes it.
+  See [labels](#labels).
 - **New cards.** `n` adds a card to the first column and starts its agent on
   that column's settings (the default board uses Planning in `plan` mode), in
   the project root when the column sets `noWorktree`, as Planning does by
@@ -338,6 +341,11 @@ colored chips on a row of their own, or as colored dots on compact cards, and
   `#rrggbb`, `#rgb` or an ANSI color number:
   `"labelColors": {"bug": "#f87171", "docs": "8"}`. Project entries add to
   global ones.
+- `Labels…` in the settings (`o`, then `l`) adds, renames, recolors and removes
+  labels. Pick one of ten colors, or type one as `#rrggbb`, `#rgb`, `r,g,b` or
+  an ANSI number. A new label goes in the global config; Tab picks the project
+  one. Renaming or removing a label changes every card on this board that has
+  it, archived ones too, and asks first. Cards of other repos keep the old name.
 
 ## Agents and notifications
 

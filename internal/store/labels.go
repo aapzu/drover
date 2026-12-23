@@ -40,3 +40,20 @@ func (t *Task) SetLabels(add, remove []string) bool {
 	t.Labels = next
 	return true
 }
+
+// RenameLabel gives label a new name on t, in the same place, and reports
+// whether t's labels changed.
+func (t *Task) RenameLabel(label, name string) bool {
+	next := slices.Clone(t.Labels)
+	for i, l := range next {
+		if strings.EqualFold(l, label) {
+			next[i] = name
+		}
+	}
+	next = NormalizeLabels(next)
+	if slices.Equal(next, t.Labels) {
+		return false
+	}
+	t.Labels = next
+	return true
+}

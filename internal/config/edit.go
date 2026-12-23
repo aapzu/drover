@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // Layer is one of the two config files a setting can live in.
@@ -138,6 +139,97 @@ func edit(root string, layer Layer, path []string, value json.RawMessage) error 
 // isBoardKey is a key of the board definition, which a layer holds whole.
 func isBoardKey(key string) bool {
 	return key == columnsKey || key == "prFlow" || key == "reviewFlow"
+}
+
+const labelColorsKey = "labelColors"
+
+// SetsLabel reports whether the layer's file pins a color for label, ignoring
+// case.
+func SetsLabel(root string, layer Layer, label string) bool {
+	data, err := os.ReadFile(layer.Path(root))
+	if err != nil {
+		return false
+	}
+	members, err := parseObject(data)
+	if err != nil {
+		return false
+	}
+	i := findMember(members, labelColorsKey)
+	if i < 0 {
+		return false
+	}
+	colors, err := parseObject(members[i].val)
+	return err == nil && findLabel(colors, label) >= 0
+}
+
+// SetLabelColor pins label's color in the layer's file, replacing an entry
+// that spells the label in another case.
+func SetLabelColor(root string, layer Layer, label, color string) error {
+	raw, err := encodeValue(color)
+	if err != nil {
+		return err
+	}
+	return editLabels(root, layer, func(colors []member) []member {
+		return upsert(colors, findLabel(colors, label), labelColorKey(label), raw)
+	})
+}
+
+// RenameLabel renames label's entry in every layer that pins its color.
+func RenameLabel(root, label, name string) error {
+	return editLabel(root, label, func(colors []member, i int) []member {
+		colors[i].key = labelColorKey(name)
+		return colors
+	})
+}
+
+// RemoveLabel removes label's entry from every layer that pins its color.
+func RemoveLabel(root, label string) error {
+	return editLabel(root, label, removeMember)
+}
+
+// editLabel applies change to label's entry in every layer that has one.
+func editLabel(root, label string, change func(colors []member, i int) []member) error {
+	for _, layer := range []Layer{Project, Global} {
+		if !SetsLabel(root, layer, label) {
+			continue
+		}
+		err := editLabels(root, layer, func(colors []member) []member {
+			if i := findLabel(colors, label); i >= 0 {
+				return change(colors, i)
+			}
+			return colors
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func editLabels(root string, layer Layer, change func([]member) []member) error {
+	return modify(root, layer, func(members []member) ([]member, error) {
+		i := findMember(members, labelColorsKey)
+		var colors []member
+		if i >= 0 {
+			var err error
+			if colors, err = parseObject(members[i].val); err != nil {
+				return nil, fmt.Errorf("%s: %w", labelColorsKey, err)
+			}
+		}
+		if colors = change(colors); len(colors) == 0 {
+			return removeMember(members, i), nil
+		}
+		obj, err := encodeObject(colors)
+		if err != nil {
+			return nil, err
+		}
+		return upsert(members, i, labelColorsKey, obj), nil
+	})
+}
+
+func findLabel(colors []member, label string) int {
+	label = labelColorKey(label)
+	return slices.IndexFunc(colors, func(m member) bool { return strings.EqualFold(labelColorKey(m.key), label) })
 }
 
 // WriteDefaultBoard copies the built-in board into the layer's file, unless it

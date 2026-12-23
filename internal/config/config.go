@@ -528,7 +528,8 @@ func (b *Board) ArchiveAfter() time.Duration {
 
 var hexColor = regexp.MustCompile(`^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
 
-func validColor(c string) bool {
+// ValidColor reports whether c is #rgb, #rrggbb or an ANSI number 0-255.
+func ValidColor(c string) bool {
 	if n, err := strconv.Atoi(c); err == nil {
 		return n >= 0 && n <= 255
 	}
@@ -619,7 +620,7 @@ func (b *Board) validate() error {
 		}
 	}
 	for name, c := range b.LabelColors {
-		if !validColor(c) {
+		if !ValidColor(c) {
 			return fmt.Errorf("config: labelColors entry %q has color %q, which must be #rgb, #rrggbb or an ANSI number 0-255", name, c)
 		}
 	}
