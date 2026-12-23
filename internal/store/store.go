@@ -17,7 +17,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/aapzu/drover/internal/claude"
+	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/gh"
 )
 
@@ -163,15 +163,15 @@ type Session struct {
 	HandedOff bool `json:"handedOff,omitempty"`
 	// Forked is set by a fork SessionStart; a blank startup right after it
 	// means the conversation was moved to a background session.
-	Forked         bool         `json:"forked,omitempty"`
-	PID            int          `json:"pid,omitempty"`
-	TranscriptPath string       `json:"transcriptPath,omitempty"`
-	PRScanPath     string       `json:"prScanPath,omitempty"`
-	PRScan         int64        `json:"prScan,omitempty"`
-	Usage          claude.Usage `json:"usage,omitzero"`
-	UsageScanPath  string       `json:"usageScanPath,omitempty"`
-	UsageScan      int64        `json:"usageScan,omitempty"`
-	UpdatedAt      time.Time    `json:"updatedAt"`
+	Forked         bool        `json:"forked,omitempty"`
+	PID            int         `json:"pid,omitempty"`
+	TranscriptPath string      `json:"transcriptPath,omitempty"`
+	PRScanPath     string      `json:"prScanPath,omitempty"`
+	PRScan         int64       `json:"prScan,omitempty"`
+	Usage          agent.Usage `json:"usage,omitzero"`
+	UsageScanPath  string      `json:"usageScanPath,omitempty"`
+	UsageScan      int64       `json:"usageScan,omitempty"`
+	UpdatedAt      time.Time   `json:"updatedAt"`
 
 	Schedules []Schedule `json:"schedules,omitempty"`
 	// SpawnedAt is when drover last started the agent's process, which ends the

@@ -609,7 +609,7 @@ func contextLabel(s *store.Session) string {
 	if s == nil {
 		return ""
 	}
-	window := claude.ContextWindow(s.Usage.Model)
+	window := cmp.Or(s.Usage.Window, claude.ContextWindow(s.Usage.Model))
 	if window <= 0 || s.Usage.Context <= 0 {
 		return ""
 	}

@@ -75,6 +75,9 @@ type Harness interface {
 	MovesTranscript() bool
 	LastAssistantText(transcript string) string
 	Interrupted(transcript string, after time.Time) bool
+	// ScanUsage updates u from the transcript after offset and returns the
+	// new offset.
+	ScanUsage(transcript string, offset int64, u *agent.Usage) (int64, error)
 	// ListsRunning reports whether Running is the agent's own, cheap list of
 	// its live sessions. Codex's is worked out from its processes, may miss
 	// some or guess, and is too slow to ask for with a lock held.
@@ -201,6 +204,10 @@ func (claudeHarness) Interrupted(path string, after time.Time) bool {
 	return claude.Interrupted(path, after)
 }
 
+func (claudeHarness) ScanUsage(path string, offset int64, u *agent.Usage) (int64, error) {
+	return claude.ScanUsage(path, offset, u)
+}
+
 func (claudeHarness) ListsRunning() bool              { return true }
 func (claudeHarness) Running() map[string]claude.Live { return claude.Running() }
 func (claudeHarness) Alive(pid int) bool              { return agent.ProcessAlive(pid) }
@@ -291,6 +298,10 @@ func (codexHarness) Interrupted(path string, after time.Time) bool {
 	return codex.Interrupted(path, after)
 }
 
+func (codexHarness) ScanUsage(path string, offset int64, u *agent.Usage) (int64, error) {
+	return codex.ScanUsage(path, offset, u)
+}
+
 func (codexHarness) ListsRunning() bool              { return false }
 func (codexHarness) Running() map[string]claude.Live { return codex.Running() }
 func (codexHarness) Alive(pid int) bool              { return codex.TerminalAlive(pid) }
@@ -359,6 +370,10 @@ func (unknownHarness) Alive(pid int) bool                      { return agent.Pr
 
 func (unknownHarness) Discover(string, map[string]bool, int) ([]claude.Found, bool) {
 	return nil, false
+}
+
+func (unknownHarness) ScanUsage(_ string, offset int64, _ *agent.Usage) (int64, error) {
+	return offset, nil
 }
 
 func (h unknownHarness) Ask(context.Context, string, string, string) (string, error) {

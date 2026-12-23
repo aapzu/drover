@@ -13,7 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
 
-	"github.com/aapzu/drover/internal/claude"
+	"github.com/aapzu/drover/internal/agent"
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/engine"
 	"github.com/aapzu/drover/internal/store"
@@ -525,12 +525,13 @@ func TestGroupsGetDistinctColors(t *testing.T) {
 
 func TestContextLabel(t *testing.T) {
 	for _, c := range []struct {
-		usage claude.Usage
+		usage agent.Usage
 		want  string
 	}{
-		{claude.Usage{}, ""},
-		{claude.Usage{Model: "claude-opus-5-5", Context: 420_000, Cost: 1.2}, "42%"},
-		{claude.Usage{Model: "claude-mystery", Context: 5000, Cost: 0.001}, ""},
+		{agent.Usage{}, ""},
+		{agent.Usage{Model: "claude-opus-5-5", Context: 420_000, Cost: 1.2}, "42%"},
+		{agent.Usage{Model: "gpt-5.6-sol", Context: 129_200, Window: 258_400}, "50%"},
+		{agent.Usage{Model: "claude-mystery", Context: 5000, Cost: 0.001}, ""},
 	} {
 		if got := contextLabel(&store.Session{Usage: c.usage}); got != c.want {
 			t.Errorf("contextLabel(%+v) = %q, want %q", c.usage, got, c.want)

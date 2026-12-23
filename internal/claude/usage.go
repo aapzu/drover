@@ -8,19 +8,6 @@ import (
 	"github.com/aapzu/drover/internal/agent"
 )
 
-// Usage is what a conversation has used so far, read from its transcripts.
-type Usage struct {
-	Model   string  `json:"model,omitempty"`
-	Context int     `json:"context,omitempty"`
-	Cost    float64 `json:"cost,omitempty"`
-	// LastID and LastCost count a message written over several lines once,
-	// and Through keeps history a fork copies into a new transcript from
-	// counting again.
-	LastID   string  `json:"lastId,omitempty"`
-	LastCost float64 `json:"lastCost,omitempty"`
-	Through  string  `json:"through,omitempty"`
-}
-
 type modelPrice struct {
 	prefix              string
 	input, output, read float64
@@ -60,15 +47,15 @@ func ContextWindow(model string) int {
 
 // ScanUsage adds the assistant messages in the transcript after offset to u
 // and returns the new offset.
-func ScanUsage(path string, offset int64, u *Usage) (int64, error) {
+func ScanUsage(path string, offset int64, u *agent.Usage) (int64, error) {
 	return agent.ReadLines(path, offset, func(line []byte) {
 		if bytes.Contains(line, []byte(`"usage"`)) {
-			u.add(line)
+			addUsage(u, line)
 		}
 	})
 }
 
-func (u *Usage) add(line []byte) {
+func addUsage(u *agent.Usage, line []byte) {
 	var entry struct {
 		Type      string `json:"type"`
 		Timestamp string `json:"timestamp"`
@@ -88,11 +75,9 @@ func (u *Usage) add(line []byte) {
 		return
 	}
 	m, n := entry.Message, entry.Message.Usage
-	cost := 0.0
-	if p, ok := priceOf(m.Model); ok {
-		cost = (float64(n.Input)*p.input + float64(n.CacheWrite)*p.input*1.25 +
-			float64(n.CacheRead)*p.read + float64(n.Output)*p.output) / 1e6
-	}
+	p, _ := priceOf(m.Model)
+	cost := (float64(n.Input)*p.input + float64(n.CacheWrite)*p.input*1.25 +
+		float64(n.CacheRead)*p.read + float64(n.Output)*p.output) / 1e6
 	if m.ID != "" && m.ID == u.LastID {
 		u.Cost -= u.LastCost
 	}
@@ -100,4 +85,5 @@ func (u *Usage) add(line []byte) {
 	u.LastID, u.LastCost, u.Through = m.ID, cost, entry.Timestamp
 	u.Model = m.Model
 	u.Context = n.Input + n.CacheWrite + n.CacheRead
+	u.Window = p.window
 }
