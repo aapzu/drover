@@ -155,6 +155,16 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 		if s.AgentSessionID == "" && ev.SessionID != "" {
 			s.AgentSessionID = ev.SessionID
 		}
+		switch {
+		case s.AskingAgent == "":
+		case ev.AgentID == "":
+			s.AskingAgent = ""
+		case ev.AgentID == s.AskingAgent && ev.Name != "PermissionRequest":
+			s.Activity, s.AskingAgent = store.ActivityIdle, ""
+		}
+		// A subagent that works on after its parent's turn ended doesn't make the
+		// agent busy, nor answers the plan it asks you to approve.
+		working := ev.AgentID == "" || s.Activity != store.ActivityIdle && s.AskingAgent == "" && !s.PlanReview
 		switch ev.Name {
 		case "SessionStart":
 			if ev.Source == "startup" && s.Started && ev.SessionID != s.AgentSessionID {
@@ -168,7 +178,11 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 			s.Forked = ev.Source == "fork"
 			if ev.Source == "startup" || ev.Source == "resume" {
 				s.Resumed = ev.Source == "resume"
-				s.Background = nil
+			}
+			// The finish of a task started before /clear is recorded in the old
+			// transcript, which the background scan no longer reads.
+			if ev.Source == "startup" || ev.Source == "resume" || ev.Source == "clear" {
+				s.ForgetBackground()
 			}
 			// /clear, /compact and forks continue under a new id; resume that one.
 			if ev.SessionID != "" && ev.SessionID != s.AgentSessionID {
@@ -212,10 +226,14 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 				}
 			}
 		case "PreToolUse":
-			s.HookStops = 0
-			s.Activity = store.ActivityThinking
+			if working {
+				s.HookStops = 0
+				s.Activity = store.ActivityThinking
+			}
 		case "PostToolUse":
-			s.Activity = store.ActivityThinking
+			if working {
+				s.Activity = store.ActivityThinking
+			}
 			if c, ok := claude.Schedule(ev, time.Now()); ok {
 				s.ApplySchedule(c)
 			}
@@ -226,6 +244,9 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 				e.addPRs(t, urls, false)
 			}
 		case "PermissionRequest":
+			if !working && !s.PlanReview {
+				s.AskingAgent = ev.AgentID
+			}
 			s.Activity = store.ActivityPermission
 			if h.PlanReady(ev) {
 				out = append(out, e.planReady(t)...)
@@ -233,7 +254,15 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 				e.alert(t, alertNeedsYou, "needs you: permission requested")
 			}
 		case "PostToolUseFailure":
-			s.Activity = store.ActivityThinking
+			if working {
+				s.Activity = store.ActivityThinking
+			}
+		case "SubagentStart":
+			if ev.AgentID != "" && !slices.Contains(s.Background, ev.AgentID) {
+				s.Background = append(s.Background, ev.AgentID)
+			}
+		case "SubagentStop":
+			s.EndBackground(ev.AgentID)
 		case "Notification":
 			// One after Stop, such as the auto-mode setup proposal, blocks nothing.
 			if ev.NotificationType == "permission_prompt" && s.Activity == store.ActivityThinking {
@@ -264,8 +293,8 @@ func (e *Engine) consumeEvents(t *store.Task, key string, s *store.Session) []fu
 			out = append(out, func() { e.planExit(taskID, visit, approval) })
 		}
 		// Claude moves the transcript when the agent enters a worktree, so follow
-		// the path of the latest event.
-		if ev.TranscriptPath != "" {
+		// the path of the latest event. A Codex subagent's events name its own.
+		if ev.TranscriptPath != "" && ev.AgentID == "" {
 			s.TranscriptPath = ev.TranscriptPath
 		}
 	}
@@ -398,25 +427,25 @@ func (e *Engine) backgroundScans() []func() {
 			if _, scanning := e.backgroundScanning.LoadOrStore(s, true); scanning {
 				continue
 			}
-			taskID, offset := t.ID, s.BackgroundScan
+			taskID, offset, h := t.ID, s.BackgroundScan, harness.For(s.Agent)
 			if s.BackgroundScanPath != path {
 				offset = 0
 			}
 			out = append(out, func() {
 				defer e.backgroundScanning.Delete(s)
-				done, next, err := claude.BackgroundDone(path, offset)
+				done, next, err := h.BackgroundDone(path, offset)
 				if err != nil {
 					return
 				}
 				e.mu.Lock()
 				defer e.mu.Unlock()
 				if task := e.find(taskID); task != nil && task.Sessions[key] == s {
-					kept := slices.DeleteFunc(s.Background, func(id string) bool { return slices.Contains(done, id) })
+					running := len(s.Background)
+					s.EndBackground(done...)
 					// Only a finished task is worth a save; the offset can wait for one.
-					if len(kept) != len(s.Background) {
+					if len(s.Background) != running {
 						e.touch()
 					}
-					s.Background = kept
 					s.BackgroundScanPath, s.BackgroundScan = path, next
 				}
 			})
@@ -681,7 +710,7 @@ func (e *Engine) followBackground(t *store.Task, s *store.Session) func() {
 	s.Status = store.StatusExternal
 	s.Activity = store.ActivityIdle
 	s.Pending = nil
-	s.Background = nil
+	s.ForgetBackground()
 	s.PID = 0
 	if l, ok := claude.Running()[s.AgentSessionID]; ok {
 		s.PID = l.PID

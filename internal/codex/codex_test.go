@@ -186,6 +186,28 @@ func TestInterrupted(t *testing.T) {
 	}
 }
 
+func TestBackgroundDone(t *testing.T) {
+	activity := func(kind, id string) string {
+		return `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"SubAgentActivity","kind":"` + kind + `","agent_thread_id":"` + id + `","agent_path":"/root/x"}}}`
+	}
+	path := writeRollout(t,
+		activity("started", "a1"),
+		activity("started", "a2"),
+		activity("completed", "a1"),
+		`{"type":"event_msg","payload":{"type":"agent_message","message":"SubAgentActivity"}}`,
+	)
+	done, offset, err := BackgroundDone(path, 0)
+	if err != nil || !slices.Equal(done, []string{"a1"}) || offset == 0 {
+		t.Fatalf("BackgroundDone = %v, %d, %v; want [a1]", done, offset, err)
+	}
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString(activity("interrupted", "a2") + "\n")
+	f.Close()
+	if done, _, _ := BackgroundDone(path, offset); !slices.Equal(done, []string{"a2"}) {
+		t.Errorf("after the offset: %v, want the interrupted [a2]", done)
+	}
+}
+
 func TestAsk(t *testing.T) {
 	bin := t.TempDir()
 	args := filepath.Join(bin, "args")

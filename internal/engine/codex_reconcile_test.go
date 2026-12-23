@@ -64,6 +64,10 @@ func TestReconcileCodex(t *testing.T) {
 			rollout: []string{plan, rolloutEvent(40*time.Second, "task_complete"), rolloutEvent(30*time.Second, "task_started")},
 			session: store.Session{Activity: store.ActivityPermission, PlanReview: true, UpdatedAt: quiet}, want: store.ActivityThinking,
 			check: func(s *store.Session) bool { return !s.PlanReview }},
+		"a subagent asking after the turn ended": {
+			rollout: []string{rolloutEvent(2*time.Minute, "task_complete")},
+			session: store.Session{Activity: store.ActivityPermission, AskingAgent: "a1", Background: []string{"a1"}, UpdatedAt: quiet}, want: store.ActivityPermission,
+			check: func(s *store.Session) bool { return s.AskingAgent == "a1" }},
 		"an earlier turn's end": {
 			rollout: []string{rolloutEvent(2*time.Minute, "task_complete")},
 			session: store.Session{Activity: store.ActivityThinking, UpdatedAt: quiet}, want: store.ActivityThinking},
