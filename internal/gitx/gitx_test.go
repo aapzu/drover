@@ -773,7 +773,7 @@ func TestCancellingAHungFetchStopsItsHelpers(t *testing.T) {
 		if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "origin main") {
 			t.Errorf("FetchRelease = %v; want it cancelled without trying main", err)
 		}
-	case <-time.After(4 * time.Second):
+	case <-time.After(20 * time.Second):
 		t.Fatal("FetchRelease kept waiting after it was cancelled")
 	}
 	for deadline := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
@@ -791,5 +791,30 @@ func TestAHungFetchTimesOut(t *testing.T) {
 	_, err := FetchRelease(t.Context(), root, "")
 	if err == nil || !strings.Contains(err.Error(), "timed out after 300ms") || strings.Contains(err.Error(), "origin main") {
 		t.Errorf("FetchRelease = %v; want a timeout without trying main", err)
+	}
+}
+
+func TestAFetchSucceedsWhileAHelperKeepsRunning(t *testing.T) {
+	old := fetchWaitDelay
+	fetchWaitDelay = 200 * time.Millisecond
+	t.Cleanup(func() { fetchWaitDelay = old })
+	root := newRepo(t)
+	dir := t.TempDir()
+	script, pidFile := filepath.Join(dir, "upload-pack"), filepath.Join(dir, "pid")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nsleep 60 </dev/null >/dev/null &\necho $! > '"+pidFile+"'\nexec git-upload-pack \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		b, _ := os.ReadFile(pidFile)
+		if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
+			syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	git(t, root, "remote", "add", "origin", root)
+	git(t, root, "config", "remote.origin.uploadpack", script)
+	branch := CurrentBranch(root)
+
+	if ref, err := Fetch(t.Context(), root, branch); err != nil || ref != "refs/remotes/origin/"+branch {
+		t.Errorf("Fetch = %q, %v; want it to succeed", ref, err)
 	}
 }

@@ -474,29 +474,31 @@ func webURL(remote string) string {
 	return "https://" + host + "/" + path
 }
 
-// fetchTimeout is how long Fetch may take. Swapped in tests.
-var fetchTimeout = 2 * time.Minute
+var (
+	// fetchTimeout is how long Fetch may take.
+	fetchTimeout = 2 * time.Minute
+	// fetchWaitDelay is how long Fetch waits for output to close after git
+	// exits or is told to stop.
+	fetchWaitDelay = 5 * time.Second
+)
 
 // Fetch fetches branch from origin and returns its remote-tracking ref. It
 // gives up when ctx is done or after fetchTimeout.
 func Fetch(ctx context.Context, root, branch string) (string, error) {
-	fetchCtx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	fetchCtx, cancel := context.WithTimeoutCause(ctx, fetchTimeout,
+		fmt.Errorf("timed out after %s: %w", fetchTimeout, context.DeadlineExceeded))
 	defer cancel()
 	cmd := exec.CommandContext(fetchCtx, "git", "fetch", "--quiet", "origin", branch)
 	cmd.Dir = root
-	// Without a terminal, a credential prompt fails instead of waiting.
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	// The transport helpers hold stderr open, so they must stop too. SIGTERM
-	// lets git remove its lock files.
+	// The whole group, as the transport helpers hold stderr open. SIGTERM lets
+	// git remove its lock files.
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
-	cmd.WaitDelay = 5 * time.Second
+	cmd.WaitDelay = fetchWaitDelay
 	if _, err := output(cmd); err != nil {
-		switch {
-		case ctx.Err() != nil:
-			return "", fmt.Errorf("git fetch origin %s: %w", branch, ctx.Err())
-		case fetchCtx.Err() != nil:
-			return "", fmt.Errorf("git fetch origin %s: timed out after %s: %w", branch, fetchTimeout, fetchCtx.Err())
+		if fetchCtx.Err() != nil {
+			return "", fmt.Errorf("git fetch origin %s: %w", branch, context.Cause(fetchCtx))
 		}
 		return "", err
 	}

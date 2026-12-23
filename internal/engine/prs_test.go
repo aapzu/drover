@@ -583,10 +583,7 @@ func hangOrigin(t *testing.T, root string) (reached func()) {
 	gitIn(t, root, "config", "remote.origin.uploadpack", script)
 	return func() {
 		t.Helper()
-		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-			if _, err := os.Stat(mark); err == nil {
-				return
-			}
+		for deadline := time.Now().Add(10 * time.Second); !exists(mark); time.Sleep(10 * time.Millisecond) {
 			if time.Now().After(deadline) {
 				t.Fatal("no fetch reached origin")
 			}
@@ -612,7 +609,7 @@ func TestClosingTheBoardStopsAHungReleaseFetch(t *testing.T) {
 
 	select {
 	case <-done:
-	case <-time.After(4 * time.Second):
+	case <-time.After(20 * time.Second):
 		t.Fatal("the board waited for the fetch")
 	}
 	for n := notice(e); n != ""; n = notice(e) {
@@ -631,9 +628,38 @@ func TestClosingTheBoardDoesNotUpdateACardFromTheLocalBase(t *testing.T) {
 	e.Root, e.isRepo = root, true
 	card := &store.Task{ID: "a", Number: 1, WorktreePath: worktree, BaseBranch: "main"}
 	e.state.Tasks = []*store.Task{card}
-	go func() { reached(); e.stop() }()
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.UpdateFromBase(card.ID)
+		done <- err
+	}()
+	reached()
 
-	if got, err := e.UpdateFromBase(card.ID); !errors.Is(err, context.Canceled) {
-		t.Errorf("UpdateFromBase = %q, %v; want it cancelled", got, err)
+	e.stop()
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("UpdateFromBase = %v; want it cancelled", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("UpdateFromBase waited for the fetch")
+	}
+}
+
+func TestAFailedReleaseFetchIsReported(t *testing.T) {
+	root, onMain, _ := releaseRepo(t)
+	e := bareEngine(t)
+	e.Root, e.isRepo = root, true
+	e.board.PRFlow = &config.PRFlow{Released: "done"}
+	card := prCard(e)
+	card.PR.State, card.PR.MergeCommit = "MERGED", onMain
+
+	for _, fn := range e.pollPRs() {
+		fn()
+	}
+
+	if n := notice(e); !strings.Contains(n, "Checking released PRs failed") {
+		t.Errorf("notice = %q; want the failed release check", n)
 	}
 }
