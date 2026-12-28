@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.54.1](https://github.com/aapzu/drover/compare/v0.54.0...v0.54.1) - 2026-12-28
+
+- Codex cards now track subagents as background tasks: the background badge shows and moves that restart the agent wait for them to finish.
+
 ## [0.54.0](https://github.com/aapzu/drover/compare/v0.53.0...v0.54.0) - 2026-12-23
 
 - Codex cards show how full their context is, and `$` lists their model.
