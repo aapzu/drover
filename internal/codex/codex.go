@@ -27,7 +27,7 @@ import (
 // Codex asks you to trust it only once.
 const EventsVar = "DROVER_EVENTS"
 
-var hookEvents = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop"}
+var hookEvents = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop", "SubagentStart", "SubagentStop"}
 
 type Launch struct {
 	Exe            string
@@ -180,8 +180,10 @@ type rolloutLine struct {
 			Text string `json:"text"`
 		} `json:"content"`
 		Item struct {
-			Type    string `json:"type"`
-			Content []struct {
+			Type          string `json:"type"`
+			Kind          string `json:"kind"`
+			AgentThreadID string `json:"agent_thread_id"`
+			Content       []struct {
 				Text string `json:"text"`
 			} `json:"content"`
 		} `json:"item"`
@@ -276,6 +278,26 @@ func Interrupted(path string, after time.Time) bool {
 	lines, _ := tail(path, rolloutTail)
 	turn := lastTurn(lines, "")
 	return turn.State == TurnAborted && turn.At.After(after)
+}
+
+// BackgroundDone returns the ids of the subagents the rollout recorded as
+// finished after offset, and the new offset. An interrupted subagent fires no
+// SubagentStop, so this is how drover learns it ended.
+func BackgroundDone(path string, offset int64) ([]string, int64, error) {
+	var ids []string
+	offset, err := agent.ReadLines(path, offset, func(line []byte) {
+		if !bytes.Contains(line, []byte(`"SubAgentActivity"`)) {
+			return
+		}
+		var l rolloutLine
+		if json.Unmarshal(line, &l) != nil || l.Payload.Type != "item_completed" {
+			return
+		}
+		if it := l.Payload.Item; it.Type == "SubAgentActivity" && it.Kind != "started" && it.AgentThreadID != "" {
+			ids = append(ids, it.AgentThreadID)
+		}
+	})
+	return ids, offset, err
 }
 
 // midTurn reports whether the agent is working. A turn's end is the last thing

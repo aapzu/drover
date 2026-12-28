@@ -75,6 +75,9 @@ type Harness interface {
 	MovesTranscript() bool
 	LastAssistantText(transcript string) string
 	Interrupted(transcript string, after time.Time) bool
+	// BackgroundDone returns the ids of background tasks the transcript records
+	// as finished after offset, and the new offset.
+	BackgroundDone(transcript string, offset int64) ([]string, int64, error)
 	// ScanUsage updates u from the transcript after offset and returns the
 	// new offset.
 	ScanUsage(transcript string, offset int64, u *agent.Usage) (int64, error)
@@ -204,6 +207,10 @@ func (claudeHarness) Interrupted(path string, after time.Time) bool {
 	return claude.Interrupted(path, after)
 }
 
+func (claudeHarness) BackgroundDone(path string, offset int64) ([]string, int64, error) {
+	return claude.BackgroundDone(path, offset)
+}
+
 func (claudeHarness) ScanUsage(path string, offset int64, u *agent.Usage) (int64, error) {
 	return claude.ScanUsage(path, offset, u)
 }
@@ -298,6 +305,10 @@ func (codexHarness) Interrupted(path string, after time.Time) bool {
 	return codex.Interrupted(path, after)
 }
 
+func (codexHarness) BackgroundDone(path string, offset int64) ([]string, int64, error) {
+	return codex.BackgroundDone(path, offset)
+}
+
 func (codexHarness) ScanUsage(path string, offset int64, u *agent.Usage) (int64, error) {
 	return codex.ScanUsage(path, offset, u)
 }
@@ -370,6 +381,10 @@ func (unknownHarness) Alive(pid int) bool                      { return agent.Pr
 
 func (unknownHarness) Discover(string, map[string]bool, int) ([]claude.Found, bool) {
 	return nil, false
+}
+
+func (unknownHarness) BackgroundDone(_ string, offset int64) ([]string, int64, error) {
+	return nil, offset, nil
 }
 
 func (unknownHarness) ScanUsage(_ string, offset int64, _ *agent.Usage) (int64, error) {

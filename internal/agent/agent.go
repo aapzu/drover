@@ -224,6 +224,8 @@ type Event struct {
 	IsInterrupt          bool   `json:"is_interrupt"`
 	PermissionMode       string `json:"permission_mode"`
 	Error                string `json:"error"`
+	// AgentID is set on the events of a subagent, and on its start and stop.
+	AgentID string `json:"agent_id"`
 	// ToolInput stays raw: other tools put any type in the fields a typed struct
 	// would name, and ReadEvents drops an event that fails to decode.
 	ToolInput       json.RawMessage  `json:"tool_input"`

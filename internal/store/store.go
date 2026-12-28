@@ -140,6 +140,9 @@ type Session struct {
 	HookStops   int    `json:"hookStops,omitempty"`
 	// Submits counts the prompts the agent took in since the board started.
 	Submits int `json:"-"`
+	// AskingAgent is the subagent whose permission request holds an agent
+	// that is otherwise idle; it is idle again once that subagent moves on.
+	AskingAgent string `json:"askingAgent,omitempty"`
 	// RespawnPending switches the agent to its column's settings once the
 	// current turn ends; set when the card moves mid-turn.
 	RespawnPending     bool      `json:"respawnPending,omitempty"`
@@ -189,6 +192,18 @@ type Session struct {
 
 // HasBackground reports whether the session's background tasks are still running.
 func (s *Session) HasBackground() bool { return len(s.Background) > 0 }
+
+// EndBackground forgets the background tasks ids, which finished. The agent
+// is idle again when the subagent it waited on is one of them.
+func (s *Session) EndBackground(ids ...string) {
+	s.Background = slices.DeleteFunc(s.Background, func(id string) bool { return slices.Contains(ids, id) })
+	if s.AskingAgent != "" && slices.Contains(ids, s.AskingAgent) {
+		s.Activity, s.AskingAgent = ActivityIdle, ""
+	}
+}
+
+// ForgetBackground forgets every background task.
+func (s *Session) ForgetBackground() { s.Background, s.AskingAgent = nil, "" }
 
 // MidTurn reports whether the agent is in a turn: working or asking for
 // permission.
