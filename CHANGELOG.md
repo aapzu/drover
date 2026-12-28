@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.55.0](https://github.com/aapzu/drover/compare/v0.54.1...v0.55.0) - 2026-12-28
+
+- Settings has a Labels section (`o`, then `l`) to add, rename, recolor and remove labels, with a color picker
+
 ## [0.54.1](https://github.com/aapzu/drover/compare/v0.54.0...v0.54.1) - 2026-12-28
 
 - Codex cards now track subagents as background tasks: the background badge shows and moves that restart the agent wait for them to finish.
