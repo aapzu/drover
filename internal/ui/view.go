@@ -85,6 +85,8 @@ func (m Model) View() string {
 			body = m.place(bodyHeight, m.renderPalette(bodyHeight))
 		case modeConfig:
 			body = m.place(bodyHeight, m.renderConfig())
+		case modeLabelSettings:
+			body = m.place(bodyHeight, m.renderLabelSettings())
 		case modeColumns:
 			body = m.place(bodyHeight, m.renderColumns())
 		case modeConfirm:
@@ -208,12 +210,13 @@ func (m Model) renderFooter() string {
 		modeChangelog:   "↑↓ scroll  esc close",
 		modeSchedules:   "↑↓ select  ←→ window  enter go to card  esc close",
 		modeHelp:        "any key closes",
-		modeConfig:      "↑↓ select  enter change/open  / search  x reset  c columns  esc close",
+		modeConfig:      "↑↓ select  enter change/open  / search  x reset  c columns  l labels  esc close",
 	}
 	if m.configEditing {
 		hints[modeConfig] = "enter save  tab global / project  esc cancel"
 	}
 	hints[modeColumns] = m.columnsHint()
+	hints[modeLabelSettings] = m.labelSettingsHint()
 	hints[modeNewModel] = m.newCardHint()
 	if m.assist.full {
 		hints[modeAssistant] = "ASSISTANT: ctrl+q exit fullscreen  ctrl+k commands"

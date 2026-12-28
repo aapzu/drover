@@ -152,12 +152,18 @@ func configValue(opt configOption, b *config.Board) string {
 
 // sourceLayer is the layer that sets opt's value; false when it is the default.
 func sourceLayer(root string, opt configOption) (config.Layer, bool) {
+	return firstLayer(func(layer config.Layer) bool { return config.Sets(root, layer, opt.path) })
+}
+
+// firstLayer is the winning layer among those that set a value; Global and
+// false when none does.
+func firstLayer(sets func(config.Layer) bool) (config.Layer, bool) {
 	for _, layer := range []config.Layer{config.Project, config.Global} {
-		if config.Sets(root, layer, opt.path) {
+		if sets(layer) {
 			return layer, true
 		}
 	}
-	return 0, false
+	return config.Global, false
 }
 
 // configSource labels where opt's value comes from: project, global or default.
@@ -189,11 +195,11 @@ func (m Model) configVisible() []int {
 }
 
 // configStops lists what the selection can rest on: the visible options, then
-// the "Columns…" link unless a search is narrowing the list.
+// the "Columns…" and "Labels…" links unless a search is narrowing the list.
 func (m Model) configStops() []int {
 	stops := m.configVisible()
 	if m.configQuery() == "" {
-		stops = append(stops, len(configOptions))
+		stops = append(stops, len(configOptions), len(configOptions)+1)
 	}
 	return stops
 }
@@ -257,6 +263,9 @@ func (m Model) updateConfig(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.onColumnsRow() {
 			return m.openColumns(), nil
 		}
+		if m.onLabelsRow() {
+			return m.openLabelSettings(), nil
+		}
 		if m.configSelVisible() {
 			return m.beginConfigEdit()
 		}
@@ -266,6 +275,8 @@ func (m Model) updateConfig(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "c":
 		return m.openColumns(), nil
+	case "l":
+		return m.openLabelSettings(), nil
 	}
 	return m, nil
 }
@@ -295,6 +306,11 @@ func (m Model) updateConfigFilter(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // options, which a search hides.
 func (m Model) onColumnsRow() bool {
 	return m.configSel == len(configOptions) && m.configQuery() == ""
+}
+
+// onLabelsRow is onColumnsRow for the "Labels…" link.
+func (m Model) onLabelsRow() bool {
+	return m.configSel == len(configOptions)+1 && m.configQuery() == ""
 }
 
 func (m Model) beginConfigEdit() (tea.Model, tea.Cmd) {
@@ -454,25 +470,35 @@ func (m Model) renderConfig() string {
 		rows = append(rows, prefix+name+value+"  "+note)
 	}
 	if m.configQuery() == "" {
-		prefix, name := "  ", fmt.Sprintf("%-32s", "Columns…")
+		link := func(name string, selected bool, n int, noun string) {
+			prefix, name := "  ", fmt.Sprintf("%-32s", name)
+			if selected {
+				prefix, name = "▸ ", bold.Render(name)
+				selectedRow = len(rows)
+			}
+			if n != 1 {
+				noun += "s"
+			}
+			rows = append(rows, prefix+name+fmt.Sprintf("%-12s", fmt.Sprintf("%d %s", n, noun))+"  "+dim.Render("enter to edit"))
+		}
 		rows = append(rows, "")
-		if m.onColumnsRow() {
-			prefix, name = "▸ ", bold.Render(name)
-			selectedRow = len(rows)
-		}
-		count := fmt.Sprintf("%d columns", len(m.snap.Board.Columns))
-		if len(m.snap.Board.Columns) == 1 {
-			count = "1 column"
-		}
-		rows = append(rows, prefix+name+fmt.Sprintf("%-12s", count)+"  "+dim.Render("enter to edit"))
+		link("Columns…", m.onColumnsRow(), len(m.snap.Board.Columns), "column")
+		link("Labels…", m.onLabelsRow(), len(m.boardLabels()), "label")
 	}
 	foot := dim.Width(width - 4).Render("Flows and automations live in the config that holds the columns.")
-	if room := m.height - 7 - len(head) - lipgloss.Height(foot); m.height > 0 && len(rows) > room {
-		room = max(room, 3)
-		start := clamp(selectedRow-room/2, 0, len(rows)-room)
-		rows = rows[start : start+room]
-	}
+	rows = m.scrollRows(rows, selectedRow, len(head)+lipgloss.Height(foot))
 	lines := append(head, rows...)
 	lines = append(lines, "", foot)
 	return modalStyle.Width(width).Render(strings.Join(lines, "\n"))
+}
+
+// scrollRows cuts rows to what fits in a modal next to other lines, keeping the
+// selected row in view.
+func (m Model) scrollRows(rows []string, selected, other int) []string {
+	room := max(m.height-7-other, 3)
+	if m.height <= 0 || len(rows) <= room {
+		return rows
+	}
+	start := clamp(selected-room/2, 0, len(rows)-room)
+	return rows[start : start+room]
 }

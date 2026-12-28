@@ -21,10 +21,14 @@ const mergeKey = "Y"
 // without a key, an action in paletteActions under its name.
 type paletteCommand struct{ name, key string }
 
-const changelogCommand = "Changelog: what's new in each release"
+const (
+	changelogCommand = "Changelog: what's new in each release"
+	labelsCommand    = "Add, edit or remove labels and their colors"
+)
 
 var paletteActions = map[string]func(Model) (tea.Model, tea.Cmd){
 	changelogCommand: Model.openChangelog,
+	labelsCommand:    func(m Model) (tea.Model, tea.Cmd) { return m.openLabelSettings(), nil },
 }
 
 var paletteCommands = []paletteCommand{
@@ -65,6 +69,7 @@ var paletteCommands = []paletteCommand{
 	{"Start a new assistant conversation", newAskKey},
 	{"Change settings in the global and project config", "o"},
 	{"Change column settings in the config that holds the columns", "O"},
+	{labelsCommand, ""},
 	{"Task details and activity log", "i"},
 	{"Usage and cost", "$"},
 	{"Show or hide each card's cost", "d"},

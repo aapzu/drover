@@ -318,6 +318,8 @@ func TestEveryModeRendersWithinTheTerminal(t *testing.T) {
 		{"config", modeConfig, func(m Model) Model { m.configSrc = configSources(m.eng.Root); return m }, "Settings"},
 		{"detail", modeDetail, func(m Model) Model { m.detail.SetContent(m.renderDetail(m.current())); return m }, "#2 second"},
 		{"columns", modeColumns, func(m Model) Model { m = m.openColumns(); return m }, "Columns"},
+		{"label settings", modeLabelSettings, func(m Model) Model { return m.openLabelSettings() }, "No labels yet"},
+		{"label form", modeLabelSettings, func(m Model) Model { next, _ := m.openLabelSettings().editLabel(""); return next.(Model) }, "Labels › new"},
 		{"usage", modeUsage, func(m Model) Model { m.detail.SetContent(m.renderUsage()); return m }, "Usage and cost"},
 		{"changelog", modeChangelog, func(m Model) Model { m.detail.SetContent(m.renderChangelog()); return m }, "Changelog"},
 		{"live", modeLive, func(m Model) Model { return withLive(m, m.current().ID) }, "LIVE"},
