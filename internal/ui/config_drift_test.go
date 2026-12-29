@@ -1,11 +1,12 @@
 package ui
 
 import (
-	"encoding/json"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/harness"
@@ -14,10 +15,16 @@ import (
 // notInTheLists are the config keys with a screen of their own, or that stay
 // in the file on purpose.
 var notInTheLists = map[string]string{
-	"labelColors":                       "the Labels… screen edits it",
-	"columns.*.id":                      "cards and flows refer to a column by its id, so it is fixed",
-	"columns.*.automations.onEnter.*":   "only the opening prompt is editable",
-	"columns.*.automations.onTurnEnd.*": "edited in the file",
+	"labelColors":  "the Labels… screen edits it",
+	"columns.*.id": "cards and flows refer to a column by its id, so it is fixed",
+}
+
+func init() {
+	for _, field := range []string{"name", "type", "message", "targetColumn", "condition", "conditionScript", "script", "timeoutMinutes", "body", "title"} {
+		for _, rows := range []string{"onEnter", "onTurnEnd"} {
+			notInTheLists["columns.*.automations."+rows+".*."+field] = "only the opening prompt is editable"
+		}
+	}
 }
 
 // configKeys lists the JSON path of every setting in a config struct. A "*"
@@ -48,12 +55,15 @@ func configKeys(t *testing.T, typ reflect.Type, path string) []string {
 	case reflect.Map:
 		if typ.Elem() == reflect.TypeFor[config.AgentSettings]() {
 			var keys []string
-			for _, name := range harness.Names {
-				if name != harness.Claude {
-					keys = append(keys, configKeys(t, typ.Elem(), join(name))...)
-				}
+			for _, name := range harness.Names[1:] {
+				keys = append(keys, configKeys(t, typ.Elem(), join(name))...)
 			}
 			return keys
+		}
+	}
+	if typ.Kind() == reflect.Slice || typ.Kind() == reflect.Map {
+		if k := typ.Elem().Kind(); k != reflect.String {
+			t.Fatalf("%s is a %s, which configKeys can't look into: teach it to", path, typ)
 		}
 	}
 	return []string{path}
@@ -75,19 +85,11 @@ func editableKeys() []string {
 func TestEveryConfigKeyIsEditable(t *testing.T) {
 	keys := configKeys(t, reflect.TypeFor[config.Board](), "")
 	editable := editableKeys()
-	excused := func(key string) bool {
-		for k := range notInTheLists {
-			if prefix, ok := strings.CutSuffix(k, ".*"); key == k || ok && strings.HasPrefix(key, prefix+".") {
-				return true
-			}
-		}
-		return false
-	}
 	for _, key := range keys {
-		if !slices.Contains(editable, key) && !excused(key) {
+		if !slices.Contains(editable, key) && notInTheLists[key] == "" {
 			t.Errorf("config key %s can't be changed in the settings view: add it to the options in config.go or columns.go, or say why not in notInTheLists", key)
 		}
-		if slices.Contains(editable, key) && excused(key) {
+		if slices.Contains(editable, key) && notInTheLists[key] != "" {
 			t.Errorf("%s is in both the options and notInTheLists", key)
 		}
 	}
@@ -96,10 +98,9 @@ func TestEveryConfigKeyIsEditable(t *testing.T) {
 			t.Errorf("the settings view edits %s, which is not a config key", key)
 		}
 	}
-	for k := range notInTheLists {
-		prefix := strings.TrimSuffix(k, "*")
-		if !slices.ContainsFunc(keys, func(key string) bool { return key == k || prefix != k && strings.HasPrefix(key, prefix) }) {
-			t.Errorf("notInTheLists has %s, which is not a config key", k)
+	for key := range notInTheLists {
+		if !slices.Contains(keys, key) {
+			t.Errorf("notInTheLists has %s, which is not a config key", key)
 		}
 	}
 }
@@ -111,6 +112,8 @@ var samples = map[string]any{
 	"assistantTools":   []string{"mcp__slack__read"},
 	"color":            "#112233",
 	"effort":           "high",
+	"effortOverride":   "high",
+	"permissionMode":   "auto",
 }
 
 // sampleValue is a value for a setting that differs from its current one.
@@ -125,8 +128,7 @@ func sampleValue(t *testing.T, path []string, kind optKind, choices []string, cu
 	case optNumber:
 		return current.(int) + 3
 	case optChoice:
-		i := slices.Index(choices, current.(string))
-		return choices[(i+1)%len(choices)]
+		return nextChoice(choices, current.(string))
 	case optLines:
 		return []string{"one", "two"}
 	case optColumn:
@@ -138,23 +140,38 @@ func sampleValue(t *testing.T, path []string, kind optKind, choices []string, cu
 	return "sample"
 }
 
+// typeSample puts v in the input of the setting being edited and returns the
+// key that saves it.
+func typeSample(m *Model, kind optKind, v any) tea.KeyMsg {
+	switch {
+	case kind == optColumn:
+		m.configTarget = v.(string)
+	case kind.boxed():
+		m.configBox.SetValue(configText(v))
+		return ctrlS
+	default:
+		m.configInput.SetValue(configText(v))
+	}
+	return keyPress("enter")
+}
+
 func TestConfigOptionsReadBackWhatTheySave(t *testing.T) {
 	for _, opt := range configOptions {
 		t.Run(opt.name, func(t *testing.T) {
 			root := newRoot(t)
+			m := selectOption(t, configModel(t, root), opt.name)
+			want := sampleValue(t, opt.path, opt.kind, opt.choices, opt.get(m.snap.Board))
+			m = pressConfig(t, m, keyPress("enter"))
+			if m.configEditing {
+				save := typeSample(&m, opt.kind, want)
+				m = pressConfig(t, m, save)
+			}
 			board, _, err := config.Load(root)
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := sampleValue(t, opt.path, opt.kind, opt.choices, opt.get(board))
-			if err := config.Set(root, config.Global, opt.path, want); err != nil {
-				t.Fatal(err)
-			}
-			if board, _, err = config.Load(root); err != nil {
-				t.Fatal(err)
-			}
 			if got := opt.get(board); !reflect.DeepEqual(got, want) {
-				t.Errorf("read %v after saving %v", got, want)
+				t.Errorf("read %v after saving %v, flash %q", got, want, m.flash)
 			}
 		})
 	}
@@ -162,21 +179,16 @@ func TestConfigOptionsReadBackWhatTheySave(t *testing.T) {
 
 func TestColumnOptionsReadBackWhatTheySave(t *testing.T) {
 	for _, opt := range columnOptions {
-		if opt.kind == optPrompt {
-			continue
-		}
 		t.Run(opt.name, func(t *testing.T) {
-			// A column that no flow needs and that can take any one setting.
-			data := `{"id": "c", "name": "C"}`
-			var col config.Column
-			if err := json.Unmarshal([]byte(data), &col); err != nil {
-				t.Fatal(err)
-			}
 			root := newRoot(t)
-			writeGlobalConfig(t, `{"columns": [{"id": "first", "name": "First"}, `+data+`]}`)
+			writeGlobalConfig(t, `{"columns": [{"id": "first", "name": "First"}, {"id": "c", "name": "C"}, {"id": "executing", "name": "E"}, {"id": "waiting-for-me", "name": "W"}]}`)
+			m := openColumn(t, configModel(t, root), "c", opt.name)
+			col, _, _ := m.snap.Board.Column("c")
 			want := sampleValue(t, opt.key, opt.kind, opt.values, opt.get(col))
-			if err := config.Set(root, config.Global, config.ColumnPath("c", opt.key...), want); err != nil {
-				t.Fatal(err)
+			m = pressColumns(t, m, keyPress("enter"))
+			if m.columnEditing {
+				save := typeSample(&m, opt.kind, want)
+				m = pressColumns(t, m, save)
 			}
 			board, _, err := config.Load(root)
 			if err != nil {
@@ -184,7 +196,7 @@ func TestColumnOptionsReadBackWhatTheySave(t *testing.T) {
 			}
 			col, _, _ = board.Column("c")
 			if got := opt.get(col); !reflect.DeepEqual(got, want) {
-				t.Errorf("read %v after saving %v", got, want)
+				t.Errorf("read %v after saving %v, flash %q", got, want, m.flash)
 			}
 		})
 	}

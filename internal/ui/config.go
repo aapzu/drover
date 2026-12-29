@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/aapzu/drover/internal/config"
 	"github.com/aapzu/drover/internal/harness"
@@ -69,7 +70,7 @@ var generalOptions = []configOption{
 		get: func(b *config.Board) any { return b.DefaultModel }},
 	{name: "Default agent", path: []string{"defaultAgent"}, kind: optChoice, choices: harness.Names,
 		get: func(b *config.Board) any { return b.AgentName() }},
-	{name: "Helper agent (summaries, conditions, titles)", path: []string{"helper", "agent"}, kind: optChoice, choices: harness.Names,
+	{name: "Helper agent (titles, checks)", path: []string{"helper", "agent"}, kind: optChoice, choices: harness.Names,
 		get: func(b *config.Board) any { return config.HelperOf(b.Helper, b.AgentName(), "").Agent }},
 	{name: "Helper model", path: []string{"helper", "model"}, kind: optText,
 		get: func(b *config.Board) any { return config.HelperOf(b.Helper, b.AgentName(), "").Model }},
@@ -83,10 +84,7 @@ var generalOptions = []configOption{
 // Code, whose model is defaultModel.
 func harnessOptions() []configOption {
 	var opts []configOption
-	for _, name := range harness.Names {
-		if name == harness.Claude {
-			continue
-		}
+	for _, name := range harness.Names[1:] {
 		title := harness.For(name).Title()
 		opts = append(opts,
 			configOption{name: title + " default model", path: []string{"agents", name, "model"}, kind: optText,
@@ -217,9 +215,20 @@ func configValue(opt configOption, b *config.Board) string {
 	return settingValue(opt.kind, opt.get(b), b)
 }
 
+// effectiveLayer is the layer whose value of opt counts; false when neither has
+// one. A flow comes whole from one layer, even for the keys it leaves out.
+func effectiveLayer(root string, opt configOption) (config.Layer, bool) {
+	path := opt.path
+	if opt.board {
+		path = path[:1]
+	}
+	return firstLayer(func(layer config.Layer) bool { return config.Sets(root, layer, path) })
+}
+
 // sourceLayer is the layer that sets opt's value; false when it is the default.
 func sourceLayer(root string, opt configOption) (config.Layer, bool) {
-	return firstLayer(func(layer config.Layer) bool { return config.Sets(root, layer, opt.path) })
+	layer, ok := effectiveLayer(root, opt)
+	return layer, ok && config.Sets(root, layer, opt.path)
 }
 
 // firstLayer is the winning layer among those that set a value; Global and
@@ -388,8 +397,7 @@ func (m Model) beginConfigEdit() (tea.Model, tea.Cmd) {
 		return m.saveConfig(defaultConfigLayer(m.eng.Root, opt), opt, !on), nil
 	case optChoice:
 		current, _ := opt.get(m.snap.Board).(string)
-		next := opt.choices[(slices.Index(opt.choices, current)+1)%len(opt.choices)]
-		return m.saveConfig(defaultConfigLayer(m.eng.Root, opt), opt, next), nil
+		return m.saveConfig(defaultConfigLayer(m.eng.Root, opt), opt, nextChoice(opt.choices, current)), nil
 	}
 	m.configEditing = true
 	m.configLayer = defaultConfigLayer(m.eng.Root, opt)
@@ -404,45 +412,43 @@ func (m Model) updateConfigInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	action, cmd := m.typeSetting(opt.kind, msg)
-	if action == editContinue {
-		return m, cmd
+	switch action {
+	case editCancel:
+		m.configEditing = false
+	case editSave:
+		var done bool
+		m, done = m.commitConfig(opt)
+		m.configEditing = !done
 	}
-	m.configEditing = false
-	m.blurSetting()
-	if action == editSave {
-		return m.commitConfig(opt), nil
+	if !m.configEditing {
+		m.blurSetting()
 	}
-	return m, nil
+	return m, cmd
 }
 
 // commitConfig saves the typed value. An empty prompt removes the key from the
-// chosen layer, or says it isn't set there. An empty column target is saved as
-// such, since the default board has one to fall back to, and so is a project
-// list that would otherwise fall back to the global one.
-func (m Model) commitConfig(opt configOption) Model {
+// chosen layer, or says it isn't set there.
+func (m Model) commitConfig(opt configOption) (Model, bool) {
 	text := m.settingText(opt.kind)
+	var value any
 	switch {
 	case opt.kind == optColumn:
-		return m.saveConfig(m.configLayer, opt, text)
+		value = text
 	case text == "" && opt.kind == optLines && m.configLayer == config.Project && config.Sets(m.eng.Root, config.Global, opt.path):
-		return m.saveConfig(m.configLayer, opt, []string{})
+		value = []string{}
 	case text == "":
 		if !config.Sets(m.eng.Root, m.configLayer, opt.path) {
 			m.setFlash(fmt.Sprintf("%s is not set in the %s config", opt.name, m.configLayer))
-			return m
+			return m, true
 		}
-		return m.saveConfig(m.configLayer, opt, nil)
-	case opt.kind == optNumber:
-		n, err := strconv.Atoi(text)
-		if err != nil || n < opt.min {
-			m.setFlash(fmt.Sprintf("%s needs a whole number of at least %d", opt.name, opt.min))
-			return m
+	default:
+		var err error
+		if value, err = parseSetting(opt.kind, text, opt.min); err != nil {
+			m.setFlash(opt.name + " " + err.Error())
+			return m, false
 		}
-		return m.saveConfig(m.configLayer, opt, n)
-	case opt.kind == optLines:
-		return m.saveConfig(m.configLayer, opt, splitLines(text))
 	}
-	return m.saveConfig(m.configLayer, opt, text)
+	return m.trySaveConfig(m.configLayer, opt, value)
 }
 
 // resetConfig removes the override the list shows for the selected option.
@@ -459,10 +465,16 @@ func (m Model) resetConfig() Model {
 // saveConfig writes value to the layer, or removes the key when value is nil,
 // then reloads the board and the source labels.
 func (m Model) saveConfig(layer config.Layer, opt configOption, value any) Model {
+	m, _ = m.trySaveConfig(layer, opt, value)
+	return m
+}
+
+// trySaveConfig is saveConfig, and reports whether the value was written.
+func (m Model) trySaveConfig(layer config.Layer, opt configOption, value any) (Model, bool) {
 	m, err := m.writeSetting(layer, opt.path, value)
 	if err != nil {
 		m.setFlash("Error: " + err.Error())
-		return m
+		return m, false
 	}
 	m.configSrc = configSources(m.eng.Root)
 	done := "Saved %s to the %s config"
@@ -470,11 +482,11 @@ func (m Model) saveConfig(layer config.Layer, opt configOption, value any) Model
 		done = "Reset %s in the %s config"
 	}
 	msg := fmt.Sprintf(done, opt.name, layer)
-	if src, ok := sourceLayer(m.eng.Root, opt); value != nil && ok && src != layer {
+	if src, ok := effectiveLayer(m.eng.Root, opt); value != nil && ok && src != layer {
 		msg += fmt.Sprintf(" (overridden by %s)", src)
 	}
 	m.setFlash(msg)
-	return m
+	return m, true
 }
 
 // writeSetting writes value at path in the layer, or removes the key when value
@@ -539,7 +551,7 @@ func (m Model) renderConfig() string {
 			value = m.settingInput(opt.kind)
 			note = dim.Render("→ " + m.configLayer.String())
 		}
-		rows = append(rows, prefix+name+value+"  "+note)
+		rows = append(rows, ansi.Truncate(prefix+name+value+"  "+note, width-4, "…"))
 		if selected && m.configEditing {
 			rows = append(rows, m.settingBox(opt.kind)...)
 		}
@@ -554,7 +566,7 @@ func (m Model) renderConfig() string {
 			if n != 1 {
 				noun += "s"
 			}
-			rows = append(rows, prefix+name+fmt.Sprintf("%-26s", fmt.Sprintf("%d %s", n, noun))+"  "+dim.Render("enter to edit"))
+			rows = append(rows, prefix+name+fmt.Sprintf("%-26s", fmt.Sprintf("%d %s", n, noun))+"  "+dim.Render("enter"))
 		}
 		rows = append(rows, "")
 		link("Columns…", m.onColumnsRow(), len(m.snap.Board.Columns), "column")

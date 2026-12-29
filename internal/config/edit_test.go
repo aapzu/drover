@@ -593,3 +593,18 @@ func TestSettingTheChangesMessageKeepsTheModeInEffect(t *testing.T) {
 		})
 	}
 }
+
+func TestSettingAFlowKeyInTheProjectKeepsTheGlobalFlowOfTheDefaultBoard(t *testing.T) {
+	root := testRoot(t)
+	writeLayer(t, root, Global, `{"prFlow": {"opened": "executing", "changesRequestedMode": "off"}}`)
+	if err := Set(root, Project, []string{"prFlow", "merged"}, "done"); err != nil {
+		t.Fatal(err)
+	}
+	board, _, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := board.PRFlow; f.Opened != "executing" || f.ChangesRequestedMode != ChangesModeOff || f.Merged != "done" {
+		t.Errorf("prFlow = %+v", f)
+	}
+}

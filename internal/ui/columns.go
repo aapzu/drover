@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/config"
@@ -41,10 +42,7 @@ var baseColumnOptions = []columnOption{
 // Claude Code, which modelOverride and effortOverride are for.
 func columnHarnessOptions() []columnOption {
 	var opts []columnOption
-	for _, name := range harness.Names {
-		if name == harness.Claude {
-			continue
-		}
+	for _, name := range harness.Names[1:] {
 		title := harness.For(name).Title()
 		opts = append(opts,
 			columnOption{name: title + " model", key: []string{"agentOverrides", name, "model"}, kind: optText,
@@ -140,7 +138,7 @@ func (m Model) updateColumns(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.mode = m.columnsFrom
 		return m, nil
 	}
-	if m.columnOpen {
+	if m.columnOpen && !m.columnEditing {
 		m.columnSrc = columnSources(m.eng.Root, col.ID)
 	}
 	if m.columnEditing {
@@ -184,8 +182,7 @@ func (m Model) beginColumnEdit(col config.Column) (tea.Model, tea.Cmd) {
 	}
 	if opt.kind == optChoice {
 		current, _ := opt.get(col).(string)
-		next := opt.values[(slices.Index(opt.values, current)+1)%len(opt.values)]
-		m, _ = m.saveColumn(col, opt, config.ColumnLayer(m.eng.Root), next)
+		m, _ = m.saveColumn(col, opt, config.ColumnLayer(m.eng.Root), nextChoice(opt.values, current))
 		return m, nil
 	}
 	m.columnEditing = true
@@ -218,7 +215,6 @@ func (m Model) closeColumnEdit() Model {
 // saveOpeningPrompt sets, adds or, for empty text, removes the column's
 // opening prompt row, leaving the other onEnter rows alone.
 func (m Model) saveOpeningPrompt(col config.Column, opt columnOption, text string) (Model, bool) {
-	text = strings.TrimSpace(text)
 	rows := slices.Clone(col.Automations.OnEnter)
 	_, has := openingPrompt(col)
 	switch {
@@ -256,7 +252,12 @@ func (m Model) commitColumn(col config.Column, opt columnOption) (Model, bool) {
 	case opt.values != nil && !slices.Contains(opt.values, text):
 		m.setFlash(fmt.Sprintf("%s is one of %s", opt.name, strings.Join(opt.values, ", ")))
 	default:
-		return m.saveColumn(col, opt, m.configLayer, text)
+		value, err := parseSetting(opt.kind, text, 0)
+		if err != nil {
+			m.setFlash(opt.name + " " + err.Error())
+			break
+		}
+		return m.saveColumn(col, opt, m.configLayer, value)
 	}
 	return m, false
 }
@@ -368,7 +369,7 @@ func (m Model) renderColumns() string {
 			value = m.settingInput(opt.kind)
 			note = dim.Render("→ " + m.configLayer.String())
 		}
-		rows = append(rows, prefix+name+value+"  "+note)
+		rows = append(rows, ansi.Truncate(prefix+name+value+"  "+note, width-4, "…"))
 		if selected && m.columnEditing {
 			rows = append(rows, m.settingBox(opt.kind)...)
 		}

@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textarea"
@@ -155,6 +157,26 @@ func editHint(kind optKind, layers bool) string {
 		hint += "  tab global / project"
 	}
 	return hint + "  esc cancel"
+}
+
+// nextChoice is the choice after current, or the first one.
+func nextChoice(choices []string, current string) string {
+	return choices[(slices.Index(choices, current)+1)%len(choices)]
+}
+
+// parseSetting is the value of a setting typed as text.
+func parseSetting(kind optKind, text string, least int) (any, error) {
+	switch kind {
+	case optNumber:
+		n, err := strconv.Atoi(text)
+		if err != nil || n < least {
+			return nil, fmt.Errorf("needs a whole number of at least %d", least)
+		}
+		return n, nil
+	case optLines:
+		return splitLines(text), nil
+	}
+	return text, nil
 }
 
 // splitLines is the entries of a list typed one per line.

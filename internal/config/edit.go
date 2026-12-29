@@ -133,57 +133,86 @@ func edit(root string, layer Layer, path []string, value json.RawMessage) error 
 		return errors.New("empty path")
 	}
 	return modify(root, layer, func(members []member) ([]member, error) {
-		if isBoardKey(path[0]) && len(path) > 1 && value != nil && findMember(members, columnsKey) < 0 {
+		flow := isFlowKey(path[0]) && len(path) > 1
+		if flow && layer == Project && value != nil {
+			var err error
+			if members, err = inheritFlow(root, members, path[0]); err != nil {
+				return nil, err
+			}
+		}
+		if isBoardKey(path[0]) && len(path) > 1 && value != nil && findMember(members, columnsKey) < 0 &&
+			!(flow && findMember(members, path[0]) >= 0) {
 			var err error
 			if members, err = seedDefaultBoard(root, members); err != nil {
 				return nil, err
 			}
 		}
-		if isFlowKey(path[0]) && len(path) > 1 && value != nil {
-			var err error
-			if members, err = prepareFlow(root, layer, members, path); err != nil {
-				return nil, err
-			}
+		if slices.Equal(path, changesModePath) || slices.Equal(path, changesMessagePath) {
+			return setChanges(members, path, value)
 		}
 		return setMember(members, path, value)
 	})
 }
 
-// prepareFlow readies members for setting one key of a flow. A layer holds a
-// flow whole, so a project config without one first gets a copy of the global
-// one instead of dropping its other targets. A changesRequestedMessage without a
-// mode means fix, so a flow with neither gets the default mode spelled out.
-func prepareFlow(root string, layer Layer, members []member, path []string) ([]member, error) {
-	if layer == Project && findMember(members, path[0]) < 0 {
-		data, err := os.ReadFile(Global.Path(root))
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, err
-		}
-		global, err := parseObject(data)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", Global.Path(root), err)
-		}
-		if i := findMember(global, path[0]); i >= 0 {
-			members = append(members, global[i])
-		}
-	}
-	if !slices.Equal(path, []string{prFlowKey, "changesRequestedMessage"}) {
+// inheritFlow copies the global flow into a project config that has none: a
+// layer holds a flow whole, so setting one key would drop its other targets.
+func inheritFlow(root string, members []member, key string) ([]member, error) {
+	if findMember(members, key) >= 0 {
 		return members, nil
 	}
+	global, err := readMembers(root, Global)
+	if err != nil {
+		return nil, err
+	}
+	if i := findMember(global, key); i >= 0 {
+		members = append(members, global[i])
+	}
+	return members, nil
+}
+
+var (
+	changesModePath    = []string{prFlowKey, "changesRequestedMode"}
+	changesMessagePath = []string{prFlowKey, "changesRequestedMessage"}
+)
+
+// setChanges sets the changes requested mode or message. A message without a
+// mode means fix, so it spells out the default mode rather than turn that on.
+func setChanges(members []member, path []string, value json.RawMessage) ([]member, error) {
 	var flow PRFlow
 	if i := findMember(members, prFlowKey); i >= 0 {
 		if err := json.Unmarshal(members[i].val, &flow); err != nil {
 			return nil, fmt.Errorf("%s: %w", prFlowKey, err)
 		}
 	}
-	if flow.ChangesRequestedMode != "" || flow.ChangesRequestedMessage != "" {
-		return members, nil
-	}
-	mode, err := encodeValue(ChangesModePropose)
+	propose, err := encodeValue(ChangesModePropose)
 	if err != nil {
 		return nil, err
 	}
-	return setMember(members, []string{prFlowKey, "changesRequestedMode"}, mode)
+	switch message := slices.Equal(path, changesMessagePath); {
+	case message && value != nil && flow.Proposes():
+		if members, err = setMember(members, changesModePath, propose); err != nil {
+			return nil, err
+		}
+	case !message && value == nil && flow.ChangesRequestedMode != "" && flow.ChangesRequestedMessage != "":
+		value = propose
+	}
+	return setMember(members, path, value)
+}
+
+// readMembers is what the layer's file holds; nothing when it doesn't exist.
+func readMembers(root string, layer Layer) ([]member, error) {
+	file := layer.Path(root)
+	data, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	members, err := parseObject(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	return members, nil
 }
 
 // isBoardKey is a key of the board definition, which a layer holds whole.
@@ -205,16 +234,9 @@ func SetsLabel(root string, layer Layer, label string) bool {
 // labelKey is label as the layer's labelColors spells it, or "" when the layer
 // doesn't pin it.
 func labelKey(root string, layer Layer, label string) (string, error) {
-	file := layer.Path(root)
-	data, err := os.ReadFile(file)
-	if errors.Is(err, os.ErrNotExist) {
-		return "", nil
-	} else if err != nil {
-		return "", err
-	}
-	members, err := parseObject(data)
+	members, err := readMembers(root, layer)
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", file, err)
+		return "", err
 	}
 	i := findMember(members, labelColorsKey)
 	if i < 0 {
@@ -222,7 +244,7 @@ func labelKey(root string, layer Layer, label string) (string, error) {
 	}
 	colors, err := parseObject(members[i].val)
 	if err != nil {
-		return "", fmt.Errorf("%s: %s: %w", file, labelColorsKey, err)
+		return "", fmt.Errorf("%s: %s: %w", layer.Path(root), labelColorsKey, err)
 	}
 	for _, c := range colors {
 		if strings.EqualFold(store.NormalizeLabel(c.key), store.NormalizeLabel(label)) {

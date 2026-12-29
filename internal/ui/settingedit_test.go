@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -154,5 +155,49 @@ func TestSettingsFitTheWindowWhileEditing(t *testing.T) {
 	m = pressColumns(t, m, keyPress("enter"))
 	if n := strings.Count(m.renderColumns(), "\n") + 1; n > m.height-1 {
 		t.Errorf("the column settings take %d lines of %d", n, m.height)
+	}
+}
+
+func TestConfigFlowRowOfAProjectFlowLeavesTheGlobalOneAlone(t *testing.T) {
+	root := newRoot(t)
+	const global = `{"columns": [{"id": "a", "name": "A"}], "prFlow": {"merged": "a"}}`
+	writeGlobalConfig(t, global)
+	if err := config.Set(root, config.Project, []string{"prFlow"}, map[string]string{"opened": "a"}); err != nil {
+		t.Fatal(err)
+	}
+	m := selectOption(t, configModel(t, root), "PR merged")
+	if src := configSource(root, configOptions[m.configSel]); src != "default" {
+		t.Errorf("a key the project flow leaves out comes from %q", src)
+	}
+	m = pressConfig(t, m, key("x"))
+	if data, _ := os.ReadFile(config.GlobalPath()); string(data) != global {
+		t.Errorf("x changed the global config:\n%s", data)
+	}
+	m = pressConfig(t, m, keyPress("enter"))
+	m.configTarget = "a"
+	m = pressConfig(t, m, keyPress("enter"))
+	if f := m.snap.Board.PRFlow; f.Merged != "a" || f.Opened != "a" {
+		t.Errorf("prFlow = %+v, flash %q", f, m.flash)
+	}
+	m = pressConfig(t, m, keyPress("enter"))
+	m = pressConfig(t, m, keyPress("tab"))
+	m = pressConfig(t, m, keyPress("enter"))
+	if !strings.Contains(m.flash, "overridden by project") {
+		t.Errorf("flash %q doesn't say the project flow wins", m.flash)
+	}
+}
+
+func TestConfigRejectedListStaysOpen(t *testing.T) {
+	m := typeConfigBox(t, configModel(t, newRoot(t)), "More repos to review", "acme/a\ntypo")
+	if !m.configEditing || m.configBox.Value() != "acme/a\ntypo" {
+		t.Errorf("the typed list was dropped: editing=%v %q", m.configEditing, m.configBox.Value())
+	}
+}
+
+func TestConfigResettingTheModeKeepsAMessageFromTurningOnFix(t *testing.T) {
+	m := typeConfigBox(t, configModel(t, newRoot(t)), "Changes requested message", "hi")
+	m = pressConfig(t, selectOption(t, m, "PR review fix mode"), key("x"))
+	if !m.snap.Board.PRFlow.Proposes() {
+		t.Errorf("reset switched to fix, flash %q", m.flash)
 	}
 }
