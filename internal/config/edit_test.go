@@ -552,3 +552,44 @@ func TestLabelEditsChangeBothLayersOrNeither(t *testing.T) {
 		})
 	}
 }
+
+func TestSettingAFlowKeyInTheProjectKeepsTheGlobalFlow(t *testing.T) {
+	root := testRoot(t)
+	writeLayer(t, root, Global, `{"prFlow": {"opened": "a", "changesRequestedMode": "fix"}}`)
+	writeLayer(t, root, Project, `{"columns": [{"id": "a", "name": "A"}, {"id": "b", "name": "B"}]}`)
+	if err := Set(root, Project, []string{"prFlow", "changesRequestedMessage"}, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	board, _, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := board.PRFlow; f.Opened != "a" || f.ChangesRequestedMode != ChangesModeFix || f.ChangesRequestedMessage != "hi" {
+		t.Errorf("prFlow = %+v", f)
+	}
+}
+
+func TestSettingTheChangesMessageKeepsTheModeInEffect(t *testing.T) {
+	tests := []struct{ name, flow, want string }{
+		{"no flow", "", ChangesModePropose},
+		{"no mode or message", `, "prFlow": {"opened": "a"}`, ChangesModePropose},
+		{"a message without a mode already fixes", `, "prFlow": {"changesRequestedMessage": "x"}`, ""},
+		{"off", `, "prFlow": {"changesRequestedMode": "off"}`, ChangesModeOff},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := testRoot(t)
+			writeLayer(t, root, Global, `{"columns": [{"id": "a", "name": "A"}]`+tt.flow+`}`)
+			if err := Set(root, Global, []string{"prFlow", "changesRequestedMessage"}, "hi"); err != nil {
+				t.Fatal(err)
+			}
+			board, _, err := Load(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := board.PRFlow.ChangesRequestedMode; got != tt.want {
+				t.Errorf("mode = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

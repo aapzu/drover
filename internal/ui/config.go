@@ -14,16 +14,6 @@ import (
 	"github.com/aapzu/drover/internal/harness"
 )
 
-type optKind int
-
-const (
-	optToggle optKind = iota
-	optText
-	optNumber
-	optChoice
-	optPrompt
-)
-
 // configOption is a setting the config view can change. A board option lives
 // in the config that defines the columns; the others go in the config that
 // already sets them, else the global one, or the project one if they are per repo.
@@ -38,7 +28,9 @@ type configOption struct {
 	get     func(*config.Board) any
 }
 
-var configOptions = []configOption{
+var configOptions = slices.Concat(generalOptions, harnessOptions(), repoOptions, prFlowOptions, reviewFlowOptions)
+
+var generalOptions = []configOption{
 	{name: "Auto-name cards", path: []string{"autoName"}, kind: optToggle,
 		get: func(b *config.Board) any { return b.AutoName }},
 	{name: "Split PRs into cards", path: []string{"splitByPR"}, kind: optToggle,
@@ -77,10 +69,6 @@ var configOptions = []configOption{
 		get: func(b *config.Board) any { return b.DefaultModel }},
 	{name: "Default agent", path: []string{"defaultAgent"}, kind: optChoice, choices: harness.Names,
 		get: func(b *config.Board) any { return b.AgentName() }},
-	{name: "Codex default model", path: []string{"agents", harness.Codex, "model"}, kind: optText,
-		get: func(b *config.Board) any { return b.Agents[harness.Codex].Model }},
-	{name: "Codex default effort", path: []string{"agents", harness.Codex, "effort"}, kind: optText,
-		get: func(b *config.Board) any { return b.Agents[harness.Codex].Effort }},
 	{name: "Helper agent (summaries, conditions, titles)", path: []string{"helper", "agent"}, kind: optChoice, choices: harness.Names,
 		get: func(b *config.Board) any { return config.HelperOf(b.Helper, b.AgentName(), "").Agent }},
 	{name: "Helper model", path: []string{"helper", "model"}, kind: optText,
@@ -89,12 +77,52 @@ var configOptions = []configOption{
 		get: func(b *config.Board) any { return config.HelperOf(b.Assistant, b.AgentName(), "").Agent }},
 	{name: "Assistant model", path: []string{"assistant", "model"}, kind: optText,
 		get: func(b *config.Board) any { return config.HelperOf(b.Assistant, b.AgentName(), "").Model }},
+}
+
+// harnessOptions are the default model and effort of each harness but Claude
+// Code, whose model is defaultModel.
+func harnessOptions() []configOption {
+	var opts []configOption
+	for _, name := range harness.Names {
+		if name == harness.Claude {
+			continue
+		}
+		title := harness.For(name).Title()
+		opts = append(opts,
+			configOption{name: title + " default model", path: []string{"agents", name, "model"}, kind: optText,
+				get: func(b *config.Board) any { return b.Agents[name].Model }},
+			configOption{name: title + " default effort", path: []string{"agents", name, "effort"}, kind: optText,
+				get: func(b *config.Board) any { return b.Agents[name].Effort }})
+	}
+	return opts
+}
+
+var repoOptions = []configOption{
 	{name: "Archive Done after", path: []string{"archiveDoneAfter"}, kind: optText,
 		get: func(b *config.Board) any { return b.ArchiveDoneAfter }},
 	{name: "Init script", path: []string{"initScript"}, kind: optText, project: true,
 		get: func(b *config.Board) any { return b.InitScript }},
 	{name: "Symlink untracked files", path: []string{"linkUntracked"}, kind: optToggle, project: true,
 		get: func(b *config.Board) any { return b.LinkUntracked }},
+	{name: "Link only these files", path: []string{"linkFiles"}, kind: optLines, project: true,
+		get: func(b *config.Board) any { return b.LinkFiles }},
+	{name: "Never link these files", path: []string{"linkExclude"}, kind: optLines, project: true,
+		get: func(b *config.Board) any { return b.LinkExclude }},
+	{name: "More repos to review", path: []string{"reviewRepos"}, kind: optLines,
+		get: func(b *config.Board) any { return b.ReviewRepos }},
+	{name: "Assistant plugins", path: []string{"assistantPlugins"}, kind: optLines,
+		get: func(b *config.Board) any { return b.AssistantPlugins }},
+	{name: "Assistant tools", path: []string{"assistantTools"}, kind: optLines,
+		get: func(b *config.Board) any { return b.AssistantTools }},
+}
+
+var prFlowOptions = []configOption{
+	{name: "Agent asked to open a PR", path: []string{"prFlow", "requested"}, kind: optColumn, board: true,
+		get: prFlowText(func(f config.PRFlow) string { return f.Requested })},
+	{name: "PR opened", path: []string{"prFlow", "opened"}, kind: optColumn, board: true,
+		get: prFlowText(func(f config.PRFlow) string { return f.Opened })},
+	{name: "Changes requested", path: []string{"prFlow", "changesRequested"}, kind: optColumn, board: true,
+		get: prFlowText(func(f config.PRFlow) string { return f.ChangesRequested })},
 	{name: "PR review fix mode", path: []string{"prFlow", "changesRequestedMode"}, kind: optChoice, board: true,
 		choices: []string{config.ChangesModePropose, config.ChangesModeFix, config.ChangesModeOff},
 		get: func(b *config.Board) any {
@@ -106,6 +134,53 @@ var configOptions = []configOption{
 			}
 			return config.ChangesModeFix
 		}},
+	{name: "Changes requested message", path: []string{"prFlow", "changesRequestedMessage"}, kind: optMultiline, board: true,
+		get: prFlowText(func(f config.PRFlow) string { return f.ChangesRequestedMessage })},
+	{name: "PR merged", path: []string{"prFlow", "merged"}, kind: optColumn, board: true,
+		get: prFlowText(func(f config.PRFlow) string { return f.Merged })},
+	{name: "PR released", path: []string{"prFlow", "released"}, kind: optColumn, board: true,
+		get: prFlowText(func(f config.PRFlow) string { return f.Released })},
+	{name: "Release branch", path: []string{"prFlow", "releaseBranch"}, kind: optText, board: true,
+		get: prFlowText(func(f config.PRFlow) string { return f.ReleaseBranch })},
+}
+
+var reviewFlowOptions = []configOption{
+	{name: "Your review requested", path: []string{"reviewFlow", "requested"}, kind: optColumn, board: true,
+		get: reviewFlowText(func(f config.ReviewFlow) string { return f.Requested })},
+	{name: "Agent's first review done", path: []string{"reviewFlow", "started"}, kind: optColumn, board: true,
+		get: reviewFlowText(func(f config.ReviewFlow) string { return f.Started })},
+	{name: "You reviewed it", path: []string{"reviewFlow", "reviewed"}, kind: optColumn, board: true,
+		get: reviewFlowText(func(f config.ReviewFlow) string { return f.Reviewed })},
+	{name: "You approved it", path: []string{"reviewFlow", "approved"}, kind: optColumn, board: true,
+		get: reviewFlowText(func(f config.ReviewFlow) string { return f.Approved })},
+	{name: "Author pushed after your review", path: []string{"reviewFlow", "updated"}, kind: optColumn, board: true,
+		get: reviewFlowText(func(f config.ReviewFlow) string { return f.Updated })},
+	{name: "Reviewed PR merged or closed", path: []string{"reviewFlow", "done"}, kind: optColumn, board: true,
+		get: reviewFlowText(func(f config.ReviewFlow) string { return f.Done })},
+}
+
+// flowHeadings title the options of each flow.
+var flowHeadings = map[string]string{
+	"prFlow":     "Your PRs",
+	"reviewFlow": "PRs you review",
+}
+
+func prFlowText(get func(config.PRFlow) string) func(*config.Board) any {
+	return func(b *config.Board) any {
+		if b.PRFlow == nil {
+			return ""
+		}
+		return get(*b.PRFlow)
+	}
+}
+
+func reviewFlowText(get func(config.ReviewFlow) string) func(*config.Board) any {
+	return func(b *config.Board) any {
+		if b.ReviewFlow == nil {
+			return ""
+		}
+		return get(*b.ReviewFlow)
+	}
 }
 
 func defaultConfigLayer(root string, opt configOption) config.Layer {
@@ -131,23 +206,15 @@ func configText(v any) string {
 		return v
 	case int:
 		return strconv.Itoa(v)
+	case []string:
+		return strings.Join(v, "\n")
 	}
 	return ""
 }
 
 // configValue is the value as shown in the list.
 func configValue(opt configOption, b *config.Board) string {
-	v := opt.get(b)
-	if on, ok := v.(bool); ok {
-		if on {
-			return "on"
-		}
-		return "off"
-	}
-	if s, ok := v.(string); ok && s == "" {
-		return "—"
-	}
-	return configText(v)
+	return settingValue(opt.kind, opt.get(b), b)
 }
 
 // sourceLayer is the layer that sets opt's value; false when it is the default.
@@ -326,36 +393,39 @@ func (m Model) beginConfigEdit() (tea.Model, tea.Cmd) {
 	}
 	m.configEditing = true
 	m.configLayer = defaultConfigLayer(m.eng.Root, opt)
-	m.configInput.SetValue(configText(opt.get(m.snap.Board)))
-	m.configInput.CursorEnd()
-	return m, m.configInput.Focus()
+	cmd := m.focusSetting(opt.kind, opt.get(m.snap.Board), "")
+	return m, cmd
 }
 
 func (m Model) updateConfigInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	opt := configOptions[m.configSel]
-	switch msg.String() {
-	case "esc":
-		m.configEditing = false
-		m.configInput.Blur()
-		return m, nil
-	case "enter":
-		m.configEditing = false
-		m.configInput.Blur()
-		return m.commitConfig(opt), nil
-	case "tab":
+	if msg.String() == "tab" {
 		m.configLayer = otherLayer(m.configLayer)
 		return m, nil
 	}
-	var cmd tea.Cmd
-	m.configInput, cmd = m.configInput.Update(msg)
-	return m, cmd
+	action, cmd := m.typeSetting(opt.kind, msg)
+	if action == editContinue {
+		return m, cmd
+	}
+	m.configEditing = false
+	m.blurSetting()
+	if action == editSave {
+		return m.commitConfig(opt), nil
+	}
+	return m, nil
 }
 
 // commitConfig saves the typed value. An empty prompt removes the key from the
-// chosen layer, or says it isn't set there.
+// chosen layer, or says it isn't set there. An empty column target is saved as
+// such, since the default board has one to fall back to, and so is a project
+// list that would otherwise fall back to the global one.
 func (m Model) commitConfig(opt configOption) Model {
-	text := strings.TrimSpace(m.configInput.Value())
+	text := m.settingText(opt.kind)
 	switch {
+	case opt.kind == optColumn:
+		return m.saveConfig(m.configLayer, opt, text)
+	case text == "" && opt.kind == optLines && m.configLayer == config.Project && config.Sets(m.eng.Root, config.Global, opt.path):
+		return m.saveConfig(m.configLayer, opt, []string{})
 	case text == "":
 		if !config.Sets(m.eng.Root, m.configLayer, opt.path) {
 			m.setFlash(fmt.Sprintf("%s is not set in the %s config", opt.name, m.configLayer))
@@ -369,6 +439,8 @@ func (m Model) commitConfig(opt configOption) Model {
 			return m
 		}
 		return m.saveConfig(m.configLayer, opt, n)
+	case opt.kind == optLines:
+		return m.saveConfig(m.configLayer, opt, splitLines(text))
 	}
 	return m.saveConfig(m.configLayer, opt, text)
 }
@@ -453,8 +525,8 @@ func (m Model) renderConfig() string {
 	}
 	for n, i := range visible {
 		opt := configOptions[i]
-		if opt.board && (n == 0 || !configOptions[visible[n-1]].board) {
-			rows = append(rows, "", dim.Render("in the config that holds the columns"))
+		if opt.board && (n == 0 || configOptions[visible[n-1]].path[0] != opt.path[0]) {
+			rows = append(rows, "", dim.Render(flowHeadings[opt.path[0]]+", in the config that holds the columns"))
 		}
 		selected := i == m.configSel
 		prefix, name := "  ", fmt.Sprintf("%-32s", opt.name)
@@ -462,12 +534,15 @@ func (m Model) renderConfig() string {
 			prefix, name = "▸ ", bold.Render(name)
 			selectedRow = len(rows)
 		}
-		value, note := fmt.Sprintf("%-12s", configValue(opt, m.snap.Board)), dim.Render(m.configSrc[i])
+		value, note := fmt.Sprintf("%-26s", configValue(opt, m.snap.Board)), dim.Render(m.configSrc[i])
 		if selected && m.configEditing {
-			value = m.configInput.View()
+			value = m.settingInput(opt.kind)
 			note = dim.Render("→ " + m.configLayer.String())
 		}
 		rows = append(rows, prefix+name+value+"  "+note)
+		if selected && m.configEditing {
+			rows = append(rows, m.settingBox(opt.kind)...)
+		}
 	}
 	if m.configQuery() == "" {
 		link := func(name string, selected bool, n int, noun string) {
@@ -479,7 +554,7 @@ func (m Model) renderConfig() string {
 			if n != 1 {
 				noun += "s"
 			}
-			rows = append(rows, prefix+name+fmt.Sprintf("%-12s", fmt.Sprintf("%d %s", n, noun))+"  "+dim.Render("enter to edit"))
+			rows = append(rows, prefix+name+fmt.Sprintf("%-26s", fmt.Sprintf("%d %s", n, noun))+"  "+dim.Render("enter to edit"))
 		}
 		rows = append(rows, "")
 		link("Columns…", m.onColumnsRow(), len(m.snap.Board.Columns), "column")

@@ -238,15 +238,21 @@ When an Executing agent finishes a turn and its reply asks you for something it 
 - **Settings view.** `o` changes the settings. Each row shows where its value
   comes from: `project`, `global` or `default`. Enter edits, Tab picks the
   global or the project config, and `x` removes the override. `/` searches the
-  options by name or JSON key (esc clears the search). Per-repo options
-  (`worktreesDir`, `defaultBaseBranch`, `initScript`, `linkUntracked`) default
-  to the project config and the rest to the global one. `prFlow` options edit
-  the config that holds the columns. The `Columns…` row at the bottom, or `c`
-  (`O` on the board), opens a column's settings: pick a column, then its name,
-  color, permission mode, model, effort, `autoSpawn`, `keepAgent`, opening
-  prompt, `planExitTarget` or `noWorktree`. These save to the config that holds
-  the columns. If neither does, the first edit copies the default board into
-  the global config, so press `W` first to keep it per repo. The opening prompt
+  options by name or JSON key (esc clears the search). Every setting is there.
+  Lists such as `reviewRepos` and long texts such as `changesRequestedMessage`
+  open a multi-line box (one entry per line for a list, Ctrl+S saves); an empty
+  list in the project config turns off the global one. For a setting that names
+  a column, `←` `→` pick the column or `—` for none, and Enter saves. Per-repo
+  options (`worktreesDir`, `defaultBaseBranch`, `initScript`, `linkUntracked`,
+  `linkFiles`, `linkExclude`, `issueTracker`, `quickWorkdir`) default to the
+  project config and the rest to the global one. `prFlow` and `reviewFlow`
+  options edit the config that holds the columns. The `Columns…` row at the
+  bottom, or `c` (`O` on the board), opens a column's settings: pick a column,
+  then its name, color, permission mode, model and effort (for Claude Code and
+  for Codex), `role`, `lane`, `autoSpawn`, `keepAgent`, opening prompt,
+  `planExitTarget` or `noWorktree`. These save to the config that holds the
+  columns. If neither does, the first edit copies the default board into the
+  global config, so press `W` first to keep it per repo. The opening prompt
   is the first `onEnter` row, when it is a `send_message` without a condition:
   Enter edits it in a multi-line box (Ctrl+S saves, an empty prompt removes the
   row) and adds the row if the column has none. Columns can't be added, removed
@@ -668,7 +674,8 @@ board uses:
   card and the agent alone; the review is only logged and notified. The
   Settings view (`o`) cycles the mode.
   **changesRequestedMessage** replaces the built-in message in either mode; a
-  board with a message and no mode keeps fixing.
+  board with a message and no mode keeps fixing. Setting the message in the
+  Settings view keeps the mode in effect.
 - **merged:** where a merged PR card goes, for example to verify it in a
   develop environment.
 - A PR closed without merging moves a card in `opened` to Done, if the board

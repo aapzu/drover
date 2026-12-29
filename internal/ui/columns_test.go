@@ -466,7 +466,7 @@ func savePrompt(t *testing.T, m Model, text string) Model {
 	if !m.columnEditing {
 		t.Fatal("enter didn't start editing")
 	}
-	m.columnPrompt.SetValue(text)
+	m.configBox.SetValue(text)
 	return pressColumns(t, m, tea.KeyMsg{Type: tea.KeyCtrlS})
 }
 
@@ -486,10 +486,10 @@ func TestColumnsShowAndEditTheOpeningPrompt(t *testing.T) {
 		t.Errorf("row = %q", row)
 	}
 	m = pressColumns(t, m, keyPress("enter"))
-	if got := m.columnPrompt.Value(); got != "/code-review\nbe strict" {
+	if got := m.configBox.Value(); got != "/code-review\nbe strict" {
 		t.Errorf("editor starts with %q", got)
 	}
-	m.columnPrompt.SetValue("/review\nlook at {{prUrl}}\n")
+	m.configBox.SetValue("/review\nlook at {{prUrl}}\n")
 	m = pressColumns(t, m, tea.KeyMsg{Type: tea.KeyCtrlS})
 
 	if m.columnEditing {
@@ -512,7 +512,7 @@ func TestColumnsEscCancelsPromptEdit(t *testing.T) {
 	m, _ := promptModel(t)
 	m = openColumn(t, m, "review", "Opening prompt")
 	m = pressColumns(t, m, keyPress("enter"))
-	m.columnPrompt.SetValue("changed")
+	m.configBox.SetValue("changed")
 	m = pressColumns(t, m, keyPress("esc"))
 	if m.columnEditing {
 		t.Error("esc kept editing")

@@ -213,7 +213,7 @@ func (m Model) renderFooter() string {
 		modeConfig:      "↑↓ select  enter change/open  / search  x reset  c columns  l labels  esc close",
 	}
 	if m.configEditing {
-		hints[modeConfig] = "enter save  tab global / project  esc cancel"
+		hints[modeConfig] = editHint(configOptions[m.configSel].kind, true)
 	}
 	hints[modeColumns] = m.columnsHint()
 	hints[modeLabelSettings] = m.labelSettingsHint()

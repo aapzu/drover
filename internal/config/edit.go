@@ -49,7 +49,11 @@ func ColumnLayer(root string) Layer {
 	return Global
 }
 
-const columnsKey = "columns"
+const (
+	columnsKey    = "columns"
+	prFlowKey     = "prFlow"
+	reviewFlowKey = "reviewFlow"
+)
 
 // ColumnPath addresses a setting of the column with the given id, for Set,
 // Unset and Sets.
@@ -135,14 +139,59 @@ func edit(root string, layer Layer, path []string, value json.RawMessage) error 
 				return nil, err
 			}
 		}
+		if isFlowKey(path[0]) && len(path) > 1 && value != nil {
+			var err error
+			if members, err = prepareFlow(root, layer, members, path); err != nil {
+				return nil, err
+			}
+		}
 		return setMember(members, path, value)
 	})
 }
 
+// prepareFlow readies members for setting one key of a flow. A layer holds a
+// flow whole, so a project config without one first gets a copy of the global
+// one instead of dropping its other targets. A changesRequestedMessage without a
+// mode means fix, so a flow with neither gets the default mode spelled out.
+func prepareFlow(root string, layer Layer, members []member, path []string) ([]member, error) {
+	if layer == Project && findMember(members, path[0]) < 0 {
+		data, err := os.ReadFile(Global.Path(root))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		global, err := parseObject(data)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", Global.Path(root), err)
+		}
+		if i := findMember(global, path[0]); i >= 0 {
+			members = append(members, global[i])
+		}
+	}
+	if !slices.Equal(path, []string{prFlowKey, "changesRequestedMessage"}) {
+		return members, nil
+	}
+	var flow PRFlow
+	if i := findMember(members, prFlowKey); i >= 0 {
+		if err := json.Unmarshal(members[i].val, &flow); err != nil {
+			return nil, fmt.Errorf("%s: %w", prFlowKey, err)
+		}
+	}
+	if flow.ChangesRequestedMode != "" || flow.ChangesRequestedMessage != "" {
+		return members, nil
+	}
+	mode, err := encodeValue(ChangesModePropose)
+	if err != nil {
+		return nil, err
+	}
+	return setMember(members, []string{prFlowKey, "changesRequestedMode"}, mode)
+}
+
 // isBoardKey is a key of the board definition, which a layer holds whole.
 func isBoardKey(key string) bool {
-	return key == columnsKey || key == "prFlow" || key == "reviewFlow"
+	return key == columnsKey || isFlowKey(key)
 }
+
+func isFlowKey(key string) bool { return key == prFlowKey || key == reviewFlowKey }
 
 const labelColorsKey = "labelColors"
 
@@ -279,7 +328,7 @@ func seedDefaultBoard(root string, members []member) ([]member, error) {
 	for _, kv := range []struct {
 		key string
 		val any
-	}{{columnsKey, def.Columns}, {"prFlow", def.PRFlow}, {"reviewFlow", def.ReviewFlow}, {"archiveDoneAfter", def.ArchiveDoneAfter}} {
+	}{{columnsKey, def.Columns}, {prFlowKey, def.PRFlow}, {reviewFlowKey, def.ReviewFlow}, {"archiveDoneAfter", def.ArchiveDoneAfter}} {
 		if findMember(members, kv.key) >= 0 {
 			continue
 		}

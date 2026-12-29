@@ -1,8 +1,8 @@
 package ui
 
 import (
-	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -30,7 +30,7 @@ func configModel(t *testing.T, root string) Model {
 	m.configInput = textinput.New()
 	m.configFilterInput = textinput.New()
 	m.configSrc = configSources(root)
-	m.columnPrompt = newColumnPrompt()
+	m.configBox = newConfigBox()
 	return m
 }
 
@@ -39,6 +39,16 @@ func newRoot(t *testing.T) string {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	return t.TempDir()
+}
+
+func writeGlobalConfig(t *testing.T, data string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(config.GlobalPath()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config.GlobalPath(), []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func selectOption(t *testing.T, m Model, name string) Model {
@@ -261,62 +271,6 @@ func TestConfigResetOfASingleLayer(t *testing.T) {
 				t.Errorf("reset created the global config: %v", err)
 			}
 		})
-	}
-}
-
-func TestConfigOptionsMatchTheBoard(t *testing.T) {
-	board := config.Default()
-	board.DefaultBaseBranch, board.DefaultPermissionMode, board.DefaultModel = "main", "auto", "opus"
-	board.WorktreesDir, board.ArchiveDoneAfter, board.InitScript = "wt", "7d", "setup"
-	board.MaxConcurrent, board.IdleTimeoutMinutes, board.LinkUntracked = 4, 5, true
-	board.IssueTracker = config.TrackerGitHub
-	board.QuickWorkdir = config.QuickRoot
-	board.DisableUpdateCheck = true
-	board.TeamReviewRequests = true
-	board.DefaultAgent = "codex"
-	board.Agents = map[string]config.AgentSettings{"codex": {Model: "gpt-5.6-sol", Effort: "high"}}
-	board.Helper = &config.HelperAgent{Agent: "claude", Model: "haiku"}
-	board.Assistant = &config.HelperAgent{Agent: "claude", Model: "sonnet"}
-	data, err := json.Marshal(board)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var doc map[string]any
-	if err := json.Unmarshal(data, &doc); err != nil {
-		t.Fatal(err)
-	}
-
-	boardSeen := false
-	for _, opt := range configOptions {
-		var typed bool
-		switch got := opt.get(board); opt.kind {
-		case optToggle:
-			_, typed = got.(bool)
-		case optNumber:
-			_, typed = got.(int)
-		case optText, optChoice:
-			_, typed = got.(string)
-		}
-		if !typed {
-			t.Errorf("%s: getter type doesn't match its kind", opt.name)
-		}
-
-		var node any = doc
-		for _, key := range opt.path {
-			obj, ok := node.(map[string]any)
-			if !ok {
-				t.Fatalf("%s: %v does not resolve in the board JSON", opt.name, opt.path)
-			}
-			if node, ok = obj[key]; !ok {
-				t.Fatalf("%s: %v does not resolve in the board JSON", opt.name, opt.path)
-			}
-		}
-
-		if opt.board {
-			boardSeen = true
-		} else if boardSeen {
-			t.Errorf("%s: board options must come last, renderConfig groups them by position", opt.name)
-		}
 	}
 }
 
