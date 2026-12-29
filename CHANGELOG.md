@@ -2,6 +2,10 @@
 
 Release notes are generated from the files in `changelog.d/`; see its README.
 
+## [0.56.0](https://github.com/aapzu/drover/compare/v0.55.0...v0.56.0) - 2026-12-29
+
+- The settings view (`o`) now edits every setting, including `changesRequestedMessage`, the PR and review flow columns, and lists such as `reviewRepos`.
+
 ## [0.55.0](https://github.com/aapzu/drover/compare/v0.54.1...v0.55.0) - 2026-12-28
 
 - Settings has a Labels section (`o`, then `l`) to add, rename, recolor and remove labels, with a color picker
