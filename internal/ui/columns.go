@@ -5,52 +5,74 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/aapzu/drover/internal/claude"
 	"github.com/aapzu/drover/internal/config"
+	"github.com/aapzu/drover/internal/harness"
 )
 
 // columnOption is a setting of a column the columns view can change.
 type columnOption struct {
 	name     string
-	key      string
+	key      []string
 	kind     optKind
 	required bool
 	values   []string
 	get      func(config.Column) any
 }
 
-var columnOptions = []columnOption{
-	{name: "Name", key: "name", kind: optText, required: true,
+var columnOptions = slices.Concat(baseColumnOptions, columnHarnessOptions(), workflowColumnOptions)
+
+var baseColumnOptions = []columnOption{
+	{name: "Name", key: []string{"name"}, kind: optText, required: true,
 		get: func(c config.Column) any { return c.Name }},
-	{name: "Color", key: "color", kind: optText,
+	{name: "Color", key: []string{"color"}, kind: optText,
 		get: func(c config.Column) any { return c.Color }},
-	{name: "Permission mode", key: "permissionMode", kind: optText, values: claude.PermissionModes(),
+	{name: "Permission mode", key: []string{"permissionMode"}, kind: optText, values: claude.PermissionModes(),
 		get: func(c config.Column) any { return c.PermissionMode }},
-	{name: "Model", key: "modelOverride", kind: optText,
+	{name: "Model", key: []string{"modelOverride"}, kind: optText,
 		get: func(c config.Column) any { return c.ModelOverride }},
-	{name: "Effort", key: "effortOverride", kind: optText, values: claude.Efforts,
+	{name: "Effort", key: []string{"effortOverride"}, kind: optText, values: claude.Efforts,
 		get: func(c config.Column) any { return c.EffortOverride }},
-	{name: "Run an agent", key: "autoSpawn", kind: optToggle,
+}
+
+// columnHarnessOptions are the model and effort for cards on each harness but
+// Claude Code, which modelOverride and effortOverride are for.
+func columnHarnessOptions() []columnOption {
+	var opts []columnOption
+	for _, name := range harness.Names[1:] {
+		title := harness.For(name).Title()
+		opts = append(opts,
+			columnOption{name: title + " model", key: []string{"agentOverrides", name, "model"}, kind: optText,
+				get: func(c config.Column) any { return c.AgentOverrides[name].Model }},
+			columnOption{name: title + " effort", key: []string{"agentOverrides", name, "effort"}, kind: optText,
+				get: func(c config.Column) any { return c.AgentOverrides[name].Effort }})
+	}
+	return opts
+}
+
+var workflowColumnOptions = []columnOption{
+	{name: "Role", key: []string{"role"}, kind: optChoice, values: []string{"", "done"},
+		get: func(c config.Column) any { return c.Role }},
+	{name: "Lane", key: []string{"lane"}, kind: optChoice, values: []string{"", config.LaneReview},
+		get: func(c config.Column) any { return c.Lane }},
+	{name: "Run an agent", key: []string{"autoSpawn"}, kind: optToggle,
 		get: func(c config.Column) any { return c.AutoSpawn }},
-	{name: "Keep the agent running", key: "keepAgent", kind: optToggle,
+	{name: "Keep the agent running", key: []string{"keepAgent"}, kind: optToggle,
 		get: func(c config.Column) any { return c.KeepAgent }},
-	{name: "Opening prompt", kind: optPrompt},
-	{name: "Plan exit target", key: "planExitTarget", kind: optText,
+	{name: "Opening prompt", key: []string{"automations", "onEnter"}, kind: optPrompt,
+		get: func(c config.Column) any { text, _ := openingPrompt(c); return text }},
+	{name: "Plan exit target", key: []string{"planExitTarget"}, kind: optColumn,
 		get: func(c config.Column) any { return c.PlanExitTarget }},
-	{name: "Skip the worktree", key: "noWorktree", kind: optToggle,
+	{name: "Skip the worktree", key: []string{"noWorktree"}, kind: optToggle,
 		get: func(c config.Column) any { return c.NoWorktree }},
 }
 
 // path is where the option lives in the column's JSON.
 func (o columnOption) path(id string) []string {
-	if o.kind == optPrompt {
-		return config.ColumnPath(id, "automations", "onEnter")
-	}
-	return config.ColumnPath(id, o.key)
+	return config.ColumnPath(id, o.key...)
 }
 
 // openingPrompt is the message a fresh agent in the column starts with: the
@@ -63,13 +85,7 @@ func openingPrompt(c config.Column) (string, bool) {
 	return rows[0].Message, true
 }
 
-func newColumnPrompt() textarea.Model {
-	ta := textarea.New()
-	ta.Placeholder = "Sent to the agent when a card enters this column; a fresh agent starts with it instead of the task prompt"
-	ta.ShowLineNumbers = false
-	ta.SetHeight(6)
-	return ta
-}
+const openingPromptHint = "Sent to the agent when a card enters this column; a fresh agent starts with it instead of the task prompt"
 
 // columnSourceLayer is the config that holds the columns, and whether it sets
 // the option.
@@ -86,33 +102,6 @@ func columnSources(root, id string) []string {
 		sources[i] = sourceLabel(layer, config.Sets(root, layer, opt.path(id)))
 	}
 	return sources
-}
-
-func columnValue(opt columnOption, c config.Column) string {
-	if opt.kind == optPrompt {
-		text, _ := openingPrompt(c)
-		first, rest, _ := strings.Cut(strings.TrimSpace(text), "\n")
-		switch {
-		case first == "":
-			return "—"
-		case rest != "":
-			first += " …"
-		}
-		return ansi.Truncate(first, 30, "…")
-	}
-	switch v := opt.get(c).(type) {
-	case bool:
-		if v {
-			return "on"
-		}
-		return "off"
-	case string:
-		if v == "" {
-			return "—"
-		}
-		return v
-	}
-	return ""
 }
 
 func (m Model) openColumns() Model {
@@ -149,7 +138,7 @@ func (m Model) updateColumns(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.mode = m.columnsFrom
 		return m, nil
 	}
-	if m.columnOpen {
+	if m.columnOpen && !m.columnEditing {
 		m.columnSrc = columnSources(m.eng.Root, col.ID)
 	}
 	if m.columnEditing {
@@ -191,65 +180,41 @@ func (m Model) beginColumnEdit(col config.Column) (tea.Model, tea.Cmd) {
 		m, _ = m.saveColumn(col, opt, config.ColumnLayer(m.eng.Root), !on)
 		return m, nil
 	}
+	if opt.kind == optChoice {
+		current, _ := opt.get(col).(string)
+		m, _ = m.saveColumn(col, opt, config.ColumnLayer(m.eng.Root), nextChoice(opt.values, current))
+		return m, nil
+	}
 	m.columnEditing = true
 	m.configLayer = config.ColumnLayer(m.eng.Root)
-	if opt.kind == optPrompt {
-		text, _ := openingPrompt(col)
-		m.columnPrompt.SetValue(text)
-		return m, m.columnPrompt.Focus()
-	}
-	m.configInput.SetValue(configText(opt.get(col)))
-	m.configInput.CursorEnd()
-	return m, m.configInput.Focus()
+	cmd := m.focusSetting(opt.kind, opt.get(col), openingPromptHint)
+	return m, cmd
 }
 
 func (m Model) updateColumnInput(msg tea.KeyMsg, col config.Column) (tea.Model, tea.Cmd) {
 	opt := columnOptions[m.columnOptSel]
-	if opt.kind == optPrompt {
-		return m.updateColumnPrompt(msg, col, opt)
-	}
-	switch msg.String() {
-	case "esc":
+	action, cmd := m.typeSetting(opt.kind, msg)
+	switch action {
+	case editCancel:
 		return m.closeColumnEdit(), nil
-	case "enter":
+	case editSave:
 		var saved bool
 		if m, saved = m.commitColumn(col, opt); saved {
 			m = m.closeColumnEdit()
 		}
-		return m, nil
 	}
-	var cmd tea.Cmd
-	m.configInput, cmd = m.configInput.Update(msg)
 	return m, cmd
 }
 
 func (m Model) closeColumnEdit() Model {
 	m.columnEditing = false
-	m.configInput.Blur()
-	m.columnPrompt.Blur()
+	m.blurSetting()
 	return m
-}
-
-func (m Model) updateColumnPrompt(msg tea.KeyMsg, col config.Column, opt columnOption) (tea.Model, tea.Cmd) {
-	switch msg.String() {
-	case "esc":
-		return m.closeColumnEdit(), nil
-	case "ctrl+s":
-		var saved bool
-		if m, saved = m.saveOpeningPrompt(col, opt, m.columnPrompt.Value()); saved {
-			m = m.closeColumnEdit()
-		}
-		return m, nil
-	}
-	var cmd tea.Cmd
-	m.columnPrompt, cmd = m.columnPrompt.Update(msg)
-	return m, cmd
 }
 
 // saveOpeningPrompt sets, adds or, for empty text, removes the column's
 // opening prompt row, leaving the other onEnter rows alone.
 func (m Model) saveOpeningPrompt(col config.Column, opt columnOption, text string) (Model, bool) {
-	text = strings.TrimSpace(text)
 	rows := slices.Clone(col.Automations.OnEnter)
 	_, has := openingPrompt(col)
 	switch {
@@ -272,8 +237,10 @@ func (m Model) saveOpeningPrompt(col config.Column, opt columnOption, text strin
 
 // commitColumn saves the typed value and reports whether it was written.
 func (m Model) commitColumn(col config.Column, opt columnOption) (Model, bool) {
-	text := strings.TrimSpace(m.configInput.Value())
+	text := m.settingText(opt.kind)
 	switch {
+	case opt.kind == optPrompt:
+		return m.saveOpeningPrompt(col, opt, text)
 	case text == "" && opt.required:
 		m.setFlash(opt.name + " can't be empty")
 	case text == "":
@@ -285,7 +252,12 @@ func (m Model) commitColumn(col config.Column, opt columnOption) (Model, bool) {
 	case opt.values != nil && !slices.Contains(opt.values, text):
 		m.setFlash(fmt.Sprintf("%s is one of %s", opt.name, strings.Join(opt.values, ", ")))
 	default:
-		return m.saveColumn(col, opt, m.configLayer, text)
+		value, err := parseSetting(opt.kind, text, 0)
+		if err != nil {
+			m.setFlash(opt.name + " " + err.Error())
+			break
+		}
+		return m.saveColumn(col, opt, m.configLayer, value)
 	}
 	return m, false
 }
@@ -309,9 +281,9 @@ func (m Model) resetColumn(col config.Column) (Model, bool) {
 }
 
 // saveColumn writes value to the layer, or removes the key when value is nil
-// or false, then reloads the board. It reports whether the file changed.
+// or a zero one, then reloads the board. It reports whether the file changed.
 func (m Model) saveColumn(col config.Column, opt columnOption, layer config.Layer, value any) (Model, bool) {
-	if on, ok := value.(bool); ok && !on {
+	if value == false || value == "" {
 		value = nil
 	}
 	return m.writeColumn(col, opt, layer, value, value == nil)
@@ -329,7 +301,7 @@ func (m Model) writeColumn(col config.Column, opt columnOption, layer config.Lay
 		done = "Reset %s of %s in the %s config"
 	}
 	msg := fmt.Sprintf(done, opt.name, col.Name, layer)
-	if opt.key == "name" && namedByTargets(m.snap.Board, col.Name) {
+	if opt.key[0] == "name" && namedByTargets(m.snap.Board, col.Name) {
 		msg += fmt.Sprintf("; planExitTarget or automations still name %q", col.Name)
 	}
 	m.setFlash(msg)
@@ -354,10 +326,8 @@ func namedByTargets(b *config.Board, name string) bool {
 
 func (m Model) columnsHint() string {
 	switch {
-	case m.columnEditing && columnOptions[m.columnOptSel].kind == optPrompt:
-		return "ctrl+s save  esc cancel"
 	case m.columnEditing:
-		return "enter save  esc cancel"
+		return editHint(columnOptions[m.columnOptSel].kind, false)
 	case m.columnOpen:
 		return "↑↓ select  enter change  x reset  esc back"
 	}
@@ -382,27 +352,29 @@ func (m Model) renderColumns() string {
 	if !ok {
 		return ""
 	}
-	lines := []string{bold.Render("Columns › " + col.Name), ""}
+	var rows []string
+	selectedRow := 0
 	for i, opt := range columnOptions {
+		selected := i == m.columnOptSel
 		prefix, name := "  ", fmt.Sprintf("%-26s", opt.name)
-		if i == m.columnOptSel {
+		if selected {
 			prefix, name = "▸ ", bold.Render(name)
+			selectedRow = len(rows)
 		}
-		value, note := fmt.Sprintf("%-14s", columnValue(opt, col)), dim.Render(m.columnSrc[i])
+		value, note := fmt.Sprintf("%-26s", settingValue(opt.kind, opt.get(col), m.snap.Board)), dim.Render(m.columnSrc[i])
 		if _, set := openingPrompt(col); !set && opt.kind == optPrompt {
 			note = dim.Render(sourceLabel(0, false))
 		}
-		if i == m.columnOptSel && m.columnEditing {
-			if opt.kind == optPrompt {
-				box := "  " + strings.ReplaceAll(m.columnPrompt.View(), "\n", "\n  ")
-				lines = append(lines, prefix+name+dim.Render("→ "+m.configLayer.String()), box)
-				continue
-			}
-			value = m.configInput.View()
+		if selected && m.columnEditing {
+			value = m.settingInput(opt.kind)
 			note = dim.Render("→ " + m.configLayer.String())
 		}
-		lines = append(lines, prefix+name+value+"  "+note)
+		rows = append(rows, ansi.Truncate(prefix+name+value+"  "+note, width-4, "…"))
+		if selected && m.columnEditing {
+			rows = append(rows, m.settingBox(opt.kind)...)
+		}
 	}
+	lines := append([]string{bold.Render("Columns › " + col.Name), ""}, m.scrollRows(rows, selectedRow, 3)...)
 	lines = append(lines, "", dim.Render("Flows and automations live in the config that holds the columns."))
 	return modalStyle.Width(width).Render(strings.Join(lines, "\n"))
 }

@@ -49,7 +49,11 @@ func ColumnLayer(root string) Layer {
 	return Global
 }
 
-const columnsKey = "columns"
+const (
+	columnsKey    = "columns"
+	prFlowKey     = "prFlow"
+	reviewFlowKey = "reviewFlow"
+)
 
 // ColumnPath addresses a setting of the column with the given id, for Set,
 // Unset and Sets.
@@ -129,20 +133,94 @@ func edit(root string, layer Layer, path []string, value json.RawMessage) error 
 		return errors.New("empty path")
 	}
 	return modify(root, layer, func(members []member) ([]member, error) {
-		if isBoardKey(path[0]) && len(path) > 1 && value != nil && findMember(members, columnsKey) < 0 {
+		flow := isFlowKey(path[0]) && len(path) > 1
+		if flow && layer == Project && value != nil {
+			var err error
+			if members, err = inheritFlow(root, members, path[0]); err != nil {
+				return nil, err
+			}
+		}
+		if isBoardKey(path[0]) && len(path) > 1 && value != nil && findMember(members, columnsKey) < 0 &&
+			!(flow && findMember(members, path[0]) >= 0) {
 			var err error
 			if members, err = seedDefaultBoard(root, members); err != nil {
 				return nil, err
 			}
 		}
+		if slices.Equal(path, changesModePath) || slices.Equal(path, changesMessagePath) {
+			return setChanges(members, path, value)
+		}
 		return setMember(members, path, value)
 	})
 }
 
+// inheritFlow copies the global flow into a project config that has none: a
+// layer holds a flow whole, so setting one key would drop its other targets.
+func inheritFlow(root string, members []member, key string) ([]member, error) {
+	if findMember(members, key) >= 0 {
+		return members, nil
+	}
+	global, err := readMembers(root, Global)
+	if err != nil {
+		return nil, err
+	}
+	if i := findMember(global, key); i >= 0 {
+		members = append(members, global[i])
+	}
+	return members, nil
+}
+
+var (
+	changesModePath    = []string{prFlowKey, "changesRequestedMode"}
+	changesMessagePath = []string{prFlowKey, "changesRequestedMessage"}
+)
+
+// setChanges sets the changes requested mode or message. A message without a
+// mode means fix, so it spells out the default mode rather than turn that on.
+func setChanges(members []member, path []string, value json.RawMessage) ([]member, error) {
+	var flow PRFlow
+	if i := findMember(members, prFlowKey); i >= 0 {
+		if err := json.Unmarshal(members[i].val, &flow); err != nil {
+			return nil, fmt.Errorf("%s: %w", prFlowKey, err)
+		}
+	}
+	propose, err := encodeValue(ChangesModePropose)
+	if err != nil {
+		return nil, err
+	}
+	switch message := slices.Equal(path, changesMessagePath); {
+	case message && value != nil && flow.Proposes():
+		if members, err = setMember(members, changesModePath, propose); err != nil {
+			return nil, err
+		}
+	case !message && value == nil && flow.ChangesRequestedMode != "" && flow.ChangesRequestedMessage != "":
+		value = propose
+	}
+	return setMember(members, path, value)
+}
+
+// readMembers is what the layer's file holds; nothing when it doesn't exist.
+func readMembers(root string, layer Layer) ([]member, error) {
+	file := layer.Path(root)
+	data, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	members, err := parseObject(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	return members, nil
+}
+
 // isBoardKey is a key of the board definition, which a layer holds whole.
 func isBoardKey(key string) bool {
-	return key == columnsKey || key == "prFlow" || key == "reviewFlow"
+	return key == columnsKey || isFlowKey(key)
 }
+
+func isFlowKey(key string) bool { return key == prFlowKey || key == reviewFlowKey }
 
 const labelColorsKey = "labelColors"
 
@@ -156,16 +234,9 @@ func SetsLabel(root string, layer Layer, label string) bool {
 // labelKey is label as the layer's labelColors spells it, or "" when the layer
 // doesn't pin it.
 func labelKey(root string, layer Layer, label string) (string, error) {
-	file := layer.Path(root)
-	data, err := os.ReadFile(file)
-	if errors.Is(err, os.ErrNotExist) {
-		return "", nil
-	} else if err != nil {
-		return "", err
-	}
-	members, err := parseObject(data)
+	members, err := readMembers(root, layer)
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", file, err)
+		return "", err
 	}
 	i := findMember(members, labelColorsKey)
 	if i < 0 {
@@ -173,7 +244,7 @@ func labelKey(root string, layer Layer, label string) (string, error) {
 	}
 	colors, err := parseObject(members[i].val)
 	if err != nil {
-		return "", fmt.Errorf("%s: %s: %w", file, labelColorsKey, err)
+		return "", fmt.Errorf("%s: %s: %w", layer.Path(root), labelColorsKey, err)
 	}
 	for _, c := range colors {
 		if strings.EqualFold(store.NormalizeLabel(c.key), store.NormalizeLabel(label)) {
@@ -279,7 +350,7 @@ func seedDefaultBoard(root string, members []member) ([]member, error) {
 	for _, kv := range []struct {
 		key string
 		val any
-	}{{columnsKey, def.Columns}, {"prFlow", def.PRFlow}, {"reviewFlow", def.ReviewFlow}, {"archiveDoneAfter", def.ArchiveDoneAfter}} {
+	}{{columnsKey, def.Columns}, {prFlowKey, def.PRFlow}, {reviewFlowKey, def.ReviewFlow}, {"archiveDoneAfter", def.ArchiveDoneAfter}} {
 		if findMember(members, kv.key) >= 0 {
 			continue
 		}

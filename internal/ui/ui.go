@@ -197,6 +197,8 @@ type Model struct {
 	configEditing bool
 	configLayer   config.Layer
 	configInput   textinput.Model
+	configBox     textarea.Model
+	configTarget  string
 	configSrc     []string
 
 	configFilterInput textinput.Model
@@ -209,7 +211,6 @@ type Model struct {
 	columnOptSel  int
 	columnEditing bool
 	columnsFrom   mode
-	columnPrompt  textarea.Model
 	columnSrc     []string
 
 	// modalTask is the task the move picker or send prompt was opened for.
@@ -279,7 +280,7 @@ func New(eng *engine.Engine) Model {
 		configInput:  textinput.New(),
 
 		configFilterInput: textinput.New(),
-		columnPrompt:      newColumnPrompt(),
+		configBox:         newConfigBox(),
 	}
 	m.configFilterInput.Placeholder = "Words to match"
 	if !m.snap.BoardFound {
@@ -824,7 +825,7 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.promptInput.SetWidth(min(100, m.width-8))
-		m.columnPrompt.SetWidth(min(72, m.width-10))
+		m.configBox.SetWidth(min(72, m.width-10))
 		m.titleInput.Width = min(100, m.width-8)
 		m.sendInput.Width = max(20, m.width-14)
 		m.renameInput.Width = max(20, m.width-14)

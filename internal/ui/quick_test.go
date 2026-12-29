@@ -208,7 +208,7 @@ func TestQuickPanelOpensNothingOnATerminalTooNarrowForIt(t *testing.T) {
 
 func TestShrinkingTheTerminalLeavesTheQuickPanelWhenItDisappears(t *testing.T) {
 	m := quickModel(t)
-	m.promptInput, m.columnPrompt = textarea.New(), textarea.New()
+	m.promptInput, m.configBox = textarea.New(), textarea.New()
 	m = pressBoard(t, m, keyPress(quickKey))
 	next, _ := m.Update(tea.WindowSizeMsg{Width: minColumnWidth + quickPanelWidth - 1, Height: 40})
 	if got := next.(Model).mode; got != modeBoard {
